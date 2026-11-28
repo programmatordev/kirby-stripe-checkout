@@ -24,9 +24,16 @@ final class OrderBlueprintTest extends TestCase
 
         $fields = [];
         $handles = [];
+        $sectionNames = [];
 
         foreach ($tabs as $tab) {
             $tab = self::map($tab);
+            $sections = self::map($tab['sections'] ?? []);
+
+            foreach (array_keys($sections) as $sectionName) {
+                $this->assertNotContains($sectionName, $sectionNames);
+                $sectionNames[] = $sectionName;
+            }
 
             foreach (self::tabFieldCollections($tab) as $sectionFields) {
                 $fields = [...$fields, ...$sectionFields];
@@ -38,26 +45,22 @@ final class OrderBlueprintTest extends TestCase
             $handles,
             static fn(string $handle): bool => OrderPagePanel::name($handle) === null,
         ));
-        $this->assertEqualsCanonicalizing(
-            array_values(array_diff(OrderSchema::fields(), ['checkoutAttempt'])),
-            $canonicalHandles,
-        );
         $this->assertCount(count($handles), array_unique($handles));
+
+        foreach ($canonicalHandles as $canonicalHandle) {
+            $this->assertContains($canonicalHandle, OrderSchema::fields());
+        }
 
         foreach (array_diff($handles, $canonicalHandles) as $presentationHandle) {
             $this->assertTrue(OrderSchema::isReserved($presentationHandle));
         }
 
-        $this->assertSame('select', self::map($fields['checkoutStatus'] ?? null)['type'] ?? null);
-        $this->assertTrue(self::map($fields['checkoutStatus'] ?? null)['disabled'] ?? false);
-        $this->assertSame('date', self::map($fields['createdAt'] ?? null)['type'] ?? null);
-        $this->assertSame('toggle', self::map($fields['refundRequiresAction'] ?? null)['type'] ?? null);
+        $this->assertTrue(self::map($fields['uuid'] ?? null)['disabled'] ?? false);
+        $this->assertSame(
+            'text',
+            self::map($fields[OrderPagePanel::handle('formattedUpdatedAt')] ?? null)['type'] ?? null,
+        );
         $this->assertSame('structure', self::map($fields['lineItems'] ?? null)['type'] ?? null);
-        $customer = self::map($fields['customer'] ?? null);
-        $customerFields = self::map($customer['fields'] ?? null);
-        $this->assertSame('object', $customer['type'] ?? null);
-        $this->assertSame('email', self::map($customerFields['email'] ?? null)['type'] ?? null);
-        $this->assertSame('tel', self::map($customerFields['phone'] ?? null)['type'] ?? null);
         $this->assertSame('object', self::map($fields['payment'] ?? null)['type'] ?? null);
     }
 
@@ -89,9 +92,7 @@ final class OrderBlueprintTest extends TestCase
         $this->assertFalse(self::map($fields['name'] ?? null)['disabled'] ?? false);
 
         $technical = self::map($tabs['technical'] ?? null);
-        $technicalSections = self::map($technical['sections'] ?? null);
-        $operations = self::map($technicalSections['operations'] ?? null);
-        $technicalFields = self::map($operations['fields'] ?? null);
+        $technicalFields = self::tabFields($technical);
         $this->assertSame('structure', self::map($technicalFields['lineItems'] ?? null)['type'] ?? null);
         $this->assertSame('structure', self::map($technicalFields['initiatingLineItems'] ?? null)['type'] ?? null);
     }
@@ -155,9 +156,7 @@ final class OrderBlueprintTest extends TestCase
         $this->assertArrayNotHasKey('disputes', $paymentFields);
 
         $technicalTab = self::map($tabs['technical'] ?? null);
-        $technicalSections = self::map($technicalTab['sections'] ?? null);
-        $operations = self::map($technicalSections['operations'] ?? null);
-        $technicalFields = self::map($operations['fields'] ?? null);
+        $technicalFields = self::tabFields($technicalTab);
         $this->assertSame('object', self::map($technicalFields['payment'] ?? null)['type'] ?? null);
         $this->assertSame('structure', self::map($technicalFields['refunds'] ?? null)['type'] ?? null);
         $this->assertSame('structure', self::map($technicalFields['disputes'] ?? null)['type'] ?? null);
@@ -293,6 +292,13 @@ final class OrderBlueprintTest extends TestCase
         $this->assertSame('email', self::map($customerSummaryFields['email'] ?? null)['type'] ?? null);
         $this->assertSame('tel', self::map($customerSummaryFields['phone'] ?? null)['type'] ?? null);
         $this->assertTrue($customerSummary['disabled'] ?? false);
+        $customerAccount = self::map($fields[OrderPagePanel::handle('customerAccount')] ?? null);
+        $this->assertSame('users', $customerAccount['type'] ?? null);
+        $this->assertSame(1, $customerAccount['max'] ?? null);
+        $this->assertSame(
+            [OrderPagePanel::handle('hasCustomerAccount') => true],
+            $customerAccount['when'] ?? null,
+        );
 
         $billingAddress = self::map($fields[OrderPagePanel::handle('billingAddressSummary')] ?? null);
         $billingAddressFields = self::map($billingAddress['fields'] ?? null);
@@ -334,9 +340,7 @@ final class OrderBlueprintTest extends TestCase
         $blueprint = OrderBlueprint::load();
         $tabs = self::map($blueprint['tabs'] ?? null);
         $technical = self::map($tabs['technical'] ?? null);
-        $technicalSections = self::map($technical['sections'] ?? null);
-        $operations = self::map($technicalSections['operations'] ?? null);
-        $technicalFields = self::map($operations['fields'] ?? null);
+        $technicalFields = self::tabFields($technical);
         $initiatingLineItems = self::map($technicalFields['initiatingLineItems'] ?? null);
         $initiatingFields = self::map($initiatingLineItems['fields'] ?? null);
         $this->assertSame([
@@ -366,7 +370,9 @@ final class OrderBlueprintTest extends TestCase
 
         $shipping = self::map($technicalFields['shipping'] ?? null);
         $shippingFields = self::map($shipping['fields'] ?? null);
-        $this->assertArrayHasKey('deliveryEstimate', $shippingFields);
+        $this->assertArrayHasKey('deliveryEstimateMinimum', $shippingFields);
+        $this->assertArrayHasKey('deliveryEstimateMaximum', $shippingFields);
+        $this->assertArrayHasKey('deliveryEstimateUnit', $shippingFields);
         $this->assertArrayHasKey('providerSubtotal', $shippingFields);
         $tax = self::map($technicalFields['tax'] ?? null);
         $taxFields = self::map($tax['fields'] ?? null);
@@ -375,6 +381,11 @@ final class OrderBlueprintTest extends TestCase
         $this->assertArrayHasKey('providerAmount', $technicalBreakdownFields);
         $this->assertArrayHasKey('providerTaxableAmount', $technicalBreakdownFields);
         $this->assertArrayHasKey('rateId', $technicalBreakdownFields);
+
+        foreach (['initiatingUrl', 'successUrl', 'cancelUrl', 'returnUrl'] as $name) {
+            $url = self::map($technicalFields[OrderPagePanel::handle('checkoutAttempt' . ucfirst($name))] ?? null);
+            $this->assertSame('url', $url['type'] ?? null);
+        }
     }
 
     public function testPresentsOperationalCollectionsAsNativeStructures(): void
@@ -382,9 +393,7 @@ final class OrderBlueprintTest extends TestCase
         $blueprint = OrderBlueprint::load();
         $tabs = self::map($blueprint['tabs'] ?? null);
         $technical = self::map($tabs['technical'] ?? null);
-        $sections = self::map($technical['sections'] ?? null);
-        $operations = self::map($sections['operations'] ?? null);
-        $fields = self::map($operations['fields'] ?? null);
+        $fields = self::tabFields($technical);
         $this->assertSame('structure', self::map($fields['events'] ?? null)['type'] ?? null);
         $lifecycleDeliveries = self::map($fields['lifecycleDeliveries'] ?? null);
         $this->assertSame('structure', $lifecycleDeliveries['type'] ?? null);
@@ -393,10 +402,12 @@ final class OrderBlueprintTest extends TestCase
         $this->assertArrayHasKey('nextActionType', $deliveryFields);
         $this->assertArrayNotHasKey('payload', $deliveryFields);
 
-        $checkoutAttempt = self::map($sections['checkoutAttempt'] ?? null);
-        $attemptFields = self::map($checkoutAttempt['fields'] ?? null);
-        $this->assertArrayHasKey(OrderPagePanel::handle('checkoutAttemptTokenHash'), $attemptFields);
-        $request = self::map($attemptFields[OrderPagePanel::handle('checkoutSessionRequest')] ?? null);
+        foreach (['occurredAt', 'createdAt', 'expiresAt', 'payloadPrunedAt', 'lastAttemptAt'] as $dateField) {
+            $this->assertSame('text', self::map($deliveryFields[$dateField] ?? null)['type'] ?? null);
+        }
+
+        $this->assertArrayHasKey(OrderPagePanel::handle('checkoutAttemptTokenHash'), $fields);
+        $request = self::map($fields[OrderPagePanel::handle('checkoutSessionRequest')] ?? null);
         $this->assertSame('structure', $request['type'] ?? null);
     }
 

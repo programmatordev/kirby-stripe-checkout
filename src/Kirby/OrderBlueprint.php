@@ -17,81 +17,42 @@ final class OrderBlueprint
     /** @return array<string, mixed> */
     public static function load(): array
     {
-        $sections = [
+        $paymentSections = [
             'payment' => [
-                'payment' => [
-                    OrderPagePanel::handle('financialStatusReports'),
-                    self::headline('payment'),
-                    OrderPagePanel::handle('paymentNotRequiredInfo'),
-                    OrderPagePanel::handle('paymentUnavailableInfo'),
-                    OrderPagePanel::handle('formattedPaymentAmount'),
-                    OrderPagePanel::handle('formattedPaymentAmountReceived'),
-                    OrderPagePanel::handle('formattedPaymentAmountCaptured'),
-                    OrderPagePanel::handle('paymentMethod'),
-                    OrderPagePanel::handle('paymentPaidAt'),
-                    OrderPagePanel::handle('paymentFailedAt'),
-                    OrderPagePanel::handle('paymentFailureMessage'),
-                    OrderPagePanel::handle('hasPaymentAmount'),
-                    OrderPagePanel::handle('hasPaymentAmountReceived'),
-                    OrderPagePanel::handle('hasPaymentAmountCaptured'),
-                    OrderPagePanel::handle('hasPaymentMethod'),
-                ],
-                'refunds' => [
-                    self::headline('refunds'),
-                    OrderPagePanel::handle('refundsEmptyInfo'),
-                    OrderPagePanel::handle('refundSummaries'),
-                    OrderPagePanel::handle('hasRefunds'),
-                ],
-                'disputes' => [
-                    self::headline('disputes'),
-                    OrderPagePanel::handle('disputesEmptyInfo'),
-                    OrderPagePanel::handle('disputeSummaries'),
-                    OrderPagePanel::handle('hasDisputes'),
-                ],
+                OrderPagePanel::handle('financialStatusReports'),
+                self::headline('payment'),
+                OrderPagePanel::handle('paymentNotRequiredInfo'),
+                OrderPagePanel::handle('paymentUnavailableInfo'),
+                OrderPagePanel::handle('formattedPaymentAmount'),
+                OrderPagePanel::handle('formattedPaymentAmountReceived'),
+                OrderPagePanel::handle('formattedPaymentAmountCaptured'),
+                OrderPagePanel::handle('paymentMethod'),
+                OrderPagePanel::handle('paymentPaidAt'),
+                OrderPagePanel::handle('paymentFailedAt'),
+                OrderPagePanel::handle('paymentFailureMessage'),
+                OrderPagePanel::handle('hasPaymentAmount'),
+                OrderPagePanel::handle('hasPaymentAmountReceived'),
+                OrderPagePanel::handle('hasPaymentAmountCaptured'),
+                OrderPagePanel::handle('hasPaymentMethod'),
+            ],
+            'refunds' => [
+                self::headline('refunds'),
+                OrderPagePanel::handle('refundsEmptyInfo'),
+                OrderPagePanel::handle('refundSummaries'),
+                OrderPagePanel::handle('hasRefunds'),
+            ],
+            'disputes' => [
+                self::headline('disputes'),
+                OrderPagePanel::handle('disputesEmptyInfo'),
+                OrderPagePanel::handle('disputeSummaries'),
+                OrderPagePanel::handle('hasDisputes'),
             ],
         ];
-        $displayed = [];
-
-        foreach ($sections as $tabSections) {
-            foreach ($tabSections as $handles) {
-                $displayed = [...$displayed, ...$handles];
-            }
-        }
-
-        $technical = array_values(array_diff(OrderSchema::fields(), $displayed));
-        $sections['technical'] = [
-            'identity' => array_values(array_intersect($technical, ['title', 'uuid', 'userUuid', 'languageCode'])),
-            'references' => array_values(array_intersect($technical, OrderSchema::REFERENCES)),
-            'history' => array_values(array_intersect($technical, OrderSchema::TIMESTAMPS)),
-            'checkoutAttempt' => [
-                ...array_map(
-                    static fn(string $field): string => OrderPagePanel::handle('checkoutAttempt' . ucfirst($field)),
-                    OrderPagePanel::CHECKOUT_ATTEMPT_FIELDS,
-                ),
-                OrderPagePanel::handle('checkoutSessionRequest'),
-            ],
-            'checkoutFailure' => [
-                OrderPagePanel::handle('checkoutFailureType'),
-                OrderPagePanel::handle('checkoutFailureRequestId'),
-                OrderPagePanel::handle('checkoutFailureProviderCode'),
-                OrderPagePanel::handle('checkoutFailureProviderType'),
-                OrderPagePanel::handle('checkoutFailureRetryable'),
-                OrderPagePanel::handle('checkoutFailureOccurredAt'),
-            ],
-            'operations' => array_values(array_diff(
-                $technical,
-                ['title', 'uuid', 'userUuid', 'languageCode', 'checkoutAttempt'],
-                OrderSchema::REFERENCES,
-                OrderSchema::TIMESTAMPS,
-            )),
+        $tabs = [
+            'overview' => self::overviewTab(),
+            'payment' => self::paymentTab($paymentSections),
+            'technical' => self::technicalTab(),
         ];
-        $tabs = ['overview' => self::overviewTab()];
-
-        foreach ($sections as $tabName => $tabSections) {
-            $tabs[$tabName] = $tabName === 'payment'
-                ? self::paymentTab($tabSections)
-                : self::tab($tabName, $tabSections);
-        }
 
         return [
             'title' => 'programmatordev.stripe-checkout.orders.order',
@@ -132,6 +93,7 @@ final class OrderBlueprint
             $field['when'] = match ($sectionName) {
                 'discounts' => [OrderPagePanel::handle('hasDiscounts') => true],
                 'additionalInformation' => [OrderPagePanel::handle('hasAdditionalInformation') => true],
+                'checkoutFailure' => [OrderPagePanel::handle('hasCheckoutFailure') => true],
                 'customerSummary', 'billingAddressSummary' => [
                     'checkoutStatus' => CheckoutStatus::Complete->value,
                 ],
@@ -180,6 +142,10 @@ final class OrderBlueprint
             ...$field,
         ];
 
+        if (($help = self::help($handle)) !== null && isset($field['help']) === false) {
+            $field['help'] = $help;
+        }
+
         $width = match (true) {
             in_array($handle, [
                 'createdAt',
@@ -198,6 +164,9 @@ final class OrderBlueprint
         $when = match ($handle) {
             OrderPagePanel::handle('customerSummary') => [
                 'checkoutStatus' => CheckoutStatus::Complete->value,
+            ],
+            OrderPagePanel::handle('customerAccount') => [
+                OrderPagePanel::handle('hasCustomerAccount') => true,
             ],
             OrderPagePanel::handle('billingAddressSummary') => [
                 'checkoutStatus' => CheckoutStatus::Complete->value,
@@ -239,6 +208,14 @@ final class OrderBlueprint
             OrderPagePanel::handle('paymentFailedAt') => [
                 'paymentStatus' => PaymentStatus::Failed->value,
             ],
+            OrderPagePanel::handle('checkoutFailureType'),
+            OrderPagePanel::handle('checkoutFailureRequestId'),
+            OrderPagePanel::handle('checkoutFailureProviderCode'),
+            OrderPagePanel::handle('checkoutFailureProviderType'),
+            OrderPagePanel::handle('checkoutFailureRetryable'),
+            OrderPagePanel::handle('checkoutFailureOccurredAt') => [
+                OrderPagePanel::handle('hasCheckoutFailure') => true,
+            ],
             OrderPagePanel::handle('refundsEmptyInfo') => [
                 OrderPagePanel::handle('hasRefunds') => false,
             ],
@@ -251,6 +228,8 @@ final class OrderBlueprint
             OrderPagePanel::handle('disputeSummaries') => [
                 OrderPagePanel::handle('hasDisputes') => true,
             ],
+            'refunds' => [OrderPagePanel::handle('hasRefunds') => true],
+            'disputes' => [OrderPagePanel::handle('hasDisputes') => true],
             OrderPagePanel::handle('shippingMethod'),
             OrderPagePanel::handle('deliveryEstimate'),
             OrderPagePanel::handle('shippingAddressSummary') => [
@@ -313,6 +292,10 @@ final class OrderBlueprint
             'orderDiscounts' => self::orderDiscountsField(),
             'checkoutCustomFields' => self::checkoutCustomFieldsField(),
             'customerSummary' => self::customerSummaryField(),
+            'customerAccount' => [
+                'max' => 1,
+                'type' => 'users',
+            ],
             'billingAddressSummary' => self::billingAddressSummaryField(),
             'shippingAddressSummary' => self::addressSummaryField(),
             'hasDiscounts',
@@ -321,6 +304,7 @@ final class OrderBlueprint
             'hasBillingInformation',
             'hasBillingTaxId',
             'hasCheckoutCustomFields',
+            'hasCustomerAccount',
             'hasRefundedAmount',
             'hasTermsOfServiceConsent',
             'hasPromotionalEmailConsent',
@@ -328,6 +312,7 @@ final class OrderBlueprint
             'hasPaymentAmountReceived',
             'hasPaymentAmountCaptured',
             'hasPaymentMethod',
+            'hasCheckoutFailure',
             'hasRefunds',
             'hasDisputes',
             'requiresShipping' => [
@@ -428,7 +413,11 @@ final class OrderBlueprint
             ],
             'checkoutSessionRequest' => self::factsField(),
             'checkoutFailureRetryable' => ['type' => 'toggle'],
-            'checkoutFailureOccurredAt', 'checkoutAttemptRetryUntil' => self::dateProperties(),
+            'checkoutFailureOccurredAt', 'checkoutAttemptRetryUntil' => ['type' => 'text'],
+            'checkoutAttemptInitiatingUrl',
+            'checkoutAttemptSuccessUrl',
+            'checkoutAttemptCancelUrl',
+            'checkoutAttemptReturnUrl' => ['type' => 'url'],
             null => null,
             default => ['type' => 'text'],
         };
@@ -481,6 +470,27 @@ final class OrderBlueprint
         }
 
         return $name;
+    }
+
+    private static function help(string $handle): ?string
+    {
+        $help = match ($handle) {
+            OrderPagePanel::handle('checkoutAttemptTokenHash') => 'tokenHash',
+            OrderPagePanel::handle('checkoutAttemptBindingFingerprint') => 'bindingFingerprint',
+            OrderPagePanel::handle('checkoutAttemptRequestFingerprint') => 'requestFingerprint',
+            OrderPagePanel::handle('checkoutAttemptIdempotencyKey') => 'idempotencyKey',
+            OrderPagePanel::handle('checkoutAttemptCredentialFingerprint') => 'credentialFingerprint',
+            OrderPagePanel::handle('checkoutAttemptRetryUntil') => 'retryUntil',
+            OrderPagePanel::handle('checkoutAttemptGuestReference') => 'guestReference',
+            OrderPagePanel::handle('checkoutSessionRequest') => 'sessionRequest',
+            'events' => 'events',
+            'lifecycleDeliveries' => 'lifecycleDeliveries',
+            default => null,
+        };
+
+        return $help === null
+            ? null
+            : 'programmatordev.stripe-checkout.orders.help.' . $help;
     }
 
     private static function headline(string $sectionName): string
@@ -556,6 +566,165 @@ final class OrderBlueprint
         ];
     }
 
+    /** @return array<string, mixed> */
+    private static function technicalTab(): array
+    {
+        return [
+            'label' => 'programmatordev.stripe-checkout.orders.tabs.technical',
+            'sections' => [
+                'technicalDetails' => [
+                    'type' => 'fields',
+                    'fields' => self::technicalFields(),
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * One full-width grid preserves native headline spacing while allowing
+     * related scalar fields to share rows.
+     *
+     * @return array<string, mixed>
+     */
+    private static function technicalFields(): array
+    {
+        $fields = [];
+
+        $fields[self::headline('references')] = self::fieldAtWidth(self::headline('references'), '1/1');
+
+        $referenceWidths = [
+            'stripeCheckoutSessionId' => '1/1',
+            'stripePaymentIntentId' => '1/2',
+            'stripeChargeId' => '1/2',
+            'stripeCustomerId' => '1/3',
+            'stripeInvoiceId' => '1/3',
+            'stripeShippingRateId' => '1/3',
+        ];
+
+        foreach ($referenceWidths as $handle => $width) {
+            $fields[$handle] = self::fieldAtWidth($handle, $width);
+        }
+
+        $fields[self::headline('checkoutAttempt')] = self::fieldAtWidth(self::headline('checkoutAttempt'), '1/1');
+
+        $checkoutAttemptWidths = [
+            'tokenHash' => '1/2',
+            'bindingFingerprint' => '1/2',
+            'requestFingerprint' => '1/2',
+            'idempotencyKey' => '1/2',
+            'stripeApiVersion' => '1/3',
+            'credentialMode' => '1/3',
+            'source' => '1/3',
+            'credentialFingerprint' => '1/2',
+            'operation' => '1/2',
+            'retryUntil' => '1/3',
+            'cartRevision' => '1/3',
+            'guestReference' => '1/3',
+            'uiMode' => '1/3',
+            'initiatingUrl' => '2/3',
+            'successUrl' => '1/2',
+            'cancelUrl' => '1/2',
+            'returnUrl' => '1/1',
+        ];
+
+        foreach ($checkoutAttemptWidths as $name => $width) {
+            $handle = OrderPagePanel::handle('checkoutAttempt' . ucfirst($name));
+            $fields[$handle] = self::fieldAtWidth($handle, $width);
+        }
+
+        $checkoutSessionRequest = OrderPagePanel::handle('checkoutSessionRequest');
+        $fields[$checkoutSessionRequest] = self::fieldAtWidth($checkoutSessionRequest, '1/1');
+
+        $fields[self::headline('checkoutFailure')] = self::fieldAtWidth(self::headline('checkoutFailure'), '1/1');
+
+        $checkoutFailureWidths = [
+            'checkoutFailureType' => '1/3',
+            'checkoutFailureProviderType' => '1/3',
+            'checkoutFailureRetryable' => '1/3',
+            'checkoutFailureRequestId' => '1/1',
+            'checkoutFailureProviderCode' => '1/2',
+            'checkoutFailureOccurredAt' => '1/2',
+        ];
+
+        foreach ($checkoutFailureWidths as $name => $width) {
+            $handle = OrderPagePanel::handle($name);
+            $fields[$handle] = self::fieldAtWidth($handle, $width);
+        }
+
+        $hasCheckoutFailure = OrderPagePanel::handle('hasCheckoutFailure');
+        $fields[$hasCheckoutFailure] = self::field($hasCheckoutFailure);
+
+        $fields[self::headline('recordMetadata')] = self::fieldAtWidth(self::headline('recordMetadata'), '1/1');
+
+        $recordWidths = [
+            'uuid' => '1/2',
+            'userUuid' => '1/2',
+            'languageCode' => '1/4',
+            'stripeCheckout' => '1/2',
+        ];
+
+        foreach ($recordWidths as $handle => $width) {
+            $fields[$handle] = self::fieldAtWidth($handle, $width);
+        }
+
+        $formattedUpdatedAt = OrderPagePanel::handle('formattedUpdatedAt');
+        $fields[$formattedUpdatedAt] = self::fieldAtWidth($formattedUpdatedAt, '1/4');
+
+        $fields[self::headline('technicalDates')] = self::fieldAtWidth(self::headline('technicalDates'), '1/1');
+
+        foreach ([
+            'checkoutExpiresAt',
+            'checkoutOpenedAt',
+        ] as $name) {
+            $handle = OrderPagePanel::handle('formatted' . ucfirst($name));
+            $fields[$handle] = self::fieldAtWidth($handle, '1/2');
+        }
+
+        foreach ([
+            'creationUncertainAt',
+            'creationFailedAt',
+            'checkoutExpiredAt',
+            'refundUpdatedAt',
+            'disputeUpdatedAt',
+            'lastEventAt',
+        ] as $name) {
+            $handle = OrderPagePanel::handle('formatted' . ucfirst($name));
+            $fields[$handle] = self::fieldAtWidth($handle, '1/3');
+        }
+
+        $fullWidthGroups = [
+            'purchaseSnapshots' => [
+                'stripeShippingRateIds',
+                'initiatingLineItems',
+                'lineItems',
+                'discounts',
+                'tax',
+                'shipping',
+                'customFields',
+            ],
+            'financialRecords' => [
+                'payment',
+                'refunds',
+                'disputes',
+            ],
+            'processingHistory' => [
+                'events',
+                'lifecycleDeliveries',
+            ],
+        ];
+
+        foreach ($fullWidthGroups as $sectionName => $handles) {
+            $headline = self::headline($sectionName);
+            $fields[$headline] = self::fieldAtWidth($headline, '1/1');
+
+            foreach ($handles as $handle) {
+                $fields[$handle] = self::fieldAtWidth($handle, '1/1');
+            }
+        }
+
+        return $fields;
+    }
+
     /**
      * A single field grid lets Kirby collapse conditional order sections.
      *
@@ -614,6 +783,10 @@ final class OrderBlueprint
         $fields[self::headline('customerSummary')] = self::fieldAtWidth(self::headline('customerSummary'), '1/1');
         $fields[OrderPagePanel::handle('customerSummary')] = self::fieldAtWidth(
             OrderPagePanel::handle('customerSummary'),
+            '1/1',
+        );
+        $fields[OrderPagePanel::handle('customerAccount')] = self::fieldAtWidth(
+            OrderPagePanel::handle('customerAccount'),
             '1/1',
         );
 
@@ -683,6 +856,7 @@ final class OrderBlueprint
             'hasBillingInformation',
             'hasBillingTaxId',
             'hasCheckoutCustomFields',
+            'hasCustomerAccount',
             'hasRefundedAmount',
             'hasTermsOfServiceConsent',
             'hasPromotionalEmailConsent',
@@ -717,32 +891,6 @@ final class OrderBlueprint
         }
 
         return $fields;
-    }
-
-    /**
-     * @param array<string, list<string>> $sections
-     * @return array<string, mixed>
-     */
-    private static function tab(string $name, array $sections): array
-    {
-        $blueprintSections = [];
-
-        foreach ($sections as $sectionName => $handles) {
-            if ($handles === []) {
-                continue;
-            }
-
-            $blueprintSections[$sectionName] = [
-                'type' => 'fields',
-                'headline' => 'programmatordev.stripe-checkout.orders.sections.' . $sectionName,
-                'fields' => self::fields($handles),
-            ];
-        }
-
-        return [
-            'label' => 'programmatordev.stripe-checkout.orders.tabs.' . $name,
-            'sections' => $blueprintSections,
-        ];
     }
 
     /**
@@ -788,7 +936,6 @@ final class OrderBlueprint
                 'description' => [],
                 'quantity' => ['align' => 'right'],
                 'total' => ['align' => 'right'],
-                'currency' => [],
             ],
             types: [
                 'initiatingIndex' => 'number',
@@ -991,7 +1138,7 @@ final class OrderBlueprint
     /** @return array<string, mixed> */
     private static function discountsField(): array
     {
-        return self::structureField(
+        $field = self::structureField(
             members: [
                 'discountId',
                 'couponId',
@@ -1012,7 +1159,6 @@ final class OrderBlueprint
                 'couponName' => [],
                 'promotionCode' => [],
                 'amount' => ['align' => 'right'],
-                'currency' => [],
             ],
             types: [
                 'providerAmount' => 'number',
@@ -1021,6 +1167,12 @@ final class OrderBlueprint
                 'providerMinimumAmount' => 'number',
             ],
         );
+
+        foreach (['providerAmount', 'providerMinimumAmount'] as $providerAmount) {
+            $field['fields'][$providerAmount]['help'] = 'programmatordev.stripe-checkout.orders.help.providerUnits';
+        }
+
+        return $field;
     }
 
     /** @return array<string, mixed> */
@@ -1037,21 +1189,20 @@ final class OrderBlueprint
             'providerTax',
             'total',
             'providerTotal',
-            'deliveryEstimate',
+            'deliveryEstimateMinimum',
+            'deliveryEstimateMaximum',
+            'deliveryEstimateUnit',
             'taxBehavior',
             'taxCode',
         ]);
-        $deliveryEstimate = self::objectField([
-            'minimum',
-            'maximum',
-            'unit',
-        ]);
-        $deliveryEstimate['fields']['minimum']['type'] = 'number';
-        $deliveryEstimate['fields']['maximum']['type'] = 'number';
-        $field['fields']['deliveryEstimate'] = self::nestedField('deliveryEstimate', $deliveryEstimate);
+
+        foreach (['deliveryEstimateMinimum', 'deliveryEstimateMaximum'] as $estimate) {
+            $field['fields'][$estimate]['type'] = 'number';
+        }
 
         foreach (['providerSubtotal', 'providerTax', 'providerTotal'] as $providerAmount) {
             $field['fields'][$providerAmount]['type'] = 'number';
+            $field['fields'][$providerAmount]['help'] = 'programmatordev.stripe-checkout.orders.help.providerUnits';
         }
 
         return $field;
@@ -1071,6 +1222,7 @@ final class OrderBlueprint
         ]);
         $field['fields']['automaticTaxEnabled']['type'] = 'toggle';
         $field['fields']['providerAmount']['type'] = 'number';
+        $field['fields']['providerAmount']['help'] = 'programmatordev.stripe-checkout.orders.help.providerUnits';
         $field['fields']['breakdown'] = self::nestedField('breakdown', self::taxBreakdownField());
 
         return $field;
@@ -1079,7 +1231,7 @@ final class OrderBlueprint
     /** @return array<string, mixed> */
     private static function taxBreakdownField(): array
     {
-        return self::structureField(
+        $field = self::structureField(
             members: [
                 'target',
                 'targetId',
@@ -1104,7 +1256,6 @@ final class OrderBlueprint
             columns: [
                 'displayName' => [],
                 'amount' => ['align' => 'right'],
-                'currency' => [],
                 'percentage' => ['align' => 'right'],
             ],
             types: [
@@ -1113,6 +1264,12 @@ final class OrderBlueprint
                 'inclusive' => 'toggle',
             ],
         );
+
+        foreach (['providerAmount', 'providerTaxableAmount'] as $providerAmount) {
+            $field['fields'][$providerAmount]['help'] = 'programmatordev.stripe-checkout.orders.help.providerUnits';
+        }
+
+        return $field;
     }
 
     /** @return array<string, mixed> */
@@ -1171,10 +1328,11 @@ final class OrderBlueprint
                 'providerSubtotal',
             ],
             columns: [
-                'name' => [],
+                'name' => [
+                    'label' => 'programmatordev.stripe-checkout.orders.fields.item',
+                ],
                 'quantity' => ['align' => 'right'],
                 'subtotal' => ['align' => 'right'],
-                'currency' => [],
             ],
             types: [
                 'quantity' => 'number',
@@ -1193,13 +1351,17 @@ final class OrderBlueprint
         $field['fields']['images']['type'] = 'tags';
         $field['fields']['metadata'] = self::nestedField('metadata', self::factsField());
 
+        foreach (['providerPrice', 'providerSubtotal'] as $providerAmount) {
+            $field['fields'][$providerAmount]['help'] = 'programmatordev.stripe-checkout.orders.help.providerUnits';
+        }
+
         return $field;
     }
 
     /** @return array<string, mixed> */
     private static function eventsField(): array
     {
-        return self::structureField(
+        $field = self::structureField(
             members: [
                 'id',
                 'type',
@@ -1220,6 +1382,8 @@ final class OrderBlueprint
             ],
             types: ['attempts' => 'number'],
         );
+
+        return $field;
     }
 
     /** @return array<string, mixed> */
@@ -1264,11 +1428,13 @@ final class OrderBlueprint
         );
 
         foreach (['occurredAt', 'createdAt', 'expiresAt', 'payloadPrunedAt', 'lastAttemptAt'] as $timestamp) {
-            $field['fields'][$timestamp] = [
-                ...$field['fields'][$timestamp],
-                ...self::dateProperties(),
-            ];
+            $field['fields'][$timestamp]['type'] = 'text';
         }
+
+        $field['fields']['actionFingerprint']['help'] = 'programmatordev.stripe-checkout.orders.help.actionFingerprint';
+        $field['fields']['payloadRetained']['help'] = 'programmatordev.stripe-checkout.orders.help.payloadRetained';
+        $field['fields']['expiresAt']['help'] = 'programmatordev.stripe-checkout.orders.help.deliveryExpiresAt';
+        $field['fields']['payloadPrunedAt']['help'] = 'programmatordev.stripe-checkout.orders.help.payloadPrunedAt';
 
         return $field;
     }
@@ -1295,29 +1461,17 @@ final class OrderBlueprint
             members: $members,
             columns: [
                 'amount' => ['align' => 'right'],
-                'currency' => [],
                 'status' => [],
                 'firstObservedAt' => [],
             ],
         );
         $field['limit'] = 10;
 
-        // Native dates display local ISO timestamps; provider-created Unix times remain exact values in text fields.
-        foreach (['firstObservedAt', 'updatedAt'] as $dateField) {
-            $field['fields'][$dateField] = [
-                ...$field['fields'][$dateField],
-                ...self::dateProperties(),
-            ];
-        }
-
-        $field['fields']['createdAt']['help'] = 'programmatordev.stripe-checkout.orders.refundCreatedAtHelp';
-
         if ($handle === 'disputes') {
             foreach (['evidenceHasEvidence', 'evidencePastDue'] as $evidenceFlag) {
                 $field['fields'][$evidenceFlag]['type'] = 'toggle';
             }
 
-            $field['fields']['evidenceDueBy']['help'] = 'programmatordev.stripe-checkout.orders.disputeEvidenceDueByHelp';
             $field['fields']['balanceTransactions'] = self::nestedField('balanceTransactions', self::structureField(
                 members: ['stripeBalanceTransactionId', 'currency', 'amount', 'fee', 'net', 'createdAt'],
                 columns: [
@@ -1327,6 +1481,7 @@ final class OrderBlueprint
                 ],
                 help: 'programmatordev.stripe-checkout.orders.disputeBalanceHelp',
             ));
+
         }
 
         return $field;

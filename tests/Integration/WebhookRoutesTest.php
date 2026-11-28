@@ -1066,25 +1066,31 @@ final class WebhookRoutesTest extends KirbyTestCase
         $form = Form::for($page);
         /** @var array<string, mixed> $input */
         $input = $form->toFormValues();
-        $rows = OrderData::list($input['refunds']);
+        $panelValues = $page->panel()->versions()['latest'] ?? null;
+        $this->assertIsArray($panelValues);
+        $rows = OrderData::list($panelValues['refunds'] ?? null);
         $row = OrderData::map($rows[0]);
-        $this->assertSame('16.00', $row['amount']);
+        $this->assertSame('€16.00', $row['amount']);
         $this->assertSame('EUR', $row['currency']);
         $this->assertSame('succeeded', $row['status']);
         $this->assertSame('re_webhook', $row['striperefundid']);
         $this->assertSame('requested_by_customer', $row['reason']);
-        $this->assertSame((string) OrderData::integer($refund['created']), $row['createdat']);
+        $this->assertSame(
+            (new DateTimeImmutable())->setTimestamp(OrderData::integer($refund['created']))->format('Y-m-d H:i:s'),
+            $row['createdat'],
+        );
         $storedRefund = OrderData::map(OrderData::list($before['refunds'])[0]);
         $this->assertSame((new DateTimeImmutable(OrderData::string($storedRefund['firstObservedAt'])))->format('Y-m-d H:i:s'), $row['firstobservedat']);
-        $this->assertStringNotContainsString('PRIVATE_REFUND', json_encode($input['refunds'], JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('PRIVATE_REFUND', json_encode($rows, JSON_THROW_ON_ERROR));
 
         $page->update([...$input, 'note' => 'Refund inspected']);
         $this->assertSame($before, $this->data());
         $page = $this->orders->requirePage($this->order->pageUuid());
         $this->assertSame('Refund inspected', $page->version('latest')->read('default')['note'] ?? null);
 
-        $row['amount'] = '1.00';
-        $input['refunds'] = [$row];
+        $rawRefund = OrderData::map(OrderData::list($input['refunds'])[0]);
+        $rawRefund['amount'] = '1.00';
+        $input['refunds'] = [$rawRefund];
         $this->expectException(\Kirby\Exception\PermissionException::class);
         $page->update($input);
     }
@@ -1568,27 +1574,36 @@ final class WebhookRoutesTest extends KirbyTestCase
         $form = Form::for($page);
         /** @var array<string, mixed> $input */
         $input = $form->toFormValues();
-        $rows = OrderData::list($input['disputes']);
+        $panelValues = $page->panel()->versions()['latest'] ?? null;
+        $this->assertIsArray($panelValues);
+        $rows = OrderData::list($panelValues['disputes'] ?? null);
         $row = OrderData::map($rows[0]);
-        $this->assertSame('16.00', $row['amount']);
+        $this->assertSame('€16.00', $row['amount']);
         $this->assertSame('EUR', $row['currency']);
         $this->assertSame('needs_response', $row['status']);
         $this->assertSame('du_webhook', $row['stripedisputeid']);
         $this->assertSame('fraudulent', $row['reason']);
         $evidenceDetails = OrderData::map($dispute['evidence_details']);
-        $this->assertSame((string) OrderData::integer($evidenceDetails['due_by']), $row['evidencedueby']);
-        $this->assertSame((string) OrderData::integer($dispute['created']), $row['createdat']);
+        $this->assertSame(
+            (new DateTimeImmutable())->setTimestamp(OrderData::integer($evidenceDetails['due_by']))->format('Y-m-d H:i:s'),
+            $row['evidencedueby'],
+        );
+        $this->assertSame(
+            (new DateTimeImmutable())->setTimestamp(OrderData::integer($dispute['created']))->format('Y-m-d H:i:s'),
+            $row['createdat'],
+        );
         $storedDispute = OrderData::map(OrderData::list($before['disputes'])[0]);
         $this->assertSame((new DateTimeImmutable(OrderData::string($storedDispute['firstObservedAt'])))->format('Y-m-d H:i:s'), $row['firstobservedat']);
-        $this->assertStringNotContainsString('PRIVATE_DISPUTE', json_encode($input['disputes'], JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('PRIVATE_DISPUTE', json_encode($rows, JSON_THROW_ON_ERROR));
 
         $page->update([...$input, 'note' => 'Dispute inspected']);
         $this->assertSame($before, $this->data());
         $page = $this->orders->requirePage($this->order->pageUuid());
         $this->assertSame('Dispute inspected', $page->version('latest')->read('default')['note'] ?? null);
 
-        $row['amount'] = '1.00';
-        $input['disputes'] = [$row];
+        $rawDispute = OrderData::map(OrderData::list($input['disputes'])[0]);
+        $rawDispute['amount'] = '1.00';
+        $input['disputes'] = [$rawDispute];
         $this->expectException(\Kirby\Exception\PermissionException::class);
         $page->update($input);
     }

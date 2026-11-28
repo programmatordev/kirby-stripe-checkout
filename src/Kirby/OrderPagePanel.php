@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 use Brick\Math\BigDecimal;
 use DateTimeImmutable;
 use DateTimeZone;
+use Kirby\Cms\App;
 use Kirby\Cms\Language;
 use Kirby\Form\Fields;
 use Kirby\Panel\Page;
@@ -120,6 +121,7 @@ final class OrderPagePanel extends Page
 
         $projectionInput = self::projection(
             order: $this->orderData($model),
+            kirby: $model->kirby(),
             panelLocale: $this->panelLocale(),
             moneyFormatter: new MoneyFormatter($model->kirby()),
         );
@@ -372,6 +374,7 @@ final class OrderPagePanel extends Page
      */
     private static function projection(
         array $order,
+        App $kirby,
         string $panelLocale,
         MoneyFormatter $moneyFormatter,
     ): array {
@@ -414,6 +417,8 @@ final class OrderPagePanel extends Page
             ? self::translate('orders.paymentFailures.notProvided')
             : $failureMessage;
         $refundedTotal = OrderData::nullableString($order['refundedTotal'] ?? null);
+        $userUuid = OrderData::nullableString($order['userUuid'] ?? null);
+        $hasCustomerAccount = $userUuid !== null && $kirby->user($userUuid) !== null;
 
         $values = [
             self::handle('hasDiscounts') => $discounts !== [],
@@ -422,6 +427,7 @@ final class OrderPagePanel extends Page
             self::handle('hasBillingInformation') => $hasBillingInformation,
             self::handle('hasBillingTaxId') => $hasBillingTaxId,
             self::handle('hasCheckoutCustomFields') => $checkoutCustomFields !== [],
+            self::handle('hasCustomerAccount') => $hasCustomerAccount,
             self::handle('hasRefundedAmount') => $refundedTotal !== null
                 && BigDecimal::of($refundedTotal)->isZero() === false,
             self::handle('hasTermsOfServiceConsent') => $termsOfServiceConsent !== null,
@@ -430,10 +436,12 @@ final class OrderPagePanel extends Page
             self::handle('hasPaymentAmountReceived') => $paymentAmountReceived !== null,
             self::handle('hasPaymentAmountCaptured') => $paymentAmountCaptured !== null,
             self::handle('hasPaymentMethod') => $paymentMethod !== null,
+            self::handle('hasCheckoutFailure') => $providerFailure !== [],
             self::handle('hasRefunds') => $refunds !== [],
             self::handle('hasDisputes') => $disputes !== [],
             self::handle('requiresShipping') => $requiresShipping,
             self::handle('customerSummary') => $customer,
+            self::handle('customerAccount') => $hasCustomerAccount ? [$userUuid] : [],
             self::handle('termsOfServiceConsent') => $termsOfServiceConsent,
             self::handle('promotionalEmailConsent') => $promotionalEmailConsent,
             self::handle('billingAddressSummary') => $billingAddress,
@@ -452,6 +460,15 @@ final class OrderPagePanel extends Page
             self::handle('formattedCheckoutCompletedAt') => self::formattedDate($order['checkoutCompletedAt'] ?? null),
             self::handle('formattedPaidAt') => self::formattedDate($order['paidAt'] ?? null),
             self::handle('formattedPaymentFailedAt') => self::formattedDate($order['paymentFailedAt'] ?? null),
+            self::handle('formattedUpdatedAt') => self::formattedDate($order['updatedAt'] ?? null),
+            self::handle('formattedCheckoutExpiresAt') => self::formattedDate($order['checkoutExpiresAt'] ?? null),
+            self::handle('formattedCheckoutOpenedAt') => self::formattedDate($order['checkoutOpenedAt'] ?? null),
+            self::handle('formattedCreationUncertainAt') => self::formattedDate($order['creationUncertainAt'] ?? null),
+            self::handle('formattedCreationFailedAt') => self::formattedDate($order['creationFailedAt'] ?? null),
+            self::handle('formattedCheckoutExpiredAt') => self::formattedDate($order['checkoutExpiredAt'] ?? null),
+            self::handle('formattedRefundUpdatedAt') => self::formattedDate($order['refundUpdatedAt'] ?? null),
+            self::handle('formattedDisputeUpdatedAt') => self::formattedDate($order['disputeUpdatedAt'] ?? null),
+            self::handle('formattedLastEventAt') => self::formattedDate($order['lastEventAt'] ?? null),
             self::handle('formattedPaymentAmount') => self::formattedAmount($paymentAmount, $paymentCurrency, $panelLocale, $moneyFormatter),
             self::handle('formattedPaymentAmountReceived') => self::formattedAmount($paymentAmountReceived, $paymentCurrency, $panelLocale, $moneyFormatter),
             self::handle('formattedPaymentAmountCaptured') => self::formattedAmount($paymentAmountCaptured, $paymentCurrency, $panelLocale, $moneyFormatter),
@@ -486,13 +503,56 @@ final class OrderPagePanel extends Page
             self::handle('checkoutFailureProviderCode') => $providerFailure['providerCode'] ?? null,
             self::handle('checkoutFailureProviderType') => $providerFailure['providerType'] ?? null,
             self::handle('checkoutFailureRetryable') => $providerFailure['retryable'] ?? null,
-            self::handle('checkoutFailureOccurredAt') => $providerFailure['occurredAt'] ?? null,
-            'initiatingLineItems' => self::initiatingLineItems($order['initiatingLineItems'] ?? null),
+            self::handle('checkoutFailureOccurredAt') => self::formattedDate($providerFailure['occurredAt'] ?? null),
+            'initiatingLineItems' => self::initiatingLineItems(
+                value: $order['initiatingLineItems'] ?? null,
+                panelLocale: $panelLocale,
+                moneyFormatter: $moneyFormatter,
+            ),
+            'lineItems' => self::technicalLineItems(
+                value: $order['lineItems'] ?? null,
+                panelLocale: $panelLocale,
+                moneyFormatter: $moneyFormatter,
+            ),
+            'discounts' => self::technicalDiscounts(
+                value: $order['discounts'] ?? null,
+                panelLocale: $panelLocale,
+                moneyFormatter: $moneyFormatter,
+            ),
+            'tax' => self::technicalTax(
+                value: $order['tax'] ?? null,
+                panelLocale: $panelLocale,
+                moneyFormatter: $moneyFormatter,
+            ),
+            'shipping' => self::technicalShipping(
+                value: $order['shipping'] ?? null,
+                panelLocale: $panelLocale,
+                moneyFormatter: $moneyFormatter,
+            ),
+            'payment' => self::technicalPayment(
+                value: $order['payment'] ?? null,
+                panelLocale: $panelLocale,
+                moneyFormatter: $moneyFormatter,
+            ),
+            'refunds' => self::technicalRefunds(
+                value: $order['refunds'] ?? null,
+                panelLocale: $panelLocale,
+                moneyFormatter: $moneyFormatter,
+            ),
+            'disputes' => self::technicalDisputes(
+                value: $order['disputes'] ?? null,
+                panelLocale: $panelLocale,
+                moneyFormatter: $moneyFormatter,
+            ),
+            'events' => self::technicalEvents($order['events'] ?? null),
             'lifecycleDeliveries' => self::lifecycleDeliveries($order['lifecycleDeliveries'] ?? null),
         ];
 
         foreach (self::CHECKOUT_ATTEMPT_FIELDS as $field) {
-            $values[self::handle('checkoutAttempt' . ucfirst($field))] = $checkoutAttempt[$field] ?? null;
+            $values[self::handle('checkoutAttempt' . ucfirst($field))] = self::checkoutAttemptValue(
+                field: $field,
+                value: $checkoutAttempt[$field] ?? null,
+            );
         }
 
         $normalized = [];
@@ -503,6 +563,24 @@ final class OrderPagePanel extends Page
         }
 
         return $normalized;
+    }
+
+    private static function checkoutAttemptValue(string $field, mixed $value): mixed
+    {
+        if ($field === 'retryUntil') {
+            return self::formattedDate($value);
+        }
+
+        return match ([$field, $value]) {
+            ['credentialMode', 'test'] => self::translate('credentialMode.test'),
+            ['credentialMode', 'live'] => self::translate('credentialMode.live'),
+            ['credentialMode', 'unknown'] => self::translate('credentialMode.unknown'),
+            ['source', 'cart'] => self::translate('orders.checkoutSources.cart'),
+            ['source', 'direct'] => self::translate('orders.checkoutSources.direct'),
+            ['uiMode', 'hosted'] => self::translate('settings.uiMode.hosted'),
+            ['uiMode', 'embedded'] => self::translate('settings.uiMode.embedded'),
+            default => $value,
+        };
     }
 
     // Stripe uses separate outcome vocabularies for terms and promotional consent.
@@ -684,23 +762,227 @@ final class OrderPagePanel extends Page
     }
 
     /** @return list<array<string, mixed>> */
-    private static function initiatingLineItems(mixed $value): array
-    {
+    private static function initiatingLineItems(
+        mixed $value,
+        string $panelLocale,
+        MoneyFormatter $moneyFormatter,
+    ): array {
         $items = [];
 
         foreach (self::list($value) as $item) {
             $item = self::map($item);
             $providerAmounts = self::map($item['providerAmounts'] ?? null);
+            $currency = OrderData::string($item['currency'] ?? null);
             $items[] = [
                 ...$item,
                 'metadata' => self::facts($item['metadata'] ?? null),
+                'price' => self::formattedAmount($item['price'] ?? null, $currency, $panelLocale, $moneyFormatter),
                 'providerPrice' => $providerAmounts['price'] ?? null,
+                'subtotal' => self::formattedAmount($item['subtotal'] ?? null, $currency, $panelLocale, $moneyFormatter),
                 'providerSubtotal' => $providerAmounts['subtotal'] ?? null,
             ];
             unset($items[array_key_last($items)]['providerAmounts']);
         }
 
         return $items;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function technicalLineItems(
+        mixed $value,
+        string $panelLocale,
+        MoneyFormatter $moneyFormatter,
+    ): array {
+        $items = [];
+
+        foreach (self::list($value) as $valueItem) {
+            $item = self::map($valueItem);
+            $currency = OrderData::string($item['currency'] ?? null);
+            $item['price'] = self::formattedAmount($item['price'] ?? null, $currency, $panelLocale, $moneyFormatter);
+            $item['subtotal'] = self::formattedAmount($item['subtotal'] ?? null, $currency, $panelLocale, $moneyFormatter);
+            $item['discount'] = self::formattedAmount($item['discount'] ?? null, $currency, $panelLocale, $moneyFormatter);
+            $item['tax'] = self::formattedAmount($item['tax'] ?? null, $currency, $panelLocale, $moneyFormatter);
+            $item['total'] = self::formattedAmount($item['total'] ?? null, $currency, $panelLocale, $moneyFormatter);
+            $item['discounts'] = self::technicalDiscounts(
+                value: $item['discounts'] ?? null,
+                panelLocale: $panelLocale,
+                moneyFormatter: $moneyFormatter,
+            );
+            $items[] = $item;
+        }
+
+        return $items;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function technicalDiscounts(
+        mixed $value,
+        string $panelLocale,
+        MoneyFormatter $moneyFormatter,
+    ): array {
+        $discounts = [];
+
+        foreach (self::list($value) as $valueDiscount) {
+            $discount = self::map($valueDiscount);
+            $currency = OrderData::string($discount['currency'] ?? null);
+            $minimumAmountCurrency = OrderData::nullableString($discount['minimumAmountCurrency'] ?? null);
+            $discount['amount'] = self::formattedAmount($discount['amount'] ?? null, $currency, $panelLocale, $moneyFormatter);
+            $discount['minimumAmount'] = $minimumAmountCurrency === null
+                ? null
+                : self::formattedAmount($discount['minimumAmount'] ?? null, $minimumAmountCurrency, $panelLocale, $moneyFormatter);
+            $discounts[] = $discount;
+        }
+
+        return $discounts;
+    }
+
+    /** @return array<string, mixed> */
+    private static function technicalTax(
+        mixed $value,
+        string $panelLocale,
+        MoneyFormatter $moneyFormatter,
+    ): array {
+        $tax = self::map($value);
+
+        if ($tax === []) {
+            return [];
+        }
+
+        $currency = OrderData::string($tax['currency'] ?? null);
+        $tax['amount'] = self::formattedAmount($tax['amount'] ?? null, $currency, $panelLocale, $moneyFormatter);
+        $breakdown = [];
+
+        foreach (self::list($tax['breakdown'] ?? null) as $valueEntry) {
+            $entry = self::map($valueEntry);
+            $entryCurrency = OrderData::string($entry['currency'] ?? null);
+            $entry['amount'] = self::formattedAmount($entry['amount'] ?? null, $entryCurrency, $panelLocale, $moneyFormatter);
+            $entry['taxableAmount'] = self::formattedAmount($entry['taxableAmount'] ?? null, $entryCurrency, $panelLocale, $moneyFormatter);
+            $breakdown[] = $entry;
+        }
+
+        $tax['breakdown'] = $breakdown;
+
+        return $tax;
+    }
+
+    /** @return array<string, mixed> */
+    private static function technicalShipping(
+        mixed $value,
+        string $panelLocale,
+        MoneyFormatter $moneyFormatter,
+    ): array {
+        $shipping = self::map($value);
+
+        if ($shipping === []) {
+            return [];
+        }
+
+        $currency = OrderData::string($shipping['currency'] ?? null);
+        $deliveryEstimate = self::map($shipping['deliveryEstimate'] ?? null);
+
+        foreach (['subtotal', 'tax', 'total'] as $field) {
+            $shipping[$field] = self::formattedAmount($shipping[$field] ?? null, $currency, $panelLocale, $moneyFormatter);
+        }
+
+        $shipping['deliveryEstimateMinimum'] = $deliveryEstimate['minimum'] ?? null;
+        $shipping['deliveryEstimateMaximum'] = $deliveryEstimate['maximum'] ?? null;
+        $shipping['deliveryEstimateUnit'] = $deliveryEstimate['unit'] ?? null;
+        unset($shipping['deliveryEstimate']);
+
+        return $shipping;
+    }
+
+    /** @return array<string, mixed> */
+    private static function technicalPayment(
+        mixed $value,
+        string $panelLocale,
+        MoneyFormatter $moneyFormatter,
+    ): array {
+        $payment = self::map($value);
+
+        if ($payment === []) {
+            return [];
+        }
+
+        $currency = OrderData::string($payment['currency'] ?? null);
+
+        foreach (['amount', 'amountReceived', 'amountCaptured'] as $field) {
+            $payment[$field] = self::formattedAmount($payment[$field] ?? null, $currency, $panelLocale, $moneyFormatter);
+        }
+
+        $payment['methodType'] = self::paymentMethodLabel($payment['methodType'] ?? null);
+        $payment['createdAt'] = self::formattedUnixDate($payment['createdAt'] ?? null);
+        $payment['chargeCreatedAt'] = self::formattedUnixDate($payment['chargeCreatedAt'] ?? null);
+
+        return $payment;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function technicalRefunds(
+        mixed $value,
+        string $panelLocale,
+        MoneyFormatter $moneyFormatter,
+    ): array {
+        $refunds = [];
+
+        foreach (self::list($value) as $valueRefund) {
+            $refund = self::map($valueRefund);
+            $currency = OrderData::string($refund['currency'] ?? null);
+            $refund['amount'] = self::formattedAmount($refund['amount'] ?? null, $currency, $panelLocale, $moneyFormatter);
+            $refund['createdAt'] = self::formattedUnixDate($refund['createdAt'] ?? null);
+            $refund['firstObservedAt'] = self::formattedDate($refund['firstObservedAt'] ?? null);
+            $refund['updatedAt'] = self::formattedDate($refund['updatedAt'] ?? null);
+            $refunds[] = $refund;
+        }
+
+        return $refunds;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function technicalDisputes(
+        mixed $value,
+        string $panelLocale,
+        MoneyFormatter $moneyFormatter,
+    ): array {
+        $disputes = [];
+
+        foreach (self::list($value) as $valueDispute) {
+            $dispute = self::map($valueDispute);
+            $currency = OrderData::string($dispute['currency'] ?? null);
+            $dispute['amount'] = self::formattedAmount($dispute['amount'] ?? null, $currency, $panelLocale, $moneyFormatter);
+            $dispute['evidenceDueBy'] = self::formattedUnixDate($dispute['evidenceDueBy'] ?? null);
+            $dispute['createdAt'] = self::formattedUnixDate($dispute['createdAt'] ?? null);
+            $dispute['firstObservedAt'] = self::formattedDate($dispute['firstObservedAt'] ?? null);
+            $dispute['updatedAt'] = self::formattedDate($dispute['updatedAt'] ?? null);
+
+            $balanceTransactions = [];
+
+            foreach (self::list($dispute['balanceTransactions'] ?? null) as $valueTransaction) {
+                $transaction = self::map($valueTransaction);
+                $transaction['createdAt'] = self::formattedUnixDate($transaction['createdAt'] ?? null);
+                $balanceTransactions[] = $transaction;
+            }
+
+            $dispute['balanceTransactions'] = $balanceTransactions;
+            $disputes[] = $dispute;
+        }
+
+        return $disputes;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function technicalEvents(mixed $value): array
+    {
+        $events = [];
+
+        foreach (self::list($value) as $valueEvent) {
+            $event = self::map($valueEvent);
+            $event['createdAt'] = self::formattedUnixDate($event['createdAt'] ?? null);
+            $event['lastAttemptAt'] = self::formattedDate($event['lastAttemptAt'] ?? null);
+            $events[] = $event;
+        }
+
+        return $events;
     }
 
     /** @param array<string, mixed> $order */
@@ -971,6 +1253,11 @@ final class OrderPagePanel extends Page
             $deliveries[] = [
                 ...$delivery,
                 ...$event,
+                'occurredAt' => self::formattedDate($event['occurredAt'] ?? null),
+                'createdAt' => self::formattedDate($delivery['createdAt'] ?? null),
+                'expiresAt' => self::formattedDate($delivery['expiresAt'] ?? null),
+                'payloadPrunedAt' => self::formattedDate($delivery['payloadPrunedAt'] ?? null),
+                'lastAttemptAt' => self::formattedDate($delivery['lastAttemptAt'] ?? null),
                 'payloadRetained' => $payloadRetained,
                 'nextActionType' => $nextActionType,
             ];

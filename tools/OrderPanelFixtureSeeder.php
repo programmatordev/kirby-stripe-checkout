@@ -12,6 +12,7 @@ use Generator;
 use Kirby\Cms\App;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptBinding;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
@@ -38,9 +39,11 @@ use ProgrammatorDev\StripeCheckout\Order\Payment;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailureType;
+use Stripe\BalanceTransaction;
 use Stripe\Charge;
 use Stripe\Checkout\Session;
 use Stripe\Dispute;
+use Stripe\Event;
 use Stripe\PaymentIntent;
 use Stripe\Refund;
 use Stripe\ShippingRate;
@@ -49,6 +52,8 @@ use Stripe\ShippingRate;
 final class OrderPanelFixtureSeeder
 {
     private const CURRENCY = 'EUR';
+
+    private const MEMBER_ORDER_UUID = 'panelorder000022';
 
     private const ORDER_NUMBERS = [
         'panelorder000001' => 'ORD-FIX-CREATING',
@@ -72,11 +77,12 @@ final class OrderPanelFixtureSeeder
         'panelorder000019' => 'ORD-FIX-DISPUTE-WON',
         'panelorder000020' => 'ORD-FIX-FINANCIAL-MIXED',
         'panelorder000021' => 'ORD-FIX-REFUND-ACTION',
+        self::MEMBER_ORDER_UUID => 'ORD-FIX-MEMBER',
     ];
 
     private readonly OrderPageStore $store;
 
-    public function __construct(App $kirby)
+    public function __construct(private readonly App $kirby)
     {
         $this->store = new OrderPageStore($kirby);
     }
@@ -92,10 +98,15 @@ final class OrderPanelFixtureSeeder
                 $existingData = $this->store->data($existing);
                 $orderNumber = OrderData::string($existingData['orderNumber']);
                 $checkoutAttempt = OrderData::map($existingData['checkoutAttempt']);
+                $userUuid = $uuid === self::MEMBER_ORDER_UUID
+                    ? OrderData::nullableString($existingData['userUuid'] ?? null)
+                    : null;
+                $guestReference = $userUuid === null ? 'fixture-' . $uuid : null;
 
                 if (
                     $orderNumber !== self::ORDER_NUMBERS[$uuid]
-                    || $checkoutAttempt['guestReference'] !== 'fixture-' . $uuid
+                    || ($existingData['userUuid'] ?? null) !== $userUuid
+                    || $checkoutAttempt['guestReference'] !== $guestReference
                 ) {
                     throw new \LogicException('The deterministic fixture UUID is already owned by another Order.');
                 }
@@ -114,7 +125,7 @@ final class OrderPanelFixtureSeeder
         // Stable dates keep the catalogue ordering predictable; rerunning the command recreates fixtures removed by housekeeping.
         $createdAt = new DateTimeImmutable('2026-11-01T09:00:00Z');
 
-        return [
+        $fixtures = [
             'panelorder000001' => fn(?OrderPage $page): OrderPage => $this->fixtureOrder(
                 page: $page,
                 uuid: 'panelorder000001',
@@ -345,6 +356,26 @@ final class OrderPanelFixtureSeeder
                 '16.00',
             ),
         ];
+        $member = $this->store->order(OrderData::pageUuid(self::MEMBER_ORDER_UUID));
+        $memberUserUuid = $member === null
+            ? $this->kirby->users()->first()?->uuid()->toString()
+            : OrderData::nullableString($this->store->data($member)['userUuid'] ?? null);
+
+        // A member fixture is useful only when it can demonstrate a real Kirby account.
+        // Once created, retain its original association rather than following user sort order.
+        if ($member !== null || $memberUserUuid !== null) {
+            $fixtures[self::MEMBER_ORDER_UUID] = fn(?OrderPage $page): OrderPage => $this->ensureComplete(
+                $this->fixtureOrder(
+                    page: $page,
+                    uuid: self::MEMBER_ORDER_UUID,
+                    createdAt: $createdAt->modify('+21 days'),
+                    userUuid: $memberUserUuid,
+                ),
+                PaymentStatus::Paid,
+            );
+        }
+
+        return $fixtures;
     }
 
     /** @param list<OrderLineItemSnapshot>|null $lineItems */
@@ -354,12 +385,14 @@ final class OrderPanelFixtureSeeder
         DateTimeImmutable $createdAt,
         CheckoutSource $checkoutSource = CheckoutSource::Cart,
         ?array $lineItems = null,
+        ?string $userUuid = null,
     ): OrderPage {
         return $page ?? $this->createOrder(
             uuid: $uuid,
             createdAt: $createdAt,
             checkoutSource: $checkoutSource,
             lineItems: $lineItems,
+            userUuid: $userUuid,
         );
     }
 
@@ -369,6 +402,7 @@ final class OrderPanelFixtureSeeder
         DateTimeImmutable $createdAt,
         CheckoutSource $checkoutSource = CheckoutSource::Cart,
         ?array $lineItems = null,
+        ?string $userUuid = null,
     ): OrderPage {
         $lineItems ??= [$this->lineItem('Everyday shirt', '32.00', options: [[
             'optionId' => 'colour',
@@ -382,7 +416,7 @@ final class OrderPanelFixtureSeeder
             orderNumber: self::ORDER_NUMBERS[$uuid],
             checkoutSource: $checkoutSource,
             cartRevision: $cartRevision,
-            userUuid: null,
+            userUuid: $userUuid,
             languageCode: 'en',
             uiMode: UiMode::Hosted,
             currency: self::CURRENCY,
@@ -470,7 +504,8 @@ final class OrderPanelFixtureSeeder
             ),
             $context->lineItems(),
         );
-        $guestReference = 'fixture-' . $context->uuid();
+        $userUuid = $context->userUuid();
+        $guestReference = $userUuid === null ? 'fixture-' . $context->uuid() : null;
         $binding = $context->checkoutSource() === CheckoutSource::Cart
             ? AttemptBinding::cart(
                 cart: new CartSnapshot(
@@ -488,11 +523,13 @@ final class OrderPanelFixtureSeeder
                     updatedAt: $createdAt->getTimestamp(),
                 ),
                 contextFingerprint: hash('sha256', 'fixture-context-' . $context->uuid()),
+                userUuid: $userUuid,
                 guestReference: $guestReference,
             )
             : AttemptBinding::direct(
                 items: $productRequests,
                 contextFingerprint: hash('sha256', 'fixture-context-' . $context->uuid()),
+                userUuid: $userUuid,
                 guestReference: $guestReference,
             );
 
@@ -685,6 +722,7 @@ final class OrderPanelFixtureSeeder
     {
         return $this->store->update($page->uuid()->toString(), function (array $data) use ($page): array {
             $completedAt = OrderData::date($data['createdAt'])->modify('+5 minutes');
+            $lastEventAt = $completedAt->modify('+15 minutes');
             $discount = $this->discount();
             $total = '80.76';
 
@@ -700,6 +738,7 @@ final class OrderPanelFixtureSeeder
                 'stripeShippingRateId' => $this->shippingRateId($page->slug()),
                 'checkoutCompletedAt' => OrderData::timestamp($completedAt),
                 'paidAt' => OrderData::timestamp($completedAt),
+                'lastEventAt' => OrderData::timestamp($lastEventAt),
                 'discountTotal' => '5.00',
                 'shippingTotal' => '7.50',
                 'taxTotal' => '10.26',
@@ -756,7 +795,49 @@ final class OrderPanelFixtureSeeder
                     'currency' => self::CURRENCY,
                     'amount' => '10.26',
                     'providerAmount' => 1026,
-                    'breakdown' => null,
+                    'breakdown' => [[
+                        'target' => 'order',
+                        'targetId' => null,
+                        'amount' => '10.26',
+                        'providerAmount' => 1026,
+                        'currency' => self::CURRENCY,
+                        'taxableAmount' => '70.50',
+                        'providerTaxableAmount' => 7050,
+                        'rateId' => 'txr_fixture_standard',
+                        'inclusive' => false,
+                        'percentage' => '14.5532',
+                        'effectivePercentage' => '14.5532',
+                        'jurisdiction' => 'Portugal',
+                        'jurisdictionLevel' => 'country',
+                        'country' => 'PT',
+                        'state' => null,
+                        'taxType' => 'vat',
+                        'rateType' => 'percentage',
+                        'displayName' => 'VAT',
+                        'taxabilityReason' => 'standard_rated',
+                    ]],
+                ],
+                'events' => [
+                    [
+                        'id' => 'evt_fixture_processed_' . $page->slug(),
+                        'type' => Event::CHECKOUT_SESSION_COMPLETED,
+                        'createdAt' => $completedAt->getTimestamp(),
+                        'resourceId' => $this->sessionId($page),
+                        'status' => 'processed',
+                        'attempts' => 1,
+                        'lastAttemptAt' => OrderData::timestamp($completedAt->modify('+1 minute')),
+                        'errorCode' => null,
+                    ],
+                    [
+                        'id' => 'evt_fixture_failed_' . $page->slug(),
+                        'type' => Event::CHECKOUT_SESSION_ASYNC_PAYMENT_SUCCEEDED,
+                        'createdAt' => $completedAt->modify('+10 minutes')->getTimestamp(),
+                        'resourceId' => $this->sessionId($page),
+                        'status' => 'failed',
+                        'attempts' => 2,
+                        'lastAttemptAt' => OrderData::timestamp($lastEventAt),
+                        'errorCode' => CheckoutErrorCode::RECONCILIATION_CONFLICT,
+                    ],
                 ],
             ];
         });
@@ -868,6 +949,18 @@ final class OrderPanelFixtureSeeder
         $observedAt = OrderData::date($data['checkoutCompletedAt'])->modify('+2 hours');
         $paymentIntentId = OrderData::string($data['stripePaymentIntentId']);
 
+        $balanceTransactions = in_array($status, [Dispute::STATUS_LOST, Dispute::STATUS_WON], true)
+            ? [[
+                'id' => 'txn_fixture_' . $suffix . '_' . $page->slug(),
+                'object' => BalanceTransaction::OBJECT_NAME,
+                'currency' => strtolower(self::CURRENCY),
+                'amount' => $status === Dispute::STATUS_WON ? 1600 : -1600,
+                'fee' => 0,
+                'net' => $status === Dispute::STATUS_WON ? 1600 : -1600,
+                'created' => $observedAt->getTimestamp(),
+            ]]
+            : [];
+
         return DisputeSnapshot::fromStripe([
             'id' => 'dp_fixture_' . $suffix . '_' . $page->slug(),
             'object' => Dispute::OBJECT_NAME,
@@ -886,7 +979,7 @@ final class OrderPanelFixtureSeeder
                 'past_due' => false,
                 'submission_count' => $status === Dispute::STATUS_NEEDS_RESPONSE ? 0 : 1,
             ],
-            'balance_transactions' => [],
+            'balance_transactions' => $balanceTransactions,
         ], $paymentIntentId);
     }
 

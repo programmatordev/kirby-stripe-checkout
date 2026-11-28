@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Brick\Money\Money;
+use DateInterval;
 use DateTimeImmutable;
+use DateTimeZone;
 use Kirby\Api\Controller\Changes;
 use Kirby\Cms\App;
 use Kirby\Cms\Page;
@@ -25,6 +27,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutAttempt;
+use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Diagnostics\LocalDiagnostics;
@@ -59,8 +63,10 @@ use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
 use RuntimeException;
 use Stripe\Charge;
 use Stripe\Dispute;
+use Stripe\Event;
 use Stripe\PaymentIntent;
 use Stripe\Refund;
+use Stripe\ShippingRate;
 
 final class OrderPageStoreTest extends KirbyTestCase
 {
@@ -108,9 +114,23 @@ final class OrderPageStoreTest extends KirbyTestCase
     public function testPanelProjectionExposesNestedOrderFactsWithoutChangingContent(): void
     {
         $page = $this->createOrder(createdAt: new DateTimeImmutable('2026-01-01T12:00:00Z'));
+        $storedDeliveries = OrderData::list(
+            (new OrderPageStore($this->kirby))->data($page)['lifecycleDeliveries'] ?? null,
+        );
+        $storedDelivery = OrderData::map($storedDeliveries[0] ?? null);
+        $applicationTimezone = new DateTimeZone(date_default_timezone_get());
+        $expectedDeliveryCreatedAt = OrderData::date($storedDelivery['createdAt'] ?? null)
+            ->setTimezone($applicationTimezone)
+            ->format('Y-m-d H:i:s');
+        $expectedDeliveryExpiresAt = OrderData::date($storedDelivery['expiresAt'] ?? null)
+            ->setTimezone($applicationTimezone)
+            ->format('Y-m-d H:i:s');
         $versions = $page->panel()->versions();
         $requestHandle = strtolower(OrderPagePanel::handle('checkoutSessionRequest'));
         $tokenHandle = strtolower(OrderPagePanel::handle('checkoutAttemptTokenHash'));
+        $retryUntilHandle = strtolower(OrderPagePanel::handle('checkoutAttemptRetryUntil'));
+        $sourceHandle = strtolower(OrderPagePanel::handle('checkoutAttemptSource'));
+        $uiModeHandle = strtolower(OrderPagePanel::handle('checkoutAttemptUiMode'));
         $orderItemsHandle = strtolower(OrderPagePanel::handle('orderItems'));
 
         foreach (['latest', 'changes'] as $version) {
@@ -118,6 +138,9 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->assertIsArray($values);
             $this->assertSame($page->title()->value(), $values['title'] ?? null);
             $this->assertNotEmpty($values[$tokenHandle] ?? null);
+            $this->assertSame('2026-01-02 11:00:00', $values[$retryUntilHandle] ?? null);
+            $this->assertSame('Direct checkout', $values[$sourceHandle] ?? null);
+            $this->assertSame('Stripe-hosted page', $values[$uiModeHandle] ?? null);
             $request = $values[$requestHandle] ?? null;
             $this->assertIsArray($request);
             $this->assertContains(['path' => 'client_reference_id', 'value' => $page->uuid()->toString()], $request);
@@ -133,7 +156,14 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->assertSame('€32.00', $orderItem['total'] ?? null);
             $this->assertArrayNotHasKey('confirmed', $orderItem);
             $this->assertArrayNotHasKey('stripepriceid', $orderItem);
-            $this->assertIsArray($values['initiatinglineitems'] ?? null);
+            $initiatingLineItems = $values['initiatinglineitems'] ?? null;
+            $this->assertIsArray($initiatingLineItems);
+            $initiatingLineItem = $initiatingLineItems[0] ?? null;
+            $this->assertIsArray($initiatingLineItem);
+            $this->assertSame('€16.00', $initiatingLineItem['price'] ?? null);
+            $this->assertSame(1600.0, $initiatingLineItem['providerprice'] ?? null);
+            $this->assertSame('€32.00', $initiatingLineItem['subtotal'] ?? null);
+            $this->assertSame(3200.0, $initiatingLineItem['providersubtotal'] ?? null);
             $deliveries = $values['lifecycledeliveries'] ?? null;
             $this->assertIsArray($deliveries);
             $this->assertCount(1, $deliveries);
@@ -143,6 +173,8 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->assertNotEmpty($delivery['deliveryid'] ?? null);
             $this->assertSame($page->uuid()->toString(), $delivery['pageuuid'] ?? null);
             $this->assertSame('2026-01-01 12:00:00', $delivery['occurredat'] ?? null);
+            $this->assertSame($expectedDeliveryCreatedAt, $delivery['createdat'] ?? null);
+            $this->assertSame($expectedDeliveryExpiresAt, $delivery['expiresat'] ?? null);
             $this->assertTrue($delivery['payloadretained'] ?? false);
             $this->assertSame('', $delivery['nextactiontype'] ?? null);
             $this->assertArrayNotHasKey('payload', $delivery);
@@ -194,6 +226,10 @@ final class OrderPageStoreTest extends KirbyTestCase
             '2026-07-01 13:00:00',
             $values[strtolower(OrderPagePanel::handle('formattedCreatedAt'))] ?? null,
         );
+        $this->assertSame(
+            '2026-07-01 13:00:00',
+            $values[strtolower(OrderPagePanel::handle('formattedUpdatedAt'))] ?? null,
+        );
     }
 
     public function testPanelDoesNotPresentOpenSessionLinesAsACompletedPurchase(): void
@@ -232,21 +268,50 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertArrayNotHasKey('confirmed', $orderItem);
     }
 
-    public function testPanelUsesFinalSessionFactsAfterCheckoutCompletes(): void
+    public function testPanelUsesFinalSessionAndTechnicalProviderFactsAfterCheckoutCompletes(): void
     {
-        $page = $this->createOrder(createdAt: new DateTimeImmutable('2026-01-01T12:00:00Z'));
-        $page = (new OrderPageStore($this->kirby))->update($page->uuid()->toString(), static fn(array $data): array => [
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(options: [
+            'programmatordev.stripe-checkout' => [
+                'settings' => [
+                    'currency' => 'EUR',
+                    'shippingZones' => [[
+                        'name' => 'Portugal',
+                        'scope' => 'selected_countries',
+                        'countries' => ['PT'],
+                        'options' => [[
+                            'key' => 'standard',
+                            'label' => 'Standard delivery',
+                            'amount' => '7.50',
+                        ]],
+                    ]],
+                ],
+            ],
+        ]);
+        $this->kirby = $this->environment->app();
+        $createdAt = new DateTimeImmutable('2026-01-01T12:00:00Z');
+        $completedAt = $createdAt->modify('+5 minutes');
+        $eventAttemptedAt = $completedAt->modify('+1 minute');
+        $store = new OrderPageStore($this->kirby);
+        $page = $this->createOrder(
+            createdAt: $createdAt,
+            requiresShipping: true,
+            shippingCountry: 'PT',
+        );
+        $page = $store->update($page->uuid()->toString(), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'complete',
             'paymentStatus' => 'paid',
             'stripeCheckoutSessionId' => 'cs_complete',
-            'stripeShippingRateIds' => [],
-            'checkoutCompletedAt' => $data['createdAt'],
-            'paidAt' => $data['createdAt'],
+            'stripeShippingRateIds' => ['shr_complete'],
+            'stripeShippingRateId' => 'shr_complete',
+            'checkoutCompletedAt' => OrderData::timestamp($completedAt),
+            'paidAt' => OrderData::timestamp($completedAt),
+            'updatedAt' => OrderData::timestamp($eventAttemptedAt),
             'discountTotal' => '0',
-            'shippingTotal' => '0',
-            'taxTotal' => '0',
-            'total' => '32.00',
+            'shippingTotal' => '7.50',
+            'taxTotal' => '4.00',
+            'total' => '43.50',
             'customFields' => [],
             'discounts' => [],
             'customer' => [
@@ -279,9 +344,68 @@ final class OrderPageStoreTest extends KirbyTestCase
                 'price' => '16.00',
                 'subtotal' => '32.00',
                 'discount' => '0',
-                'tax' => '0',
-                'total' => '32.00',
+                'tax' => '4.00',
+                'total' => '36.00',
                 'discounts' => [],
+            ]],
+            'shipping' => [
+                'optionKey' => 'standard',
+                'quoteFingerprint' => hash('sha256', 'shipping-complete'),
+                'label' => 'Standard delivery',
+                'currency' => 'EUR',
+                'subtotal' => '7.50',
+                'providerSubtotal' => 750,
+                'tax' => '0.00',
+                'providerTax' => 0,
+                'total' => '7.50',
+                'providerTotal' => 750,
+                'deliveryEstimate' => [
+                    'minimum' => 2,
+                    'maximum' => 4,
+                    'unit' => 'business_day',
+                ],
+                'taxBehavior' => ShippingRate::TAX_BEHAVIOR_EXCLUSIVE,
+                'taxCode' => null,
+            ],
+            'tax' => [
+                'automaticTaxEnabled' => true,
+                'calculationStatus' => 'complete',
+                'provider' => 'stripe',
+                'currency' => 'EUR',
+                'amount' => '4.00',
+                'providerAmount' => 400,
+                'breakdown' => [[
+                    'target' => 'order',
+                    'targetId' => null,
+                    'amount' => '4.00',
+                    'providerAmount' => 400,
+                    'currency' => 'EUR',
+                    'taxableAmount' => '32.00',
+                    'providerTaxableAmount' => 3200,
+                    'rateId' => 'txr_complete',
+                    'inclusive' => false,
+                    'percentage' => '12.5',
+                    'effectivePercentage' => '12.5',
+                    'jurisdiction' => 'Portugal',
+                    'jurisdictionLevel' => 'country',
+                    'country' => 'PT',
+                    'state' => null,
+                    'taxType' => 'vat',
+                    'rateType' => 'percentage',
+                    'displayName' => 'VAT',
+                    'taxabilityReason' => 'standard_rated',
+                ]],
+            ],
+            'lastEventAt' => OrderData::timestamp($eventAttemptedAt),
+            'events' => [[
+                'id' => 'evt_complete',
+                'type' => Event::CHECKOUT_SESSION_COMPLETED,
+                'createdAt' => $completedAt->getTimestamp(),
+                'resourceId' => 'cs_complete',
+                'status' => 'processed',
+                'attempts' => 1,
+                'lastAttemptAt' => OrderData::timestamp($eventAttemptedAt),
+                'errorCode' => null,
             ]],
         ]);
         $values = $page->panel()->versions()['latest'] ?? null;
@@ -291,8 +415,40 @@ final class OrderPageStoreTest extends KirbyTestCase
         $orderItem = $orderItems[0] ?? null;
         $this->assertIsArray($orderItem);
         $this->assertSame('€0.00', $orderItem['discount'] ?? null);
-        $this->assertSame('€0.00', $orderItem['tax'] ?? null);
+        $this->assertSame('€4.00', $orderItem['tax'] ?? null);
         $this->assertArrayNotHasKey('confirmed', $orderItem);
+        $technicalLineItems = $values['lineitems'] ?? null;
+        $this->assertIsArray($technicalLineItems);
+        $technicalLineItem = $technicalLineItems[0] ?? null;
+        $this->assertIsArray($technicalLineItem);
+        $this->assertSame('Provider line', $technicalLineItem['description'] ?? null);
+        $this->assertSame('€16.00', $technicalLineItem['price'] ?? null);
+        $this->assertSame('€36.00', $technicalLineItem['total'] ?? null);
+        $shippingValues = $values['shipping'] ?? null;
+        $this->assertIsArray($shippingValues);
+        $technicalShipping = $shippingValues;
+        $this->assertSame('€7.50', $technicalShipping['subtotal'] ?? null);
+        $this->assertSame('€0.00', $technicalShipping['tax'] ?? null);
+        $this->assertSame('€7.50', $technicalShipping['total'] ?? null);
+        $this->assertSame(2.0, $technicalShipping['deliveryestimateminimum'] ?? null);
+        $this->assertSame(4.0, $technicalShipping['deliveryestimatemaximum'] ?? null);
+        $this->assertSame('business_day', $technicalShipping['deliveryestimateunit'] ?? null);
+        $technicalTax = $values['tax'] ?? null;
+        $this->assertIsArray($technicalTax);
+        $this->assertSame('€4.00', $technicalTax['amount'] ?? null);
+        $technicalTaxBreakdown = $technicalTax['breakdown'] ?? null;
+        $this->assertIsArray($technicalTaxBreakdown);
+        $technicalTaxEntry = $technicalTaxBreakdown[0] ?? null;
+        $this->assertIsArray($technicalTaxEntry);
+        $this->assertSame('€4.00', $technicalTaxEntry['amount'] ?? null);
+        $this->assertSame('€32.00', $technicalTaxEntry['taxableamount'] ?? null);
+        $technicalEvents = $values['events'] ?? null;
+        $this->assertIsArray($technicalEvents);
+        $technicalEvent = $technicalEvents[0] ?? null;
+        $this->assertIsArray($technicalEvent);
+        $this->assertSame(Event::CHECKOUT_SESSION_COMPLETED, $technicalEvent['type'] ?? null);
+        $this->assertSame('2026-01-01 12:05:00', $technicalEvent['createdat'] ?? null);
+        $this->assertSame('2026-01-01 12:06:00', $technicalEvent['lastattemptat'] ?? null);
         $this->assertFalse($values[strtolower(OrderPagePanel::handle('hasBillingAddress'))] ?? true);
         $this->assertFalse($values[strtolower(OrderPagePanel::handle('hasBillingTaxId'))] ?? true);
         $this->assertFalse($values[strtolower(OrderPagePanel::handle('hasBillingInformation'))] ?? true);
@@ -314,6 +470,30 @@ final class OrderPageStoreTest extends KirbyTestCase
             'label' => $page->title()->toString(),
             'link' => $panel->url(true),
         ]], $view['breadcrumb'] ?? null);
+    }
+
+    public function testPanelPresentsAnExistingCustomerAccountWithoutReplacingItsStoredReference(): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(users: [[
+            'id' => 'member',
+            'email' => 'member@example.test',
+            'role' => 'admin',
+        ]]);
+        $this->kirby = $this->environment->app();
+        $user = $this->kirby->user('member');
+        $this->assertNotNull($user);
+        $userUuid = $user->uuid()->toString();
+        $page = $this->createOrder(userUuid: $userUuid);
+        $values = $page->panel()->versions()['latest'] ?? null;
+        $this->assertIsArray($values);
+        $this->assertTrue($values[strtolower(OrderPagePanel::handle('hasCustomerAccount'))] ?? false);
+        $customerAccount = $values[strtolower(OrderPagePanel::handle('customerAccount'))] ?? null;
+        $this->assertIsArray($customerAccount);
+        $customerAccountEntry = $customerAccount[0] ?? null;
+        $this->assertIsArray($customerAccountEntry);
+        $this->assertSame($userUuid, $customerAccountEntry['uuid'] ?? null);
+        $this->assertSame($userUuid, $this->value($page, 'userUuid'));
     }
 
     public function testPanelLinksAnAssociatedSessionToTheMatchingStripeDashboardMode(): void
@@ -838,6 +1018,10 @@ final class OrderPageStoreTest extends KirbyTestCase
             '2026-01-01 12:00:00',
             $values[strtolower(OrderPagePanel::handle('paymentPaidAt'))] ?? null,
         );
+        $technicalPayment = OrderData::map($values['payment'] ?? null);
+        $this->assertSame('€32.00', $technicalPayment['amount'] ?? null);
+        $this->assertSame('Card', $technicalPayment['methodtype'] ?? null);
+        $this->assertSame('2026-01-01 12:00:00', $technicalPayment['createdat'] ?? null);
         $this->assertTrue($values[strtolower(OrderPagePanel::handle('hasRefunds'))] ?? false);
         $refundSummaries = OrderData::list(
             $values[strtolower(OrderPagePanel::handle('refundSummaries'))] ?? null,
@@ -851,6 +1035,11 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('€8.00', $secondRefund['amount'] ?? null);
         $this->assertSame('Failed', $secondRefund['status'] ?? null);
         $this->assertSame('Declined', $secondRefund['reason'] ?? null);
+        $technicalRefunds = OrderData::list($values['refunds'] ?? null);
+        $technicalRefund = OrderData::map($technicalRefunds[0] ?? null);
+        $this->assertSame('€16.00', $technicalRefund['amount'] ?? null);
+        $this->assertSame('2026-01-01 12:00:00', $technicalRefund['createdat'] ?? null);
+        $this->assertSame('2026-01-01 12:00:00', $technicalRefund['firstobservedat'] ?? null);
         $this->assertTrue($values[strtolower(OrderPagePanel::handle('hasDisputes'))] ?? false);
         $disputeSummaries = OrderData::list(
             $values[strtolower(OrderPagePanel::handle('disputeSummaries'))] ?? null,
@@ -860,6 +1049,10 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('Needs response', $disputeSummary['status'] ?? null);
         $this->assertSame('Fraudulent payment', $disputeSummary['reason'] ?? null);
         $this->assertSame('2026-01-08 12:00:00', $disputeSummary['evidencedueby'] ?? null);
+        $technicalDisputes = OrderData::list($values['disputes'] ?? null);
+        $technicalDispute = OrderData::map($technicalDisputes[0] ?? null);
+        $this->assertSame('€16.00', $technicalDispute['amount'] ?? null);
+        $this->assertSame('2026-01-08 12:00:00', $technicalDispute['evidencedueby'] ?? null);
 
         $this->assertSame('Refund requires action', $reports[2]['label']);
         $this->assertSame('negative', $reports[2]['theme']);
@@ -1500,6 +1693,8 @@ final class OrderPageStoreTest extends KirbyTestCase
         ?DateTimeImmutable $createdAt = null,
         CredentialMode $credentialMode = CredentialMode::Test,
         array $selectedOptions = [],
+        bool $requiresShipping = false,
+        ?string $shippingCountry = null,
     ): OrderPage {
         $price = Money::of('16', 'EUR');
         $requestedOptions = [];
@@ -1511,7 +1706,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $product = new Product(
             request: new ProductRequest('product', 2, $requestedOptions),
             name: 'Product',
-            requiresShipping: false,
+            requiresShipping: $requiresShipping,
             price: new Price($price),
             selectedOptions: $selectedOptions,
             variantId: $selectedOptions === [] ? null : 'selected-variant',
@@ -1527,9 +1722,20 @@ final class OrderPageStoreTest extends KirbyTestCase
         $context = (new RuntimeFactory($this->kirby))->checkoutPreparationFactory()->create(
             uuid: Uuid::generate(),
             checkout: $checkout,
-            shipping: new ShippingContext(null),
+            shipping: new ShippingContext($shippingCountry),
         )->order();
         $createdAt ??= new DateTimeImmutable();
+        $request = $requiresShipping
+            ? new SessionRequest([
+                'client_reference_id' => $context->pageUuid(),
+                'currency' => strtolower($context->currency()),
+                'expires_at' => $createdAt->add(new DateInterval(CheckoutAttempt::SESSION_LIFETIME))->getTimestamp(),
+                'mode' => 'payment',
+                'shipping_options' => [[
+                    'shipping_rate' => 'shr_complete',
+                ]],
+            ])
+            : null;
 
         return (new OrderPageStore($this->kirby))->create(
             context: $context,
@@ -1537,6 +1743,7 @@ final class OrderPageStoreTest extends KirbyTestCase
                 order: $context,
                 createdAt: $createdAt,
                 guestReference: $userUuid === null ? 'guest' : null,
+                request: $request,
                 credentialMode: $credentialMode,
             ),
             createdAt: $createdAt,
