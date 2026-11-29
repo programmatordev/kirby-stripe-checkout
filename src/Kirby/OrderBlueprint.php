@@ -445,6 +445,10 @@ final class OrderBlueprint
             'paymentPaidAt' => 'paidAt',
             'paymentFailedAt' => 'paymentFailedAt',
             'checkoutSessionRequest' => 'sessionRequest',
+            'checkoutAttemptInitiatingUrl' => 'initiatingPage',
+            'checkoutAttemptSuccessUrl' => 'successDestination',
+            'checkoutAttemptCancelUrl' => 'hostedCancelDestination',
+            'checkoutAttemptReturnUrl' => 'embeddedReturnDestination',
             'checkoutFailureType' => 'failureType',
             'checkoutFailureRequestId' => 'requestId',
             'checkoutFailureProviderCode' => 'providerCode',
@@ -591,7 +595,8 @@ final class OrderBlueprint
     {
         $fields = [];
 
-        $fields[self::headline('references')] = self::fieldAtWidth(self::headline('references'), '1/1');
+        $references = self::headline('references');
+        $fields[$references] = self::fieldAtWidth($references, '1/1');
 
         $referenceWidths = [
             'stripeCheckoutSessionId' => '1/1',
@@ -606,37 +611,25 @@ final class OrderBlueprint
             $fields[$handle] = self::fieldAtWidth($handle, $width);
         }
 
-        $fields[self::headline('checkoutAttempt')] = self::fieldAtWidth(self::headline('checkoutAttempt'), '1/1');
+        $orderRecord = self::headline('orderRecord');
+        $fields[$orderRecord] = self::fieldAtWidth($orderRecord, '1/1');
 
-        $checkoutAttemptWidths = [
-            'tokenHash' => '1/2',
-            'bindingFingerprint' => '1/2',
-            'requestFingerprint' => '1/2',
-            'idempotencyKey' => '1/2',
-            'stripeApiVersion' => '1/3',
-            'credentialMode' => '1/3',
-            'source' => '1/3',
-            'credentialFingerprint' => '1/2',
-            'operation' => '1/2',
-            'retryUntil' => '1/3',
-            'cartRevision' => '1/3',
-            'guestReference' => '1/3',
-            'uiMode' => '1/3',
-            'initiatingUrl' => '2/3',
-            'successUrl' => '1/2',
-            'cancelUrl' => '1/2',
-            'returnUrl' => '1/1',
+        $recordWidths = [
+            'uuid' => '1/2',
+            'userUuid' => '1/2',
+            'languageCode' => '1/4',
+            'stripeCheckout' => '1/2',
         ];
 
-        foreach ($checkoutAttemptWidths as $name => $width) {
-            $handle = OrderPagePanel::handle('checkoutAttempt' . ucfirst($name));
+        foreach ($recordWidths as $handle => $width) {
             $fields[$handle] = self::fieldAtWidth($handle, $width);
         }
 
-        $checkoutSessionRequest = OrderPagePanel::handle('checkoutSessionRequest');
-        $fields[$checkoutSessionRequest] = self::fieldAtWidth($checkoutSessionRequest, '1/1');
+        $formattedUpdatedAt = OrderPagePanel::handle('formattedUpdatedAt');
+        $fields[$formattedUpdatedAt] = self::fieldAtWidth($formattedUpdatedAt, '1/4');
 
-        $fields[self::headline('checkoutFailure')] = self::fieldAtWidth(self::headline('checkoutFailure'), '1/1');
+        $checkoutFailure = self::headline('checkoutFailure');
+        $fields[$checkoutFailure] = self::fieldAtWidth($checkoutFailure, '1/1');
 
         $checkoutFailureWidths = [
             'checkoutFailureType' => '1/3',
@@ -655,23 +648,72 @@ final class OrderBlueprint
         $hasCheckoutFailure = OrderPagePanel::handle('hasCheckoutFailure');
         $fields[$hasCheckoutFailure] = self::field($hasCheckoutFailure);
 
-        $fields[self::headline('recordMetadata')] = self::fieldAtWidth(self::headline('recordMetadata'), '1/1');
+        $checkoutRequest = self::headline('checkoutRequest');
+        $fields[$checkoutRequest] = self::fieldAtWidth($checkoutRequest, '1/1');
 
-        $recordWidths = [
-            'uuid' => '1/2',
-            'userUuid' => '1/2',
-            'languageCode' => '1/4',
-            'stripeCheckout' => '1/2',
+        $checkoutAttemptWidths = [
+            'tokenHash' => '1/2',
+            'bindingFingerprint' => '1/2',
+            'requestFingerprint' => '1/2',
+            'idempotencyKey' => '1/2',
+            'stripeApiVersion' => '1/3',
+            'credentialMode' => '1/3',
+            'uiMode' => '1/3',
+            'source' => '1/3',
+            'operation' => '2/3',
+            'credentialFingerprint' => '1/1',
+            'retryUntil' => '1/3',
+            'cartRevision' => '1/3',
+            'guestReference' => '1/3',
         ];
 
-        foreach ($recordWidths as $handle => $width) {
+        foreach ($checkoutAttemptWidths as $name => $width) {
+            $handle = OrderPagePanel::handle('checkoutAttempt' . ucfirst($name));
             $fields[$handle] = self::fieldAtWidth($handle, $width);
         }
 
-        $formattedUpdatedAt = OrderPagePanel::handle('formattedUpdatedAt');
-        $fields[$formattedUpdatedAt] = self::fieldAtWidth($formattedUpdatedAt, '1/4');
+        $checkoutSessionRequest = OrderPagePanel::handle('checkoutSessionRequest');
+        $fields[$checkoutSessionRequest] = self::fieldAtWidth($checkoutSessionRequest, '1/1');
 
-        $fields[self::headline('technicalDates')] = self::fieldAtWidth(self::headline('technicalDates'), '1/1');
+        $checkoutDestinations = self::headline('checkoutDestinations');
+        $fields[$checkoutDestinations] = self::fieldAtWidth($checkoutDestinations, '1/1');
+
+        foreach (['initiatingUrl', 'successUrl', 'cancelUrl', 'returnUrl'] as $name) {
+            $handle = OrderPagePanel::handle('checkoutAttempt' . ucfirst($name));
+            $fields[$handle] = self::fieldAtWidth($handle, '1/2');
+        }
+
+        $fullWidthGroups = [
+            'checkoutData' => [
+                'initiatingLineItems',
+                'lineItems',
+                'customFields',
+            ],
+            'pricingAndDelivery' => [
+                'discounts',
+                'tax',
+                OrderPagePanel::handle('taxBreakdown'),
+                'shipping',
+                'stripeShippingRateIds',
+            ],
+            'stripePaymentRecords' => [
+                'payment',
+                'refunds',
+                'disputes',
+            ],
+        ];
+
+        foreach ($fullWidthGroups as $sectionName => $handles) {
+            $headline = self::headline($sectionName);
+            $fields[$headline] = self::fieldAtWidth($headline, '1/1');
+
+            foreach ($handles as $handle) {
+                $fields[$handle] = self::fieldAtWidth($handle, '1/1');
+            }
+        }
+
+        $orderTimeline = self::headline('orderTimeline');
+        $fields[$orderTimeline] = self::fieldAtWidth($orderTimeline, '1/1');
 
         foreach ([
             'checkoutExpiresAt',
@@ -693,35 +735,11 @@ final class OrderBlueprint
             $fields[$handle] = self::fieldAtWidth($handle, '1/3');
         }
 
-        $fullWidthGroups = [
-            'purchaseSnapshots' => [
-                'stripeShippingRateIds',
-                'initiatingLineItems',
-                'lineItems',
-                'discounts',
-                'tax',
-                OrderPagePanel::handle('taxBreakdown'),
-                'shipping',
-                'customFields',
-            ],
-            'financialRecords' => [
-                'payment',
-                'refunds',
-                'disputes',
-            ],
-            'processingHistory' => [
-                'events',
-                'lifecycleDeliveries',
-            ],
-        ];
+        $processingHistory = self::headline('processingHistory');
+        $fields[$processingHistory] = self::fieldAtWidth($processingHistory, '1/1');
 
-        foreach ($fullWidthGroups as $sectionName => $handles) {
-            $headline = self::headline($sectionName);
-            $fields[$headline] = self::fieldAtWidth($headline, '1/1');
-
-            foreach ($handles as $handle) {
-                $fields[$handle] = self::fieldAtWidth($handle, '1/1');
-            }
+        foreach (['events', 'lifecycleDeliveries'] as $handle) {
+            $fields[$handle] = self::fieldAtWidth($handle, '1/1');
         }
 
         return $fields;
@@ -935,9 +953,12 @@ final class OrderBlueprint
                 'discounts',
             ],
             columns: [
-                'description' => [],
+                'description' => ['mobile' => true],
                 'quantity' => ['align' => 'right'],
-                'total' => ['align' => 'right'],
+                'total' => [
+                    'align' => 'right',
+                    'mobile' => true,
+                ],
             ],
             types: [
                 'initiatingIndex' => 'number',
@@ -1119,8 +1140,8 @@ final class OrderBlueprint
         return self::structureField(
             members: ['key', 'type', 'label', 'required', 'configured', 'answered', 'value'],
             columns: [
-                'label' => [],
-                'value' => [],
+                'label' => ['mobile' => true],
+                'value' => ['mobile' => true],
                 'type' => [],
             ],
             types: [
@@ -1158,9 +1179,12 @@ final class OrderBlueprint
                 'providerMinimumAmount',
             ],
             columns: [
-                'couponName' => [],
+                'couponName' => ['mobile' => true],
                 'promotionCode' => [],
-                'amount' => ['align' => 'right'],
+                'amount' => [
+                    'align' => 'right',
+                    'mobile' => true,
+                ],
             ],
             types: [
                 'providerAmount' => 'number',
@@ -1254,7 +1278,10 @@ final class OrderBlueprint
                 'taxabilityReason',
             ],
             columns: [
-                'displayName' => ['width' => '1/4'],
+                'displayName' => [
+                    'mobile' => true,
+                    'width' => '1/4',
+                ],
                 'taxableAmount' => [
                     'align' => 'right',
                     'width' => '1/4',
@@ -1265,6 +1292,7 @@ final class OrderBlueprint
                 ],
                 'amount' => [
                     'align' => 'right',
+                    'mobile' => true,
                     'width' => '1/4',
                 ],
             ],
@@ -1340,9 +1368,13 @@ final class OrderBlueprint
             columns: [
                 'name' => [
                     'label' => 'programmatordev.stripe-checkout.orders.fields.item',
+                    'mobile' => true,
                 ],
                 'quantity' => ['align' => 'right'],
-                'subtotal' => ['align' => 'right'],
+                'subtotal' => [
+                    'align' => 'right',
+                    'mobile' => true,
+                ],
             ],
             types: [
                 'quantity' => 'number',
@@ -1386,8 +1418,8 @@ final class OrderBlueprint
                 'errorCode',
             ],
             columns: [
-                'type' => [],
-                'status' => [],
+                'type' => ['mobile' => true],
+                'status' => ['mobile' => true],
                 'attempts' => ['align' => 'right'],
                 'lastAttemptAt' => [],
             ],
@@ -1426,8 +1458,8 @@ final class OrderBlueprint
                 'errorCode',
             ],
             columns: [
-                'type' => [],
-                'status' => [],
+                'type' => ['mobile' => true],
+                'status' => ['mobile' => true],
                 'attempts' => ['align' => 'right'],
                 'occurredAt' => [],
             ],
@@ -1471,8 +1503,11 @@ final class OrderBlueprint
         $field = self::structureField(
             members: $members,
             columns: [
-                'amount' => ['align' => 'right'],
-                'status' => [],
+                'amount' => [
+                    'align' => 'right',
+                    'mobile' => true,
+                ],
+                'status' => ['mobile' => true],
                 'firstObservedAt' => [],
             ],
         );
