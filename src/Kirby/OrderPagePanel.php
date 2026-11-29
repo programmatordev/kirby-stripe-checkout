@@ -419,6 +419,14 @@ final class OrderPagePanel extends Page
         $refundedTotal = OrderData::nullableString($order['refundedTotal'] ?? null);
         $userUuid = OrderData::nullableString($order['userUuid'] ?? null);
         $hasCustomerAccount = $userUuid !== null && $kirby->user($userUuid) !== null;
+        $technicalTax = self::technicalTax(
+            value: $order['tax'] ?? null,
+            panelLocale: $panelLocale,
+            moneyFormatter: $moneyFormatter,
+        );
+        // The Tax Object summarizes its nested Structure as an entry count instead of rendering its columns.
+        $taxBreakdown = self::list($technicalTax['breakdown'] ?? null);
+        unset($technicalTax['breakdown']);
 
         $values = [
             self::handle('hasDiscounts') => $discounts !== [],
@@ -519,11 +527,8 @@ final class OrderPagePanel extends Page
                 panelLocale: $panelLocale,
                 moneyFormatter: $moneyFormatter,
             ),
-            'tax' => self::technicalTax(
-                value: $order['tax'] ?? null,
-                panelLocale: $panelLocale,
-                moneyFormatter: $moneyFormatter,
-            ),
+            'tax' => $technicalTax,
+            self::handle('taxBreakdown') => $taxBreakdown,
             'shipping' => self::technicalShipping(
                 value: $order['shipping'] ?? null,
                 panelLocale: $panelLocale,
@@ -773,15 +778,21 @@ final class OrderPagePanel extends Page
             $item = self::map($item);
             $providerAmounts = self::map($item['providerAmounts'] ?? null);
             $currency = OrderData::string($item['currency'] ?? null);
+            $selectedOptions = self::list($item['options'] ?? null);
             $items[] = [
                 ...$item,
                 'metadata' => self::facts($item['metadata'] ?? null),
+                // `k-table` reserves `row.options` for its action menu.
+                'selectedOptions' => $selectedOptions,
                 'price' => self::formattedAmount($item['price'] ?? null, $currency, $panelLocale, $moneyFormatter),
                 'providerPrice' => $providerAmounts['price'] ?? null,
                 'subtotal' => self::formattedAmount($item['subtotal'] ?? null, $currency, $panelLocale, $moneyFormatter),
                 'providerSubtotal' => $providerAmounts['subtotal'] ?? null,
             ];
-            unset($items[array_key_last($items)]['providerAmounts']);
+            unset(
+                $items[array_key_last($items)]['options'],
+                $items[array_key_last($items)]['providerAmounts'],
+            );
         }
 
         return $items;

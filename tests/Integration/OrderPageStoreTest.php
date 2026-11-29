@@ -207,6 +207,17 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertIsArray($orderItem);
         $this->assertSame(['Size: Large'], $orderItem['optionsummary'] ?? null);
         $this->assertArrayNotHasKey('options', $orderItem);
+        $initiatingLineItems = $values['initiatinglineitems'] ?? null;
+        $this->assertIsArray($initiatingLineItems);
+        $initiatingLineItem = $initiatingLineItems[0] ?? null;
+        $this->assertIsArray($initiatingLineItem);
+        $this->assertArrayNotHasKey('options', $initiatingLineItem);
+        $selectedOptions = $initiatingLineItem['selectedoptions'] ?? null;
+        $this->assertIsArray($selectedOptions);
+        $selectedOption = $selectedOptions[0] ?? null;
+        $this->assertIsArray($selectedOption);
+        $this->assertSame('Size', $selectedOption['optionname'] ?? null);
+        $this->assertSame('Large', $selectedOption['valuename'] ?? null);
     }
 
     public function testPanelFormatsKeyDatesInTheApplicationTimezone(): void
@@ -436,7 +447,8 @@ final class OrderPageStoreTest extends KirbyTestCase
         $technicalTax = $values['tax'] ?? null;
         $this->assertIsArray($technicalTax);
         $this->assertSame('€4.00', $technicalTax['amount'] ?? null);
-        $technicalTaxBreakdown = $technicalTax['breakdown'] ?? null;
+        $this->assertArrayNotHasKey('breakdown', $technicalTax);
+        $technicalTaxBreakdown = $values[strtolower(OrderPagePanel::handle('taxBreakdown'))] ?? null;
         $this->assertIsArray($technicalTaxBreakdown);
         $technicalTaxEntry = $technicalTaxBreakdown[0] ?? null;
         $this->assertIsArray($technicalTaxEntry);

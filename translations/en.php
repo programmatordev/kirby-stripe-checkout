@@ -286,6 +286,7 @@ return [
     'programmatordev.stripe-checkout.orders.fields.consent' => 'Consent',
     'programmatordev.stripe-checkout.orders.fields.discounts' => 'Discounts',
     'programmatordev.stripe-checkout.orders.fields.tax' => 'Tax',
+    'programmatordev.stripe-checkout.orders.fields.taxBreakdown' => 'Tax breakdown',
     'programmatordev.stripe-checkout.orders.fields.shipping' => 'Shipping',
     'programmatordev.stripe-checkout.orders.fields.payment' => 'Payment details',
     'programmatordev.stripe-checkout.orders.fields.refunds' => 'Refunds',

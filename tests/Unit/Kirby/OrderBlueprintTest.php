@@ -350,7 +350,7 @@ final class OrderBlueprintTest extends TestCase
             'quantity',
             'images',
             'metadata',
-            'options',
+            'selectedOptions',
             'sku',
             'variantId',
             'requiresShipping',
@@ -364,7 +364,7 @@ final class OrderBlueprintTest extends TestCase
             'subtotal',
             'providerSubtotal',
         ], array_keys($initiatingFields));
-        $options = self::map($initiatingFields['options'] ?? null);
+        $options = self::map($initiatingFields['selectedOptions'] ?? null);
         $optionFields = self::map($options['fields'] ?? null);
         $this->assertSame(['optionId', 'optionName', 'valueId', 'valueName'], array_keys($optionFields));
 
@@ -376,7 +376,8 @@ final class OrderBlueprintTest extends TestCase
         $this->assertArrayHasKey('providerSubtotal', $shippingFields);
         $tax = self::map($technicalFields['tax'] ?? null);
         $taxFields = self::map($tax['fields'] ?? null);
-        $technicalBreakdown = self::map($taxFields['breakdown'] ?? null);
+        $this->assertArrayNotHasKey('breakdown', $taxFields);
+        $technicalBreakdown = self::map($technicalFields[OrderPagePanel::handle('taxBreakdown')] ?? null);
         $technicalBreakdownFields = self::map($technicalBreakdown['fields'] ?? null);
         $this->assertArrayHasKey('providerAmount', $technicalBreakdownFields);
         $this->assertArrayHasKey('providerTaxableAmount', $technicalBreakdownFields);

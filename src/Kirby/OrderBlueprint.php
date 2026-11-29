@@ -290,6 +290,7 @@ final class OrderBlueprint
             ],
             'orderItems' => self::orderItemsField(),
             'orderDiscounts' => self::orderDiscountsField(),
+            'taxBreakdown' => self::taxBreakdownField(),
             'checkoutCustomFields' => self::checkoutCustomFieldsField(),
             'customerSummary' => self::customerSummaryField(),
             'customerAccount' => [
@@ -699,6 +700,7 @@ final class OrderBlueprint
                 'lineItems',
                 'discounts',
                 'tax',
+                OrderPagePanel::handle('taxBreakdown'),
                 'shipping',
                 'customFields',
             ],
@@ -1218,12 +1220,10 @@ final class OrderBlueprint
             'currency',
             'amount',
             'providerAmount',
-            'breakdown',
         ]);
         $field['fields']['automaticTaxEnabled']['type'] = 'toggle';
         $field['fields']['providerAmount']['type'] = 'number';
         $field['fields']['providerAmount']['help'] = 'programmatordev.stripe-checkout.orders.help.providerUnits';
-        $field['fields']['breakdown'] = self::nestedField('breakdown', self::taxBreakdownField());
 
         return $field;
     }
@@ -1254,9 +1254,19 @@ final class OrderBlueprint
                 'taxabilityReason',
             ],
             columns: [
-                'displayName' => [],
-                'amount' => ['align' => 'right'],
-                'percentage' => ['align' => 'right'],
+                'displayName' => ['width' => '1/4'],
+                'taxableAmount' => [
+                    'align' => 'right',
+                    'width' => '1/4',
+                ],
+                'percentage' => [
+                    'align' => 'right',
+                    'width' => '1/4',
+                ],
+                'amount' => [
+                    'align' => 'right',
+                    'width' => '1/4',
+                ],
             ],
             types: [
                 'providerAmount' => 'number',
@@ -1313,7 +1323,7 @@ final class OrderBlueprint
                 'quantity',
                 'images',
                 'metadata',
-                'options',
+                'selectedOptions',
                 'sku',
                 'variantId',
                 'requiresShipping',
@@ -1342,12 +1352,13 @@ final class OrderBlueprint
             ],
             help: 'programmatordev.stripe-checkout.orders.initiatingLineItemsHelp',
         );
-        $field['fields']['options'] = self::nestedField('options', self::structureField([
+        $field['fields']['selectedOptions'] = self::nestedField('selectedOptions', self::structureField([
             'optionId',
             'optionName',
             'valueId',
             'valueName',
         ]));
+        $field['fields']['selectedOptions']['label'] = 'programmatordev.stripe-checkout.orders.fields.options';
         $field['fields']['images']['type'] = 'tags';
         $field['fields']['metadata'] = self::nestedField('metadata', self::factsField());
 
