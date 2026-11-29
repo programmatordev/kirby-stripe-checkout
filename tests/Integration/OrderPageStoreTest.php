@@ -121,10 +121,10 @@ final class OrderPageStoreTest extends KirbyTestCase
         $applicationTimezone = new DateTimeZone(date_default_timezone_get());
         $expectedDeliveryCreatedAt = OrderData::date($storedDelivery['createdAt'] ?? null)
             ->setTimezone($applicationTimezone)
-            ->format('Y-m-d H:i:s');
+            ->format('d M Y H:i:s');
         $expectedDeliveryExpiresAt = OrderData::date($storedDelivery['expiresAt'] ?? null)
             ->setTimezone($applicationTimezone)
-            ->format('Y-m-d H:i:s');
+            ->format('d M Y H:i:s');
         $versions = $page->panel()->versions();
         $requestHandle = strtolower(OrderPagePanel::handle('checkoutSessionRequest'));
         $tokenHandle = strtolower(OrderPagePanel::handle('checkoutAttemptTokenHash'));
@@ -138,7 +138,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->assertIsArray($values);
             $this->assertSame($page->title()->value(), $values['title'] ?? null);
             $this->assertNotEmpty($values[$tokenHandle] ?? null);
-            $this->assertSame('2026-01-02 11:00:00', $values[$retryUntilHandle] ?? null);
+            $this->assertSame('02 Jan 2026 11:00:00', $values[$retryUntilHandle] ?? null);
             $this->assertSame('Direct checkout', $values[$sourceHandle] ?? null);
             $this->assertSame('Stripe-hosted page', $values[$uiModeHandle] ?? null);
             $request = $values[$requestHandle] ?? null;
@@ -172,7 +172,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->assertSame('order.created', $delivery['type'] ?? null);
             $this->assertNotEmpty($delivery['deliveryid'] ?? null);
             $this->assertSame($page->uuid()->toString(), $delivery['pageuuid'] ?? null);
-            $this->assertSame('2026-01-01 12:00:00', $delivery['occurredat'] ?? null);
+            $this->assertSame('01 Jan 2026 12:00:00', $delivery['occurredat'] ?? null);
             $this->assertSame($expectedDeliveryCreatedAt, $delivery['createdat'] ?? null);
             $this->assertSame($expectedDeliveryExpiresAt, $delivery['expiresat'] ?? null);
             $this->assertTrue($delivery['payloadretained'] ?? false);
@@ -234,12 +234,45 @@ final class OrderPageStoreTest extends KirbyTestCase
 
         $this->assertIsArray($values);
         $this->assertSame(
-            '2026-07-01 13:00:00',
+            '01 Jul 2026 13:00:00',
             $values[strtolower(OrderPagePanel::handle('formattedCreatedAt'))] ?? null,
         );
         $this->assertSame(
-            '2026-07-01 13:00:00',
+            '01 Jul 2026 13:00:00',
             $values[strtolower(OrderPagePanel::handle('formattedUpdatedAt'))] ?? null,
+        );
+    }
+
+    public function testPanelDatesFollowTheAuthenticatedUsersLocale(): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            languages: [[
+                'code' => 'en',
+                'default' => true,
+                'locale' => 'en_US',
+                'name' => 'English',
+            ], [
+                'code' => 'pt',
+                'locale' => 'pt_PT',
+                'name' => 'Português',
+            ]],
+            users: [[
+                'id' => 'panel-admin',
+                'email' => 'panel-admin@example.com',
+                'language' => 'pt_PT',
+                'role' => 'admin',
+            ]],
+            impersonate: 'panel-admin',
+        );
+        $this->kirby = $this->environment->app();
+        $page = $this->createOrder(createdAt: new DateTimeImmutable('2026-01-01T12:00:00Z'));
+        $values = $page->panel()->versions()['latest'] ?? null;
+        $this->assertIsArray($values);
+
+        $this->assertSame(
+            '01 jan. 2026 12:00:00',
+            $values[strtolower(OrderPagePanel::handle('formattedCreatedAt'))] ?? null,
         );
     }
 
@@ -459,8 +492,8 @@ final class OrderPageStoreTest extends KirbyTestCase
         $technicalEvent = $technicalEvents[0] ?? null;
         $this->assertIsArray($technicalEvent);
         $this->assertSame(Event::CHECKOUT_SESSION_COMPLETED, $technicalEvent['type'] ?? null);
-        $this->assertSame('2026-01-01 12:05:00', $technicalEvent['createdat'] ?? null);
-        $this->assertSame('2026-01-01 12:06:00', $technicalEvent['lastattemptat'] ?? null);
+        $this->assertSame('01 Jan 2026 12:05:00', $technicalEvent['createdat'] ?? null);
+        $this->assertSame('01 Jan 2026 12:06:00', $technicalEvent['lastattemptat'] ?? null);
         $this->assertFalse($values[strtolower(OrderPagePanel::handle('hasBillingAddress'))] ?? true);
         $this->assertFalse($values[strtolower(OrderPagePanel::handle('hasBillingTaxId'))] ?? true);
         $this->assertFalse($values[strtolower(OrderPagePanel::handle('hasBillingInformation'))] ?? true);
@@ -881,7 +914,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $values[strtolower(OrderPagePanel::handle('paymentFailureMessage'))] ?? null,
         );
         $this->assertSame(
-            '2026-01-01 12:00:00',
+            '01 Jan 2026 12:00:00',
             $values[strtolower(OrderPagePanel::handle('paymentFailedAt'))] ?? null,
         );
         $reports = $panel->financialStatusReports();
@@ -1027,13 +1060,13 @@ final class OrderPageStoreTest extends KirbyTestCase
         );
         $this->assertSame('Card', $values[strtolower(OrderPagePanel::handle('paymentMethod'))] ?? null);
         $this->assertSame(
-            '2026-01-01 12:00:00',
+            '01 Jan 2026 12:00:00',
             $values[strtolower(OrderPagePanel::handle('paymentPaidAt'))] ?? null,
         );
         $technicalPayment = OrderData::map($values['payment'] ?? null);
         $this->assertSame('€32.00', $technicalPayment['amount'] ?? null);
         $this->assertSame('Card', $technicalPayment['methodtype'] ?? null);
-        $this->assertSame('2026-01-01 12:00:00', $technicalPayment['createdat'] ?? null);
+        $this->assertSame('01 Jan 2026 12:00:00', $technicalPayment['createdat'] ?? null);
         $this->assertTrue($values[strtolower(OrderPagePanel::handle('hasRefunds'))] ?? false);
         $refundSummaries = OrderData::list(
             $values[strtolower(OrderPagePanel::handle('refundSummaries'))] ?? null,
@@ -1043,15 +1076,15 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('€16.00', $firstRefund['amount'] ?? null);
         $this->assertSame('Needs action', $firstRefund['status'] ?? null);
         $this->assertSame('future_refund_reason', $firstRefund['reason'] ?? null);
-        $this->assertSame('2026-01-01 12:00:00', $firstRefund['createdat'] ?? null);
+        $this->assertSame('01 Jan 2026 12:00:00', $firstRefund['createdat'] ?? null);
         $this->assertSame('€8.00', $secondRefund['amount'] ?? null);
         $this->assertSame('Failed', $secondRefund['status'] ?? null);
         $this->assertSame('Declined', $secondRefund['reason'] ?? null);
         $technicalRefunds = OrderData::list($values['refunds'] ?? null);
         $technicalRefund = OrderData::map($technicalRefunds[0] ?? null);
         $this->assertSame('€16.00', $technicalRefund['amount'] ?? null);
-        $this->assertSame('2026-01-01 12:00:00', $technicalRefund['createdat'] ?? null);
-        $this->assertSame('2026-01-01 12:00:00', $technicalRefund['firstobservedat'] ?? null);
+        $this->assertSame('01 Jan 2026 12:00:00', $technicalRefund['createdat'] ?? null);
+        $this->assertSame('01 Jan 2026 12:00:00', $technicalRefund['firstobservedat'] ?? null);
         $this->assertTrue($values[strtolower(OrderPagePanel::handle('hasDisputes'))] ?? false);
         $disputeSummaries = OrderData::list(
             $values[strtolower(OrderPagePanel::handle('disputeSummaries'))] ?? null,
@@ -1060,11 +1093,11 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('€16.00', $disputeSummary['amount'] ?? null);
         $this->assertSame('Needs response', $disputeSummary['status'] ?? null);
         $this->assertSame('Fraudulent payment', $disputeSummary['reason'] ?? null);
-        $this->assertSame('2026-01-08 12:00:00', $disputeSummary['evidencedueby'] ?? null);
+        $this->assertSame('08 Jan 2026 12:00:00', $disputeSummary['evidencedueby'] ?? null);
         $technicalDisputes = OrderData::list($values['disputes'] ?? null);
         $technicalDispute = OrderData::map($technicalDisputes[0] ?? null);
         $this->assertSame('€16.00', $technicalDispute['amount'] ?? null);
-        $this->assertSame('2026-01-08 12:00:00', $technicalDispute['evidencedueby'] ?? null);
+        $this->assertSame('08 Jan 2026 12:00:00', $technicalDispute['evidencedueby'] ?? null);
 
         $this->assertSame('Refund requires action', $reports[2]['label']);
         $this->assertSame('negative', $reports[2]['theme']);
@@ -1079,7 +1112,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $panel->refundFailureNotice(),
         );
         $this->assertSame(
-            'Disputes requiring a response: €16.00 (respond by 2026-01-08 12:00:00). Review the Payment tab',
+            'Disputes requiring a response: €16.00 (respond by 08 Jan 2026 12:00:00). Review the Payment tab',
             $panel->disputeResponseNotice(),
         );
         $this->assertSame(

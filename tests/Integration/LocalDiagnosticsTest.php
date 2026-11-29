@@ -578,7 +578,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $attention = array_column($sections['attention']['items'], null, 'id');
         $this->assertSame([[
             'icon' => 'cart',
-            'link' => Panel::url('stripe-checkout') . '?tab=orders&checkoutStatus=&payment=&attention=failed_events',
+            'link' => Panel::url('stripe-checkout') . '?tab=orders&attention=failed_events',
             'title' => 'View affected orders',
             'variant' => 'filled',
         ]], $attention['events']['buttons']);

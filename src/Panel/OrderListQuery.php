@@ -35,8 +35,8 @@ final readonly class OrderListQuery
     private ?string $search;
 
     /**
-     * @param list<CheckoutStatus>|null $checkoutStatuses
-     * @param list<PaymentStatus>|null $paymentStatuses
+     * @param list<CheckoutStatus> $checkoutStatuses
+     * @param list<PaymentStatus> $paymentStatuses
      * @param list<RefundStatus> $refundStatuses
      * @param list<DisputeStatus> $disputeStatuses
      * @param list<OrderAttentionFilter> $attentionFilters
@@ -44,8 +44,8 @@ final readonly class OrderListQuery
     public function __construct(
         private int $page = 1,
         ?string $search = null,
-        ?array $checkoutStatuses = null,
-        ?array $paymentStatuses = null,
+        array $checkoutStatuses = [],
+        array $paymentStatuses = [],
         array $refundStatuses = [],
         array $disputeStatuses = [],
         array $attentionFilters = [],
@@ -54,11 +54,8 @@ final readonly class OrderListQuery
             throw new InvalidArgumentException(self::INVALID_QUERY_MESSAGE);
         }
 
-        $this->checkoutStatuses = $checkoutStatuses ?? [CheckoutStatus::Complete];
-        $this->paymentStatuses = $paymentStatuses ?? [
-            PaymentStatus::Paid,
-            PaymentStatus::NoPaymentRequired,
-        ];
+        $this->checkoutStatuses = $checkoutStatuses;
+        $this->paymentStatuses = $paymentStatuses;
         $this->refundStatuses = $refundStatuses;
         $this->disputeStatuses = $disputeStatuses;
         $this->attentionFilters = $attentionFilters;

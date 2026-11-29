@@ -100,11 +100,11 @@ final class OrdersSection
             checkoutStatuses: self::parseFilters(
                 $checkoutStatus,
                 static fn(string $value): ?CheckoutStatus => CheckoutStatus::tryFrom($value),
-            ),
+            ) ?? [],
             paymentStatuses: self::parseFilters(
                 $payment,
                 static fn(string $value): ?PaymentStatus => PaymentStatus::tryFrom($value),
-            ),
+            ) ?? [],
             refundStatuses: self::parseFilters(
                 $refundStatus,
                 static fn(string $value): ?RefundStatus => RefundStatus::tryFrom($value),
@@ -177,7 +177,7 @@ final class OrdersSection
             ],
             'createdAt' => $summary->createdAt()->format(DATE_ATOM),
             'customer' => self::customerEmail($summary),
-            'paymentStatus' => self::paymentStatusTags($summary),
+            'status' => self::statusTags($summary),
             'total' => $summary->total() === null
                 ? '–'
                 : $moneyFormatter->format($summary->total(), locale: $panelLocale),
@@ -208,9 +208,9 @@ final class OrdersSection
                     'type' => 'text',
                     'width' => '1/4',
                 ],
-                'paymentStatus' => [
-                    'label' => self::translation('orders.fields.paymentStatus'),
-                    'type' => 'stripe-checkout-payment-status',
+                'status' => [
+                    'label' => self::translation('orders.fields.status'),
+                    'type' => 'stripe-checkout-order-state',
                     'width' => '1/5',
                 ],
                 'total' => [
@@ -237,11 +237,8 @@ final class OrdersSection
     private static function isFiltered(OrderListQuery $query): bool
     {
         return $query->search() !== null
-            || $query->checkoutStatuses() !== [CheckoutStatus::Complete]
-            || $query->paymentStatuses() !== [
-                PaymentStatus::Paid,
-                PaymentStatus::NoPaymentRequired,
-            ]
+            || $query->checkoutStatuses() !== []
+            || $query->paymentStatuses() !== []
             || $query->refundStatuses() !== []
             || $query->disputeStatuses() !== []
             || $query->attentionFilters() !== [];
@@ -253,8 +250,23 @@ final class OrdersSection
     }
 
     /** @return list<array{key: string, text: string, theme: string}> */
-    private static function paymentStatusTags(OrderSummary $summary): array
+    private static function statusTags(OrderSummary $summary): array
     {
+        $checkoutStatus = $summary->checkoutStatus();
+
+        if ($checkoutStatus !== CheckoutStatus::Complete) {
+            return [[
+                'key' => 'checkout-' . $checkoutStatus->value,
+                'text' => self::translation('orders.index.option.checkout.' . $checkoutStatus->value),
+                'theme' => match ($checkoutStatus) {
+                    CheckoutStatus::CreationFailed => 'negative',
+                    CheckoutStatus::CreationUncertain,
+                    CheckoutStatus::Expired => 'notice',
+                    default => 'info',
+                },
+            ]];
+        }
+
         $paymentStatus = $summary->paymentStatus();
         // Payment remains the primary state; related financial states follow only when they apply.
         $tags = [[

@@ -1,9 +1,9 @@
 <script>
 const defaultFilters = () => ({
 	attention: [],
-	checkoutStatus: ["complete"],
+	checkoutStatus: [],
 	dispute: [],
-	payment: ["paid", "no_payment_required"],
+	payment: [],
 	refundStatus: []
 });
 
@@ -79,11 +79,13 @@ export default {
 				}
 			];
 
-			if (this.hasNonDefaultFilters) {
+			if (this.activeFilterCount > 0) {
 				buttons.push({
-					click: this.resetFilters,
-					icon: "cancel-small",
-					title: this.$t("programmatordev.stripe-checkout.orders.index.reset")
+					click: this.clearFilters,
+					icon: "cancel",
+					responsive: true,
+					text: this.$t("programmatordev.stripe-checkout.orders.index.clearFilters"),
+					title: this.$t("programmatordev.stripe-checkout.orders.index.clearFilters")
 				});
 			}
 
@@ -146,14 +148,6 @@ export default {
 					type: "multiselect"
 				}
 			};
-		},
-		hasNonDefaultFilters() {
-			const defaults = defaultFilters();
-
-			return Object.entries(this.filters).some(([key, value]) => {
-				return value.length !== defaults[key].length
-					|| value.some((entry, index) => entry !== defaults[key][index]);
-			});
 		}
 	},
 	methods: {
@@ -220,7 +214,7 @@ export default {
 				}
 			});
 		},
-		resetFilters() {
+		clearFilters() {
 			this.filters = defaultFilters();
 			this.pagination.page = 1;
 			this.reload();
@@ -232,7 +226,6 @@ export default {
 		},
 		updateLocation(page) {
 			const url = new URL(window.location.href);
-			const defaults = defaultFilters();
 
 			for (const key of queryKeys) {
 				url.searchParams.delete(key);
@@ -241,11 +234,7 @@ export default {
 			url.searchParams.set("tab", "orders");
 
 			for (const [key, value] of Object.entries(this.filters)) {
-				const defaultValue = defaults[key];
-				const isDefault = value.length === defaultValue.length
-					&& value.every((entry, index) => entry === defaultValue[index]);
-
-				if (isDefault === false) {
+				if (value.length > 0) {
 					url.searchParams.set(key, value.join(","));
 				}
 			}
@@ -267,48 +256,48 @@ export default {
 
 <style>
 /* The native index is not a stable order identifier, and Collection reserves an empty options slot. */
-.k-table:has(.k-stripe-checkout-payment-status-preview)
+.k-table:has(.k-stripe-checkout-order-state-preview)
 	:is(.k-table-index-column, .k-table-options-column) {
 	display: none;
 }
 
-.k-table:has(.k-stripe-checkout-payment-status-preview)
+.k-table:has(.k-stripe-checkout-order-state-preview)
 	thead [data-column-id="title"] {
 	border-start-start-radius: var(--rounded);
 }
 
-.k-table:has(.k-stripe-checkout-payment-status-preview)
+.k-table:has(.k-stripe-checkout-order-state-preview)
 	thead [data-column-id="total"] {
 	border-start-end-radius: var(--rounded);
 }
 
-.k-table:has(.k-stripe-checkout-payment-status-preview)
+.k-table:has(.k-stripe-checkout-order-state-preview)
 	[data-column-id="total"] {
 	border-inline-end: 0;
 }
 
-.k-table:has(.k-stripe-checkout-payment-status-preview)
+.k-table:has(.k-stripe-checkout-order-state-preview)
 	tbody tr:last-child [data-column-id="title"] {
 	border-end-start-radius: var(--rounded);
 }
 
-.k-table:has(.k-stripe-checkout-payment-status-preview)
+.k-table:has(.k-stripe-checkout-order-state-preview)
 	tbody tr:last-child [data-column-id="total"] {
 	border-end-end-radius: var(--rounded);
 }
 
 @container (max-width: 40rem) {
-	.k-table:has(.k-stripe-checkout-payment-status-preview)
+	.k-table:has(.k-stripe-checkout-order-state-preview)
 		[data-column-id="title"] {
 		border-inline-end: 0;
 	}
 
-	.k-table:has(.k-stripe-checkout-payment-status-preview)
+	.k-table:has(.k-stripe-checkout-order-state-preview)
 		thead [data-column-id="title"] {
 		border-start-end-radius: var(--rounded);
 	}
 
-	.k-table:has(.k-stripe-checkout-payment-status-preview)
+	.k-table:has(.k-stripe-checkout-order-state-preview)
 		tbody tr:last-child [data-column-id="title"] {
 		border-end-end-radius: var(--rounded);
 	}

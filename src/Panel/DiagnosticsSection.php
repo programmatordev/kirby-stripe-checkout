@@ -598,7 +598,7 @@ final class DiagnosticsSection
 
         return [[
             'icon' => 'cart',
-            'link' => Panel::url('stripe-checkout') . '?tab=orders&checkoutStatus=&payment=&attention=' . $attentionFilter->value,
+            'link' => Panel::url('stripe-checkout') . '?tab=orders&attention=' . $attentionFilter->value,
             'title' => self::translate('diagnostics.actions.viewAffectedOrders'),
             'variant' => 'filled',
         ]];

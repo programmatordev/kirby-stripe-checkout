@@ -1076,11 +1076,11 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertSame('re_webhook', $row['striperefundid']);
         $this->assertSame('requested_by_customer', $row['reason']);
         $this->assertSame(
-            (new DateTimeImmutable())->setTimestamp(OrderData::integer($refund['created']))->format('Y-m-d H:i:s'),
+            (new DateTimeImmutable())->setTimestamp(OrderData::integer($refund['created']))->format('d M Y H:i:s'),
             $row['createdat'],
         );
         $storedRefund = OrderData::map(OrderData::list($before['refunds'])[0]);
-        $this->assertSame((new DateTimeImmutable(OrderData::string($storedRefund['firstObservedAt'])))->format('Y-m-d H:i:s'), $row['firstobservedat']);
+        $this->assertSame((new DateTimeImmutable(OrderData::string($storedRefund['firstObservedAt'])))->format('d M Y H:i:s'), $row['firstobservedat']);
         $this->assertStringNotContainsString('PRIVATE_REFUND', json_encode($rows, JSON_THROW_ON_ERROR));
 
         $page->update([...$input, 'note' => 'Refund inspected']);
@@ -1585,15 +1585,15 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertSame('fraudulent', $row['reason']);
         $evidenceDetails = OrderData::map($dispute['evidence_details']);
         $this->assertSame(
-            (new DateTimeImmutable())->setTimestamp(OrderData::integer($evidenceDetails['due_by']))->format('Y-m-d H:i:s'),
+            (new DateTimeImmutable())->setTimestamp(OrderData::integer($evidenceDetails['due_by']))->format('d M Y H:i:s'),
             $row['evidencedueby'],
         );
         $this->assertSame(
-            (new DateTimeImmutable())->setTimestamp(OrderData::integer($dispute['created']))->format('Y-m-d H:i:s'),
+            (new DateTimeImmutable())->setTimestamp(OrderData::integer($dispute['created']))->format('d M Y H:i:s'),
             $row['createdat'],
         );
         $storedDispute = OrderData::map(OrderData::list($before['disputes'])[0]);
-        $this->assertSame((new DateTimeImmutable(OrderData::string($storedDispute['firstObservedAt'])))->format('Y-m-d H:i:s'), $row['firstobservedat']);
+        $this->assertSame((new DateTimeImmutable(OrderData::string($storedDispute['firstObservedAt'])))->format('d M Y H:i:s'), $row['firstobservedat']);
         $this->assertStringNotContainsString('PRIVATE_DISPUTE', json_encode($rows, JSON_THROW_ON_ERROR));
 
         $page->update([...$input, 'note' => 'Dispute inspected']);

@@ -62,7 +62,7 @@ test("Orders section extends Kirby's native Pages table and sends its additional
 		error: null,
 		filters: {
 			attention: [],
-			checkoutStatus: ["complete"],
+			checkoutStatus: [],
 			dispute: [],
 			payment: ["pending"],
 			refundStatus: []
@@ -85,7 +85,7 @@ test("Orders section extends Kirby's native Pages table and sends its additional
 		endpoint: "/pages/stripe-checkout/sections/orders",
 		query: {
 			attention: "",
-			checkoutStatus: "complete",
+			checkoutStatus: "",
 			dispute: "",
 			payment: "pending",
 			refundStatus: "",
@@ -123,7 +123,7 @@ test("Orders section restores shareable state and keeps request failures generic
 	assert.equal(component.isLoading, false);
 });
 
-test("Orders section resets changed filters to its completed successful default", () => {
+test("Orders section clears changed filters to its unfiltered default", () => {
 	location("https://example.test/panel/stripe-checkout?tab=orders");
 	const component = section(async () => ({}));
 	let reloads = 0;
@@ -133,13 +133,13 @@ test("Orders section resets changed filters to its completed successful default"
 	component.filters.payment = ["pending"];
 	component.pagination.page = 3;
 
-	component.resetFilters();
+	component.clearFilters();
 
 	assert.deepEqual(component.filters, {
 		attention: [],
-		checkoutStatus: ["complete"],
+		checkoutStatus: [],
 		dispute: [],
-		payment: ["paid", "no_payment_required"],
+		payment: [],
 		refundStatus: []
 	});
 	assert.equal(component.pagination.page, 1);
@@ -150,12 +150,12 @@ test("Orders section exposes complete multiselect filters on its native controls
 	location("https://example.test/panel/stripe-checkout?tab=orders");
 	const component = section(async () => ({}));
 
-	assert.equal(component.activeFilterCount, 2);
+	assert.equal(component.activeFilterCount, 0);
 	assert.deepEqual(component.buttons.map(button => button.text), [
 		"programmatordev.stripe-checkout.orders.index.search.label",
 		"programmatordev.stripe-checkout.orders.index.filters"
 	]);
-	assert.deepEqual(component.buttons[1].badge, { text: 2, theme: "notice" });
+	assert.equal(component.buttons[1].badge, undefined);
 	assert.equal(component.buttons.length, 2);
 	assert.equal(component.filterFields.checkoutStatus.type, "multiselect");
 	assert.equal(component.filterFields.payment.type, "multiselect");
@@ -173,15 +173,19 @@ test("Orders section exposes complete multiselect filters on its native controls
 	assert.equal(component.filterFields.refundStatus.options.length, 5);
 	assert.equal(component.filterFields.dispute.options.length, 6);
 
-	component.filters.payment = [];
+	component.filters.payment = ["pending"];
 	component.filters.refundStatus = ["partial", "full"];
 
 	assert.equal(component.activeFilterCount, 2);
 	assert.deepEqual(component.buttons[1].badge, { text: 2, theme: "notice" });
-	assert.equal(component.buttons[2].icon, "cancel-small");
+	assert.equal(component.buttons[2].icon, "cancel");
 	assert.equal(
 		component.buttons[2].title,
-		"programmatordev.stripe-checkout.orders.index.reset"
+		"programmatordev.stripe-checkout.orders.index.clearFilters"
 	);
-	assert.equal(component.buttons[2].text, undefined);
+	assert.equal(
+		component.buttons[2].text,
+		"programmatordev.stripe-checkout.orders.index.clearFilters"
+	);
+	assert.equal(component.buttons[2].responsive, true);
 });

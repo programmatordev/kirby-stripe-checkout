@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 use Brick\Math\BigDecimal;
 use DateTimeImmutable;
 use DateTimeZone;
+use IntlDateFormatter;
 use Kirby\Cms\App;
 use Kirby\Cms\Language;
 use Kirby\Form\Fields;
@@ -33,6 +34,8 @@ use Stripe\Refund;
 final class OrderPagePanel extends Page
 {
     public const PREFIX = OrderSchema::PRESENTATION_FIELD_PREFIX;
+
+    private const PANEL_DATE_PATTERN = 'dd MMM yyyy HH:mm:ss';
 
     /**
      * Share one validated snapshot between the native versions and buttons projections.
@@ -289,7 +292,10 @@ final class OrderPagePanel extends Page
                 panelLocale: $this->panelLocale(),
                 moneyFormatter: $moneyFormatter,
             );
-            $evidenceDueBy = self::formattedUnixDate($dispute['evidenceDueBy'] ?? null);
+            $evidenceDueBy = self::formattedUnixDate(
+                value: $dispute['evidenceDueBy'] ?? null,
+                panelLocale: $this->panelLocale(),
+            );
             $items[] = $evidenceDueBy === null
                 ? $amount
                 : self::template('orders.disputeAttention.itemWithDeadline', [
@@ -464,26 +470,26 @@ final class OrderPagePanel extends Page
             self::handle('formattedTaxTotal') => self::formattedAmount($order['taxTotal'] ?? null, $currency, $panelLocale, $moneyFormatter),
             self::handle('formattedTotal') => self::formattedAmount($order['total'] ?? null, $currency, $panelLocale, $moneyFormatter),
             self::handle('formattedRefundedTotal') => self::formattedAmount($refundedTotal, $currency, $panelLocale, $moneyFormatter),
-            self::handle('formattedCreatedAt') => self::formattedDate($order['createdAt'] ?? null),
-            self::handle('formattedCheckoutCompletedAt') => self::formattedDate($order['checkoutCompletedAt'] ?? null),
-            self::handle('formattedPaidAt') => self::formattedDate($order['paidAt'] ?? null),
-            self::handle('formattedPaymentFailedAt') => self::formattedDate($order['paymentFailedAt'] ?? null),
-            self::handle('formattedUpdatedAt') => self::formattedDate($order['updatedAt'] ?? null),
-            self::handle('formattedCheckoutExpiresAt') => self::formattedDate($order['checkoutExpiresAt'] ?? null),
-            self::handle('formattedCheckoutOpenedAt') => self::formattedDate($order['checkoutOpenedAt'] ?? null),
-            self::handle('formattedCreationUncertainAt') => self::formattedDate($order['creationUncertainAt'] ?? null),
-            self::handle('formattedCreationFailedAt') => self::formattedDate($order['creationFailedAt'] ?? null),
-            self::handle('formattedCheckoutExpiredAt') => self::formattedDate($order['checkoutExpiredAt'] ?? null),
-            self::handle('formattedRefundUpdatedAt') => self::formattedDate($order['refundUpdatedAt'] ?? null),
-            self::handle('formattedDisputeUpdatedAt') => self::formattedDate($order['disputeUpdatedAt'] ?? null),
-            self::handle('formattedLastEventAt') => self::formattedDate($order['lastEventAt'] ?? null),
+            self::handle('formattedCreatedAt') => self::formattedDate($order['createdAt'] ?? null, $panelLocale),
+            self::handle('formattedCheckoutCompletedAt') => self::formattedDate($order['checkoutCompletedAt'] ?? null, $panelLocale),
+            self::handle('formattedPaidAt') => self::formattedDate($order['paidAt'] ?? null, $panelLocale),
+            self::handle('formattedPaymentFailedAt') => self::formattedDate($order['paymentFailedAt'] ?? null, $panelLocale),
+            self::handle('formattedUpdatedAt') => self::formattedDate($order['updatedAt'] ?? null, $panelLocale),
+            self::handle('formattedCheckoutExpiresAt') => self::formattedDate($order['checkoutExpiresAt'] ?? null, $panelLocale),
+            self::handle('formattedCheckoutOpenedAt') => self::formattedDate($order['checkoutOpenedAt'] ?? null, $panelLocale),
+            self::handle('formattedCreationUncertainAt') => self::formattedDate($order['creationUncertainAt'] ?? null, $panelLocale),
+            self::handle('formattedCreationFailedAt') => self::formattedDate($order['creationFailedAt'] ?? null, $panelLocale),
+            self::handle('formattedCheckoutExpiredAt') => self::formattedDate($order['checkoutExpiredAt'] ?? null, $panelLocale),
+            self::handle('formattedRefundUpdatedAt') => self::formattedDate($order['refundUpdatedAt'] ?? null, $panelLocale),
+            self::handle('formattedDisputeUpdatedAt') => self::formattedDate($order['disputeUpdatedAt'] ?? null, $panelLocale),
+            self::handle('formattedLastEventAt') => self::formattedDate($order['lastEventAt'] ?? null, $panelLocale),
             self::handle('formattedPaymentAmount') => self::formattedAmount($paymentAmount, $paymentCurrency, $panelLocale, $moneyFormatter),
             self::handle('formattedPaymentAmountReceived') => self::formattedAmount($paymentAmountReceived, $paymentCurrency, $panelLocale, $moneyFormatter),
             self::handle('formattedPaymentAmountCaptured') => self::formattedAmount($paymentAmountCaptured, $paymentCurrency, $panelLocale, $moneyFormatter),
             self::handle('paymentMethod') => $paymentMethod,
             self::handle('paymentFailureMessage') => $paymentFailureMessage,
-            self::handle('paymentPaidAt') => self::formattedDate($order['paidAt'] ?? null),
-            self::handle('paymentFailedAt') => self::formattedDate($order['paymentFailedAt'] ?? null),
+            self::handle('paymentPaidAt') => self::formattedDate($order['paidAt'] ?? null, $panelLocale),
+            self::handle('paymentFailedAt') => self::formattedDate($order['paymentFailedAt'] ?? null, $panelLocale),
             self::handle('refundSummaries') => self::refundSummaries(
                 refunds: $refunds,
                 panelLocale: $panelLocale,
@@ -511,7 +517,7 @@ final class OrderPagePanel extends Page
             self::handle('checkoutFailureProviderCode') => $providerFailure['providerCode'] ?? null,
             self::handle('checkoutFailureProviderType') => $providerFailure['providerType'] ?? null,
             self::handle('checkoutFailureRetryable') => $providerFailure['retryable'] ?? null,
-            self::handle('checkoutFailureOccurredAt') => self::formattedDate($providerFailure['occurredAt'] ?? null),
+            self::handle('checkoutFailureOccurredAt') => self::formattedDate($providerFailure['occurredAt'] ?? null, $panelLocale),
             'initiatingLineItems' => self::initiatingLineItems(
                 value: $order['initiatingLineItems'] ?? null,
                 panelLocale: $panelLocale,
@@ -549,14 +555,15 @@ final class OrderPagePanel extends Page
                 panelLocale: $panelLocale,
                 moneyFormatter: $moneyFormatter,
             ),
-            'events' => self::technicalEvents($order['events'] ?? null),
-            'lifecycleDeliveries' => self::lifecycleDeliveries($order['lifecycleDeliveries'] ?? null),
+            'events' => self::technicalEvents($order['events'] ?? null, $panelLocale),
+            'lifecycleDeliveries' => self::lifecycleDeliveries($order['lifecycleDeliveries'] ?? null, $panelLocale),
         ];
 
         foreach (self::CHECKOUT_ATTEMPT_FIELDS as $field) {
             $values[self::handle('checkoutAttempt' . ucfirst($field))] = self::checkoutAttemptValue(
                 field: $field,
                 value: $checkoutAttempt[$field] ?? null,
+                panelLocale: $panelLocale,
             );
         }
 
@@ -570,10 +577,13 @@ final class OrderPagePanel extends Page
         return $normalized;
     }
 
-    private static function checkoutAttemptValue(string $field, mixed $value): mixed
-    {
+    private static function checkoutAttemptValue(
+        string $field,
+        mixed $value,
+        string $panelLocale,
+    ): mixed {
         if ($field === 'retryUntil') {
-            return self::formattedDate($value);
+            return self::formattedDate($value, $panelLocale);
         }
 
         return match ([$field, $value]) {
@@ -676,7 +686,7 @@ final class OrderPagePanel extends Page
         return $kirby->translation($panelLanguage)->locale();
     }
 
-    private static function formattedDate(mixed $value): ?string
+    private static function formattedDate(mixed $value, string $panelLocale): ?string
     {
         $value = OrderData::nullableString($value);
 
@@ -684,10 +694,10 @@ final class OrderPagePanel extends Page
             return null;
         }
 
-        return self::formattedDateTime(new DateTimeImmutable($value));
+        return self::formattedDateTime(new DateTimeImmutable($value), $panelLocale);
     }
 
-    private static function formattedUnixDate(mixed $value): ?string
+    private static function formattedUnixDate(mixed $value, string $panelLocale): ?string
     {
         if ($value === null) {
             return null;
@@ -695,15 +705,29 @@ final class OrderPagePanel extends Page
 
         return self::formattedDateTime(
             (new DateTimeImmutable())->setTimestamp(OrderData::integer($value)),
+            $panelLocale,
         );
     }
 
-    private static function formattedDateTime(DateTimeImmutable $date): string
-    {
+    private static function formattedDateTime(
+        DateTimeImmutable $date,
+        string $panelLocale,
+    ): string {
         $timezoneName = date_default_timezone_get();
         $date = $date->setTimezone(new DateTimeZone($timezoneName));
+        $formatter = new IntlDateFormatter(
+            locale: $panelLocale,
+            dateType: IntlDateFormatter::NONE,
+            timeType: IntlDateFormatter::NONE,
+            timezone: $timezoneName,
+            calendar: IntlDateFormatter::GREGORIAN,
+            pattern: self::PANEL_DATE_PATTERN,
+        );
+        $formattedDate = $formatter->format($date);
 
-        return $date->format('Y-m-d H:i:s');
+        return is_string($formattedDate)
+            ? $formattedDate
+            : $date->format('d M Y H:i:s');
     }
 
     private static function formattedAmount(
@@ -922,8 +946,8 @@ final class OrderPagePanel extends Page
         }
 
         $payment['methodType'] = self::paymentMethodLabel($payment['methodType'] ?? null);
-        $payment['createdAt'] = self::formattedUnixDate($payment['createdAt'] ?? null);
-        $payment['chargeCreatedAt'] = self::formattedUnixDate($payment['chargeCreatedAt'] ?? null);
+        $payment['createdAt'] = self::formattedUnixDate($payment['createdAt'] ?? null, $panelLocale);
+        $payment['chargeCreatedAt'] = self::formattedUnixDate($payment['chargeCreatedAt'] ?? null, $panelLocale);
 
         return $payment;
     }
@@ -940,9 +964,9 @@ final class OrderPagePanel extends Page
             $refund = self::map($valueRefund);
             $currency = OrderData::string($refund['currency'] ?? null);
             $refund['amount'] = self::formattedAmount($refund['amount'] ?? null, $currency, $panelLocale, $moneyFormatter);
-            $refund['createdAt'] = self::formattedUnixDate($refund['createdAt'] ?? null);
-            $refund['firstObservedAt'] = self::formattedDate($refund['firstObservedAt'] ?? null);
-            $refund['updatedAt'] = self::formattedDate($refund['updatedAt'] ?? null);
+            $refund['createdAt'] = self::formattedUnixDate($refund['createdAt'] ?? null, $panelLocale);
+            $refund['firstObservedAt'] = self::formattedDate($refund['firstObservedAt'] ?? null, $panelLocale);
+            $refund['updatedAt'] = self::formattedDate($refund['updatedAt'] ?? null, $panelLocale);
             $refunds[] = $refund;
         }
 
@@ -961,16 +985,16 @@ final class OrderPagePanel extends Page
             $dispute = self::map($valueDispute);
             $currency = OrderData::string($dispute['currency'] ?? null);
             $dispute['amount'] = self::formattedAmount($dispute['amount'] ?? null, $currency, $panelLocale, $moneyFormatter);
-            $dispute['evidenceDueBy'] = self::formattedUnixDate($dispute['evidenceDueBy'] ?? null);
-            $dispute['createdAt'] = self::formattedUnixDate($dispute['createdAt'] ?? null);
-            $dispute['firstObservedAt'] = self::formattedDate($dispute['firstObservedAt'] ?? null);
-            $dispute['updatedAt'] = self::formattedDate($dispute['updatedAt'] ?? null);
+            $dispute['evidenceDueBy'] = self::formattedUnixDate($dispute['evidenceDueBy'] ?? null, $panelLocale);
+            $dispute['createdAt'] = self::formattedUnixDate($dispute['createdAt'] ?? null, $panelLocale);
+            $dispute['firstObservedAt'] = self::formattedDate($dispute['firstObservedAt'] ?? null, $panelLocale);
+            $dispute['updatedAt'] = self::formattedDate($dispute['updatedAt'] ?? null, $panelLocale);
 
             $balanceTransactions = [];
 
             foreach (self::list($dispute['balanceTransactions'] ?? null) as $valueTransaction) {
                 $transaction = self::map($valueTransaction);
-                $transaction['createdAt'] = self::formattedUnixDate($transaction['createdAt'] ?? null);
+                $transaction['createdAt'] = self::formattedUnixDate($transaction['createdAt'] ?? null, $panelLocale);
                 $balanceTransactions[] = $transaction;
             }
 
@@ -982,14 +1006,14 @@ final class OrderPagePanel extends Page
     }
 
     /** @return list<array<string, mixed>> */
-    private static function technicalEvents(mixed $value): array
+    private static function technicalEvents(mixed $value, string $panelLocale): array
     {
         $events = [];
 
         foreach (self::list($value) as $valueEvent) {
             $event = self::map($valueEvent);
-            $event['createdAt'] = self::formattedUnixDate($event['createdAt'] ?? null);
-            $event['lastAttemptAt'] = self::formattedDate($event['lastAttemptAt'] ?? null);
+            $event['createdAt'] = self::formattedUnixDate($event['createdAt'] ?? null, $panelLocale);
+            $event['lastAttemptAt'] = self::formattedDate($event['lastAttemptAt'] ?? null, $panelLocale);
             $events[] = $event;
         }
 
@@ -1169,8 +1193,8 @@ final class OrderPagePanel extends Page
                 'amount' => self::formattedAmount($refund['amount'] ?? null, $currency, $panelLocale, $moneyFormatter),
                 'status' => self::providerLabel('refundStatuses', OrderData::string($refund['status'] ?? null)),
                 'reason' => $reason === null ? '–' : self::providerLabel('refundReasons', $reason),
-                'createdAt' => self::formattedUnixDate($refund['createdAt'] ?? null),
-                'updatedAt' => self::formattedDate($refund['updatedAt'] ?? null),
+                'createdAt' => self::formattedUnixDate($refund['createdAt'] ?? null, $panelLocale),
+                'updatedAt' => self::formattedDate($refund['updatedAt'] ?? null, $panelLocale),
             ];
         }, $refunds);
     }
@@ -1192,9 +1216,9 @@ final class OrderPagePanel extends Page
                 'amount' => self::formattedAmount($dispute['amount'] ?? null, $currency, $panelLocale, $moneyFormatter),
                 'status' => self::providerLabel('disputeStatuses', OrderData::string($dispute['status'] ?? null)),
                 'reason' => self::providerLabel('disputeReasons', OrderData::string($dispute['reason'] ?? null)),
-                'evidenceDueBy' => self::formattedUnixDate($dispute['evidenceDueBy'] ?? null) ?? '–',
-                'createdAt' => self::formattedUnixDate($dispute['createdAt'] ?? null),
-                'updatedAt' => self::formattedDate($dispute['updatedAt'] ?? null),
+                'evidenceDueBy' => self::formattedUnixDate($dispute['evidenceDueBy'] ?? null, $panelLocale) ?? '–',
+                'createdAt' => self::formattedUnixDate($dispute['createdAt'] ?? null, $panelLocale),
+                'updatedAt' => self::formattedDate($dispute['updatedAt'] ?? null, $panelLocale),
             ];
         }, $disputes);
     }
@@ -1247,7 +1271,7 @@ final class OrderPagePanel extends Page
     }
 
     /** @return list<array<string, mixed>> */
-    private static function lifecycleDeliveries(mixed $value): array
+    private static function lifecycleDeliveries(mixed $value, string $panelLocale): array
     {
         $deliveries = [];
 
@@ -1264,11 +1288,11 @@ final class OrderPagePanel extends Page
             $deliveries[] = [
                 ...$delivery,
                 ...$event,
-                'occurredAt' => self::formattedDate($event['occurredAt'] ?? null),
-                'createdAt' => self::formattedDate($delivery['createdAt'] ?? null),
-                'expiresAt' => self::formattedDate($delivery['expiresAt'] ?? null),
-                'payloadPrunedAt' => self::formattedDate($delivery['payloadPrunedAt'] ?? null),
-                'lastAttemptAt' => self::formattedDate($delivery['lastAttemptAt'] ?? null),
+                'occurredAt' => self::formattedDate($event['occurredAt'] ?? null, $panelLocale),
+                'createdAt' => self::formattedDate($delivery['createdAt'] ?? null, $panelLocale),
+                'expiresAt' => self::formattedDate($delivery['expiresAt'] ?? null, $panelLocale),
+                'payloadPrunedAt' => self::formattedDate($delivery['payloadPrunedAt'] ?? null, $panelLocale),
+                'lastAttemptAt' => self::formattedDate($delivery['lastAttemptAt'] ?? null, $panelLocale),
                 'payloadRetained' => $payloadRetained,
                 'nextActionType' => $nextActionType,
             ];

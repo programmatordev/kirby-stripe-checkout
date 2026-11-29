@@ -37,7 +37,7 @@ final class OrderListingTest extends KirbyTestCase
 {
     private int $sequence = 0;
 
-    public function testDefaultAndNativePartialSearchUseValidatedCanonicalFacts(): void
+    public function testDefaultLedgerAndNativePartialSearchUseValidatedCanonicalFacts(): void
     {
         $older = $this->createOrder(new DateTimeImmutable('2026-10-01T10:00:00Z'));
         $completed = $this->complete(
@@ -58,7 +58,10 @@ final class OrderListingTest extends KirbyTestCase
         $listing = new OrderListing($this->kirby);
 
         $default = $listing->query(new OrderListQuery());
-        $this->assertCount(1, $default->summaries());
+        $this->assertSame(
+            [$completed->uuid()->toString(), $older->uuid()->toString()],
+            array_map(static fn($item): string => $item->pageUuid(), $default->summaries()),
+        );
         $summary = $default->summaries()[0];
         $this->assertSame($completed->uuid()->toString(), $summary->pageUuid());
         $this->assertSame('Ana Silva', $summary->customerName());
@@ -66,14 +69,6 @@ final class OrderListingTest extends KirbyTestCase
         $this->assertSame(PaymentStatus::Paid, $summary->paymentStatus());
         $this->assertSame('32.00', (string) $summary->total()?->getAmount());
 
-        $all = $listing->query(new OrderListQuery(
-            checkoutStatuses: [],
-            paymentStatuses: [],
-        ));
-        $this->assertSame(
-            [$completed->uuid()->toString(), $older->uuid()->toString()],
-            array_map(static fn($item): string => $item->pageUuid(), $all->summaries()),
-        );
         $this->assertSame(
             [$older->uuid()->toString()],
             array_map(
@@ -88,7 +83,7 @@ final class OrderListingTest extends KirbyTestCase
         $searches = [
             $summary->orderNumber(),
             substr($summary->orderNumber(), 4, 8),
-            substr($completed->uuid()->toString(), 7, 8),
+            substr($completed->uuid()->toString(), -8),
             'cs_list',
             'CUS_LIST',
             'buyer@EXAMPLE',
@@ -100,14 +95,11 @@ final class OrderListingTest extends KirbyTestCase
             $this->assertSame([$completed->uuid()->toString()], array_map(static fn($item): string => $item->pageUuid(), $result->summaries()));
         }
 
-        $this->assertSame([], $listing->query(new OrderListQuery(search: 'x'))->summaries());
+        $this->assertSame([], $listing->query(new OrderListQuery(search: 'unavailable'))->summaries());
         $this->assertSame([], $listing->query(new OrderListQuery(search: 'missing'))->summaries());
         $broken = $this->createOrder(new DateTimeImmutable('2026-10-03T10:00:00Z'));
         $broken->version('latest')->update(['subtotal' => 'invalid'], 'default');
-        $this->assertCount(2, $listing->query(new OrderListQuery(
-            checkoutStatuses: [],
-            paymentStatuses: [],
-        ))->summaries());
+        $this->assertCount(2, $listing->query(new OrderListQuery())->summaries());
     }
 
     public function testFixedCommerceAndAttentionFiltersRemainIndependent(): void
@@ -226,17 +218,17 @@ final class OrderListingTest extends KirbyTestCase
             'key' => 'dispute-needs_response',
             'text' => 'Dispute needs response',
             'theme' => 'negative',
-        ]], $row['paymentStatus']);
+        ]], $row['status']);
         $this->assertArrayNotHasKey('attention', $row);
 
         $options = $response['options'];
         $columns = $options['columns'] ?? null;
         $this->assertIsArray($columns);
-        $paymentStatusColumn = $columns['paymentStatus'] ?? null;
-        $this->assertIsArray($paymentStatusColumn);
+        $statusColumn = $columns['status'] ?? null;
+        $this->assertIsArray($statusColumn);
         $this->assertSame(
-            'stripe-checkout-payment-status',
-            $paymentStatusColumn['type'] ?? null,
+            'stripe-checkout-order-state',
+            $statusColumn['type'] ?? null,
         );
         $titleColumn = $columns['title'] ?? null;
         $this->assertIsArray($titleColumn);
@@ -249,11 +241,8 @@ final class OrderListingTest extends KirbyTestCase
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(request: [
             'method' => 'GET',
-            'query' => [
-                'checkoutStatus' => '',
-                'payment' => '',
-            ],
-            'url' => 'https://kirby-stripe-checkout.test/panel/stripe-checkout?tab=orders&checkoutStatus=&payment=',
+            'query' => [],
+            'url' => 'https://kirby-stripe-checkout.test/panel/stripe-checkout?tab=orders',
         ]);
         $this->kirby = $this->environment->app();
         $order = $this->createOrder(new DateTimeImmutable('2026-10-02T10:00:00Z'));
@@ -261,7 +250,43 @@ final class OrderListingTest extends KirbyTestCase
 
         $this->assertSame($order->uuid()->toString(), $response['data'][0]['uuid']);
         $this->assertSame('–', $response['data'][0]['customer']);
+        $this->assertSame([[
+            'key' => 'checkout-creating',
+            'text' => 'Creating',
+            'theme' => 'info',
+        ]], $response['data'][0]['status']);
         $this->assertSame('–', $response['data'][0]['total']);
+    }
+
+    public function testOrdersSectionPresentsIncompleteCheckoutStates(): void
+    {
+        $states = [
+            [CheckoutStatus::CreationUncertain, 'Creation uncertain', 'notice'],
+            [CheckoutStatus::CreationFailed, 'Creation failed', 'negative'],
+            [CheckoutStatus::Open, 'Open', 'info'],
+            [CheckoutStatus::Expired, 'Expired', 'notice'],
+        ];
+        $expected = [];
+
+        foreach ($states as [$checkoutStatus, $label, $theme]) {
+            $order = $this->withCheckoutStatus(
+                orderPage: $this->createOrder(new DateTimeImmutable('2026-10-02T10:00:00Z')),
+                checkoutStatus: $checkoutStatus,
+            );
+            $orderNumber = OrderData::string($order->title()->value());
+            $expected[$orderNumber] = [[
+                'key' => 'checkout-' . $checkoutStatus->value,
+                'text' => $label,
+                'theme' => $theme,
+            ]];
+        }
+
+        foreach (OrdersSection::response($this->kirby)['data'] as $row) {
+            $title = OrderData::map($row['title'] ?? null);
+            $orderNumber = OrderData::string($title['text'] ?? null);
+
+            $this->assertSame($expected[$orderNumber] ?? null, $row['status'] ?? null);
+        }
     }
 
     public function testOrdersSectionFormatsMoneyForThePanelUserInsteadOfTheContentLanguage(): void
@@ -341,14 +366,9 @@ final class OrderListingTest extends KirbyTestCase
         }
 
         $listing = new OrderListing($this->kirby);
-        $first = $listing->query(new OrderListQuery(
-            checkoutStatuses: [],
-            paymentStatuses: [],
-        ));
+        $first = $listing->query(new OrderListQuery());
         $second = $listing->query(new OrderListQuery(
             page: 2,
-            checkoutStatuses: [],
-            paymentStatuses: [],
         ));
 
         $this->assertCount(OrderListing::LIMIT, $first->summaries());
@@ -430,6 +450,31 @@ final class OrderListingTest extends KirbyTestCase
             context: $context,
             checkoutAttempt: CheckoutAttemptFactory::create($context, $createdAt),
             createdAt: $createdAt,
+        );
+    }
+
+    private function withCheckoutStatus(OrderPage $orderPage, CheckoutStatus $checkoutStatus): OrderPage
+    {
+        return (new OrderPageStore($this->kirby))->update(
+            $orderPage->uuid()->toString(),
+            static function (array $data) use ($checkoutStatus, $orderPage): array {
+                $timestamp = match ($checkoutStatus) {
+                    CheckoutStatus::CreationUncertain => 'creationUncertainAt',
+                    CheckoutStatus::CreationFailed => 'creationFailedAt',
+                    CheckoutStatus::Open => 'checkoutOpenedAt',
+                    CheckoutStatus::Expired => 'checkoutExpiredAt',
+                    default => throw new \LogicException('Expected an incomplete Checkout state.'),
+                };
+                $data['checkoutStatus'] = $checkoutStatus->value;
+                $data[$timestamp] = $data['createdAt'];
+
+                if (in_array($checkoutStatus, [CheckoutStatus::Open, CheckoutStatus::Expired], true)) {
+                    $data['stripeCheckoutSessionId'] = 'cs_' . $orderPage->slug();
+                    $data['stripeShippingRateIds'] = [];
+                }
+
+                return $data;
+            },
         );
     }
 
