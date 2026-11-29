@@ -20,7 +20,6 @@ final readonly class OrderSummary
         private string $pageUuid,
         private string $orderNumber,
         private DateTimeImmutable $createdAt,
-        private ?string $customerName,
         private ?string $customerEmail,
         private CheckoutStatus $checkoutStatus,
         private PaymentStatus $paymentStatus,
@@ -49,11 +48,6 @@ final readonly class OrderSummary
     public function createdAt(): DateTimeImmutable
     {
         return $this->createdAt;
-    }
-
-    public function customerName(): ?string
-    {
-        return $this->customerName;
     }
 
     public function customerEmail(): ?string

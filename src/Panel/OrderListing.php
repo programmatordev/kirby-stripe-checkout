@@ -137,17 +137,11 @@ final readonly class OrderListing
     /** @param array<string, mixed> $data */
     private function summary(OrderPage $page, array $data): OrderSummary
     {
-        $customerName = null;
         $customerEmail = null;
 
         if (isset($data['customer'])) {
-            /** @var array{businessName: ?string, individualName: ?string, email: ?string} $customer */
+            /** @var array{email: ?string} $customer */
             $customer = $data['customer'];
-            $customerName = match (true) {
-                $customer['businessName'] !== null && $customer['businessName'] !== '' => $customer['businessName'],
-                $customer['individualName'] !== null && $customer['individualName'] !== '' => $customer['individualName'],
-                default => null,
-            };
             $customerEmail = $customer['email'] === '' ? null : $customer['email'];
         }
 
@@ -176,7 +170,6 @@ final readonly class OrderListing
             pageUuid: $pageUuid,
             orderNumber: $orderNumber,
             createdAt: OrderData::date($createdAt),
-            customerName: $customerName,
             customerEmail: $customerEmail,
             checkoutStatus: CheckoutStatus::from($checkoutStatus),
             paymentStatus: PaymentStatus::from($paymentStatus),

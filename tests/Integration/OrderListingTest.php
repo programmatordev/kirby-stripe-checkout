@@ -64,7 +64,6 @@ final class OrderListingTest extends KirbyTestCase
         );
         $summary = $default->summaries()[0];
         $this->assertSame($completed->uuid()->toString(), $summary->pageUuid());
-        $this->assertSame('Ana Silva', $summary->customerName());
         $this->assertSame('Buyer@Example.test', $summary->customerEmail());
         $this->assertSame(PaymentStatus::Paid, $summary->paymentStatus());
         $this->assertSame('32.00', (string) $summary->total()?->getAmount());
