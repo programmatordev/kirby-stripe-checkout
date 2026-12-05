@@ -29,8 +29,11 @@ final readonly class OrderTable
     }
 
     /** @return array<string, array<string, mixed>> */
-    public static function columns(string $dateField, string $dateLabelKey): array
-    {
+    public static function columns(
+        string $dateField,
+        string $dateLabelKey,
+        bool $prioritizeDateOnMobile = false,
+    ): array {
         return [
             'title' => [
                 'label' => self::translate('orders.fields.orderNumber'),
@@ -40,6 +43,7 @@ final readonly class OrderTable
             // Text preserves the store timezone. Kirby's date preview formats in the browser's timezone.
             $dateField => [
                 'label' => self::translate($dateLabelKey),
+                'mobile' => $prioritizeDateOnMobile,
                 'type' => 'text',
                 'width' => '1/6',
             ],
@@ -50,7 +54,7 @@ final readonly class OrderTable
             ],
             'status' => [
                 'label' => self::translate('orders.fields.status'),
-                'mobile' => true,
+                'mobile' => $prioritizeDateOnMobile === false,
                 'type' => 'stripe-checkout-order-state',
                 'width' => '1/5',
             ],

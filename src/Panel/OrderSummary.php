@@ -26,6 +26,7 @@ final readonly class OrderSummary
         private PaymentStatus $paymentStatus,
         private RefundStatus $refundStatus,
         private DisputeStatus $disputeStatus,
+        private ?DateTimeImmutable $earliestDisputeResponseDeadline,
         private ?Money $total,
         private bool $failedEvents,
         private bool $failedHooks,
@@ -79,6 +80,11 @@ final readonly class OrderSummary
     public function disputeStatus(): DisputeStatus
     {
         return $this->disputeStatus;
+    }
+
+    public function earliestDisputeResponseDeadline(): ?DateTimeImmutable
+    {
+        return $this->earliestDisputeResponseDeadline;
     }
 
     public function total(): ?Money

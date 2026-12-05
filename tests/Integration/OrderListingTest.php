@@ -18,6 +18,7 @@ use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleErrorCode;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
+use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeCollection;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\PaymentSnapshot;
@@ -30,7 +31,7 @@ use ProgrammatorDev\StripeCheckout\Panel\OrderAttentionFilter;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListing;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListQuery;
 use ProgrammatorDev\StripeCheckout\Panel\OrdersSection;
-use ProgrammatorDev\StripeCheckout\Panel\SuccessfulOrdersSection;
+use ProgrammatorDev\StripeCheckout\Panel\OverviewSection;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
@@ -56,18 +57,74 @@ final class OrderListingTest extends KirbyTestCase
         $this->complete($this->createOrder(new DateTimeImmutable('2026-10-15T10:00:00Z')), PaymentStatus::Failed);
         $this->complete($delayed, PaymentStatus::Paid, ['paidAt' => '2026-10-13T10:00:00Z']);
         $hub = (new StripeCheckoutPageStore($this->kirby))->initialize();
-        /** @var array{rows: list<array{title: array{text: string}}>, viewAllUrl: string} $response */
-        $response = $hub->blueprint()->section('successfulOrders')?->toResponse() ?? [];
+        /** @var array{sections: array<string, array{rows: list<array{title: array{text: string}}>, viewAllUrl: string}>} $response */
+        $response = $hub->blueprint()->section('overview')?->toResponse() ?? [];
+        $this->assertArrayNotHasKey('disputesNeedingResponse', $response['sections']);
+        $successfulOrders = $response['sections']['successfulOrders'];
 
         $this->assertSame(
             ['ORDER-1', 'ORDER-12', 'ORDER-11', 'ORDER-10', 'ORDER-9', 'ORDER-8', 'ORDER-7', 'ORDER-6', 'ORDER-5', 'ORDER-4'],
-            array_column(array_column($response['rows'], 'title'), 'text'),
+            array_column(array_column($successfulOrders['rows'], 'title'), 'text'),
         );
-        parse_str((string) parse_url($response['viewAllUrl'], PHP_URL_QUERY), $filters);
+        parse_str((string) parse_url($successfulOrders['viewAllUrl'], PHP_URL_QUERY), $filters);
         $this->assertSame([
             'tab' => 'orders',
             'checkoutStatus' => 'complete',
             'payment' => 'paid,no_payment_required',
+        ], $filters);
+    }
+
+    public function testOverviewShowsAtMostFiveOrdersByTheirEarliestDisputeResponseDeadline(): void
+    {
+        $dispute = static fn(string $status, ?string $evidenceDueBy = null): array => [
+            'status' => $status,
+            'evidenceDueBy' => $evidenceDueBy,
+        ];
+        $disputesByOrder = [
+            [$dispute('needs_response')],
+            [
+                $dispute('warning_needs_response', '2026-10-20T10:00:00Z'),
+                $dispute('needs_response', '2026-10-12T10:00:00Z'),
+                $dispute('under_review', '2026-10-08T10:00:00Z'),
+            ],
+            [$dispute('appeal_needs_response', '2026-10-11T10:00:00Z')],
+            [$dispute('needs_response', '2026-10-13T10:00:00Z')],
+            [$dispute('needs_response', '2026-10-13T10:00:00Z')],
+            [$dispute('needs_response')],
+            [$dispute('under_review', '2026-10-07T10:00:00Z')],
+        ];
+        $createdAt = new DateTimeImmutable('2026-10-01T10:00:00Z');
+
+        foreach ($disputesByOrder as $disputes) {
+            $this->completeFinancial($this->createOrder($createdAt), refundAmount: '16.00', disputes: $disputes);
+        }
+
+        $previousTimezone = date_default_timezone_get();
+
+        try {
+            date_default_timezone_set('UTC');
+            $sections = OverviewSection::response($this->kirby)['sections'];
+        } finally {
+            date_default_timezone_set($previousTimezone);
+        }
+
+        $disputesNeedingResponse = $sections['disputesNeedingResponse'];
+        $this->assertSame(['successfulOrders', 'disputesNeedingResponse'], array_keys($sections));
+        $this->assertSame(
+            ['ORDER-3', 'ORDER-2', 'ORDER-4', 'ORDER-5', 'ORDER-1'],
+            array_column(array_column($disputesNeedingResponse['rows'], 'title'), 'text'),
+        );
+        $this->assertSame('12 Oct 2026 10:00', $disputesNeedingResponse['rows'][1]['evidenceDueBy'] ?? null);
+        $this->assertSame('–', $disputesNeedingResponse['rows'][4]['evidenceDueBy'] ?? null);
+        $mobileColumns = array_filter(
+            $disputesNeedingResponse['columns'],
+            static fn(array $column): bool => ($column['mobile'] ?? false) === true,
+        );
+        $this->assertSame(['title', 'evidenceDueBy'], array_keys($mobileColumns));
+        parse_str((string) parse_url($disputesNeedingResponse['viewAllUrl'], PHP_URL_QUERY), $filters);
+        $this->assertSame([
+            'tab' => 'orders',
+            'dispute' => 'needs_response',
         ], $filters);
     }
 
@@ -94,14 +151,14 @@ final class OrderListingTest extends KirbyTestCase
         try {
             date_default_timezone_set('Europe/Lisbon');
             $orders = OrdersSection::response($this->kirby);
-            $overview = SuccessfulOrdersSection::response($this->kirby);
+            $overview = OverviewSection::response($this->kirby)['sections']['successfulOrders'];
             $detail = $order->panel()->versions()['latest'] ?? null;
         } finally {
             date_default_timezone_set($previousTimezone);
         }
 
         $this->assertSame('01 jul. 2026 23:30', $orders['data'][0]['createdAt']);
-        $this->assertSame('02 jul. 2026 00:59', $overview['rows'][0]['confirmedAt']);
+        $this->assertSame('02 jul. 2026 00:59', $overview['rows'][0]['confirmedAt'] ?? null);
         $this->assertIsArray($detail);
         $this->assertSame('02 jul. 2026 00:59:48', $detail[strtolower(OrderPagePanel::handle('formattedPaidAt'))] ?? null);
     }
@@ -185,12 +242,14 @@ final class OrderListingTest extends KirbyTestCase
         $partial = $this->completeFinancial(
             $this->createOrder(new DateTimeImmutable('2026-10-01T10:00:00Z')),
             refundAmount: '16.00',
-            dispute: true,
+            disputes: [[
+                'status' => 'needs_response',
+                'evidenceDueBy' => '2026-10-02T10:00:00Z',
+            ]],
         );
         $full = $this->completeFinancial(
             $this->createOrder(new DateTimeImmutable('2026-10-02T10:00:00Z')),
             refundAmount: '32.00',
-            dispute: false,
         );
         $pending = $this->complete($this->createOrder(new DateTimeImmutable('2026-10-03T10:00:00Z')), PaymentStatus::Pending);
         $failed = $this->complete($this->createOrder(new DateTimeImmutable('2026-10-04T10:00:00Z')), PaymentStatus::Failed);
@@ -245,7 +304,10 @@ final class OrderListingTest extends KirbyTestCase
         $order = $this->completeFinancial(
             $this->createOrder(new DateTimeImmutable('2026-10-02T10:00:00Z')),
             refundAmount: '16.00',
-            dispute: true,
+            disputes: [[
+                'status' => 'needs_response',
+                'evidenceDueBy' => '2026-10-03T10:00:00Z',
+            ]],
         );
         $order = (new OrderPageStore($this->kirby))->update($order->uuid()->toString(), static fn(array $data): array => [
             ...$data,
@@ -307,7 +369,7 @@ final class OrderListingTest extends KirbyTestCase
         $this->assertArrayNotHasKey('width', $titleColumn);
         $this->assertArrayNotHasKey('attention', $columns);
 
-        $overview = SuccessfulOrdersSection::response($this->kirby);
+        $overview = OverviewSection::response($this->kirby)['sections']['successfulOrders'];
         $this->assertSame(['title', 'confirmedAt', 'customer', 'status', 'total'], array_keys($overview['columns']));
         $this->assertSame($statusColumn, $overview['columns']['status']);
         $this->assertSame($totalColumn, $overview['columns']['total']);
@@ -590,7 +652,8 @@ final class OrderListingTest extends KirbyTestCase
         });
     }
 
-    private function completeFinancial(OrderPage $orderPage, string $refundAmount, bool $dispute): OrderPage
+    /** @param list<array{status: string, evidenceDueBy: ?string}> $disputes */
+    private function completeFinancial(OrderPage $orderPage, string $refundAmount, array $disputes = []): OrderPage
     {
         $store = new OrderPageStore($this->kirby);
         $createdAt = OrderData::date($store->data($orderPage)['createdAt']);
@@ -631,31 +694,38 @@ final class OrderListingTest extends KirbyTestCase
             'refunds' => [$refund->toArray()],
         ];
 
-        if ($dispute) {
-            $disputeSnapshot = DisputeSnapshot::fromStripe([
-                'id' => 'du_' . $orderPage->slug(),
+        $disputeSnapshots = [];
+
+        foreach ($disputes as $index => $dispute) {
+            $evidenceDueBy = $dispute['evidenceDueBy'] === null ? null : new DateTimeImmutable($dispute['evidenceDueBy']);
+            $disputeSnapshots[] = DisputeSnapshot::fromStripe([
+                'id' => 'du_' . $orderPage->slug() . '-' . ($index + 1),
                 'object' => 'dispute',
                 'amount' => 1600,
                 'currency' => 'EUR',
                 'payment_intent' => $paymentIntentId,
                 'charge' => $chargeId,
                 'created' => $createdAt->getTimestamp(),
-                'status' => 'needs_response',
+                'status' => $dispute['status'],
                 'reason' => 'fraudulent',
                 'evidence_details' => [
-                    'due_by' => $createdAt->modify('+1 day')->getTimestamp(),
+                    'due_by' => $evidenceDueBy?->getTimestamp(),
                     'has_evidence' => false,
                     'past_due' => false,
                     'submission_count' => 0,
                 ],
                 'balance_transactions' => [],
             ], $paymentIntentId)->observed(null, $createdAt);
+        }
+
+        if ($disputeSnapshots !== []) {
+            $disputeCollection = DisputeCollection::fromSnapshots($disputeSnapshots, $paymentIntentId, Money::of('32.00', 'EUR'));
             $facts = [
                 ...$facts,
-                'disputeStatus' => DisputeStatus::NeedsResponse->value,
-                'disputeRequiresResponse' => true,
+                'disputeStatus' => $disputeCollection->disputeStatus()->value,
+                'disputeRequiresResponse' => $disputeCollection->disputeRequiresResponse(),
                 'disputeUpdatedAt' => OrderData::timestamp($createdAt),
-                'disputes' => [$disputeSnapshot->toArray()],
+                'disputes' => $disputeCollection->toArray(),
             ];
         }
 

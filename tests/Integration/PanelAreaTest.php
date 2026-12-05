@@ -305,7 +305,7 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertSame('k-page-view', $view['component']);
         $this->assertSame(['settings'], array_column($props['tabs'], 'name'));
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
-        $this->assertNull($page->blueprint()->section('successfulOrders'));
+        $this->assertNull($page->blueprint()->section('overview'));
         $this->assertTrue($options['access']);
         $this->assertFalse($options['list']);
         $this->assertTrue($options['read']);
@@ -367,8 +367,9 @@ final class PanelAreaTest extends KirbyTestCase
         $response = $page->blueprint()->section('orders')?->toResponse() ?? [];
 
         $this->assertSame(['overview', 'orders'], array_column($props['tabs'], 'name'));
-        $overview = $page->blueprint()->section('successfulOrders')?->toResponse() ?? [];
-        $this->assertSame([], $overview['rows'] ?? null);
+        /** @var array{sections: array<string, array{rows: list<mixed>}>} $overview */
+        $overview = $page->blueprint()->section('overview')?->toResponse() ?? [];
+        $this->assertSame([], $overview['sections']['successfulOrders']['rows']);
         $this->assertFalse($props['permissions']['update']);
         $this->assertSame('stripe-checkout-orders', $sections['orders']['type']);
         $this->assertSame('stripe-checkout-orders', $response['type']);

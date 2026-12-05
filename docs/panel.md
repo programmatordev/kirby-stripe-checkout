@@ -58,9 +58,11 @@ Failed requests set `result` to `null`. A completed housekeeping batch can retur
 
 ## Overview
 
-The Overview shows the ten latest successful orders for Panel users with `orders.read`. Orders qualify when Checkout is complete and payment is paid or was never required. The table follows the Orders column order and status tags, with the confirmation date showing when the plugin recorded success. **View all successful orders** opens the Orders tab with the matching filters. Opening the Overview uses locally stored orders.
+The Overview shows the ten latest successful orders for Panel users with `orders.read`. Orders qualify when Checkout is complete and payment is paid or was never required. The table follows the Orders column order and status tags, with the confirmation date showing when the plugin recorded success. **View all successful orders** opens the Orders tab with the matching filters.
 
-Order timestamps use the store timezone and the operator's Panel locale. Both order tables show hours and minutes, and the order detail includes seconds.
+When disputes need a response, the Overview also shows up to five affected orders. Each order appears once, sorted by its earliest deadline among the disputes that still need a response. Orders with no recorded deadline appear after dated ones. On narrow screens, the list shows the order number and evidence deadline. **View all affected orders** opens the Orders tab with the **Needs response** dispute filter. Opening the Overview uses locally stored orders.
+
+Order timestamps use the store timezone and the operator's Panel locale. Order tables show hours and minutes, and the order detail includes seconds.
 
 ## Orders index
 

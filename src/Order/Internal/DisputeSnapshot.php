@@ -203,6 +203,16 @@ final readonly class DisputeSnapshot
         return OrderData::string($this->data['status']);
     }
 
+    public static function statusRequiresResponse(string $status): bool
+    {
+        return match ($status) {
+            Dispute::STATUS_NEEDS_RESPONSE,
+            Dispute::STATUS_APPEAL_NEEDS_RESPONSE,
+            Dispute::STATUS_WARNING_NEEDS_RESPONSE => true,
+            default => false,
+        };
+    }
+
     public function amount(): Money
     {
         return Money::of(OrderData::string($this->data['amount']), OrderData::string($this->data['currency']));

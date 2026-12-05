@@ -18,6 +18,7 @@ use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
 use ProgrammatorDev\StripeCheckout\Money\MoneyFormatter;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
+use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
@@ -27,7 +28,6 @@ use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
 use ProgrammatorDev\StripeCheckout\Panel\PanelDateFormatter;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 use ProgrammatorDev\StripeCheckout\Translation\LocaleResolver;
-use Stripe\Dispute;
 use Stripe\Refund;
 
 /** @internal Customizes the native Order Page presentation without replacing its route or form. */
@@ -269,18 +269,13 @@ final class OrderPagePanel extends Page
             return '';
         }
 
-        $statuses = [
-            Dispute::STATUS_NEEDS_RESPONSE,
-            Dispute::STATUS_APPEAL_NEEDS_RESPONSE,
-            Dispute::STATUS_WARNING_NEEDS_RESPONSE,
-        ];
         $items = [];
         $moneyFormatter = new MoneyFormatter($model->kirby());
 
         foreach (self::list($this->orderData($model)['disputes'] ?? null) as $value) {
             $dispute = self::map($value);
 
-            if (in_array($dispute['status'] ?? null, $statuses, true) === false) {
+            if (DisputeSnapshot::statusRequiresResponse(OrderData::string($dispute['status'] ?? null)) === false) {
                 continue;
             }
 

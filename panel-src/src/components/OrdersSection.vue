@@ -287,19 +287,19 @@ export default {
 }
 
 @container (max-width: 40rem) {
-	/* Status is the last visible column on narrow screens in both order tables. */
+	/* Kirby hides columns on narrow screens, so restore the edge on the last visible data column. */
 	.k-table:has(.k-stripe-checkout-order-state-preview)
-		[data-column-id="status"] {
+		[data-column-id][data-mobile="true"]:not(:has(~ [data-column-id][data-mobile="true"])) {
 		border-inline-end: 0;
 	}
 
 	.k-table:has(.k-stripe-checkout-order-state-preview)
-		thead [data-column-id="status"] {
+		thead [data-column-id][data-mobile="true"]:not(:has(~ [data-column-id][data-mobile="true"])) {
 		border-start-end-radius: var(--rounded);
 	}
 
 	.k-table:has(.k-stripe-checkout-order-state-preview)
-		tbody tr:last-child [data-column-id="status"] {
+		tbody tr:last-child [data-column-id][data-mobile="true"]:not(:has(~ [data-column-id][data-mobile="true"])) {
 		border-end-end-radius: var(--rounded);
 	}
 }

@@ -113,9 +113,13 @@ final readonly class DisputeCollection
 
     public function disputeRequiresResponse(): bool
     {
-        return $this->hasStatus(Dispute::STATUS_NEEDS_RESPONSE)
-            || $this->hasStatus(Dispute::STATUS_APPEAL_NEEDS_RESPONSE)
-            || $this->hasStatus(Dispute::STATUS_WARNING_NEEDS_RESPONSE);
+        foreach ($this->disputes as $dispute) {
+            if (DisputeSnapshot::statusRequiresResponse($dispute->status())) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function disputeHasLost(): bool

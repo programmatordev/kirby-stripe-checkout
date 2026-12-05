@@ -79,6 +79,11 @@ final readonly class OrderListQuery
         );
     }
 
+    public static function requiringDisputeResponse(): self
+    {
+        return new self(disputeStatuses: [DisputeStatus::NeedsResponse]);
+    }
+
     public function page(): int
     {
         return $this->page;

@@ -215,13 +215,13 @@ The independent `disputeStatus` follows this precedence:
 | Condition | Summary |
 | --- | --- |
 | No items | `none` |
-| Any `needs_response` or `warning_needs_response` | `needs_response` |
-| Otherwise, any `under_review` or `warning_under_review` | `under_review` |
+| Any `needs_response`, `warning_needs_response`, or `appeal_needs_response` | `needs_response` |
+| Otherwise, any `under_review`, `warning_under_review`, or `appeal_under_review` | `under_review` |
 | All terminal with no loss (`won`, `prevented`, `warning_closed`) | `resolved_favorable` |
 | All terminal and lost | `resolved_lost` |
 | Terminal lost and favorable outcomes coexist | `mixed` |
 
-`disputeRequiresResponse` detects either needs-response status. `disputeHasLost` independently detects a lost item, including while another dispute remains active. Raw item statuses distinguish inquiries, prevented disputes and wins. Unknown statuses require adapter review rather than guessed summaries.
+`disputeRequiresResponse` detects any item with a needs-response status, including appeals. `disputeHasLost` independently detects a lost item, including while another dispute remains active. Raw item statuses distinguish inquiries, appeals, prevented disputes and wins. Unknown statuses require adapter review rather than guessed summaries.
 
 Status, evidence, amount or balance changes emit `programmatordev.stripe-checkout.dispute.updated` after the combined commit, even if the summary stays the same. Unchanged reads and list reordering preserve item timestamps and `disputeUpdatedAt`. The lifecycle snapshot freezes the selected facts for later hook retry, with the original payload expiry unchanged.
 

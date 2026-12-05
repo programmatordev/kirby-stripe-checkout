@@ -539,6 +539,8 @@ return [
     'programmatordev.stripe-checkout.overview.successfulOrders.confirmedAt' => 'Confirmação',
     'programmatordev.stripe-checkout.overview.successfulOrders.empty' => 'Ainda não há encomendas concluídas com sucesso',
     'programmatordev.stripe-checkout.overview.successfulOrders.viewAll' => 'Ver todas as encomendas concluídas com sucesso',
+    'programmatordev.stripe-checkout.overview.disputesNeedingResponse.title' => 'Disputas que requerem resposta',
+    'programmatordev.stripe-checkout.overview.disputesNeedingResponse.viewAll' => 'Ver todas as encomendas afetadas',
     'programmatordev.stripe-checkout.tabs.overview' => 'Visão geral',
     'programmatordev.stripe-checkout.tabs.orders' => 'Encomendas',
     'programmatordev.stripe-checkout.tabs.settings' => 'Definições',

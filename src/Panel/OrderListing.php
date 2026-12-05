@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use Brick\Money\Money;
+use DateTimeImmutable;
 use Kirby\Cms\App;
 use Kirby\Cms\Pages;
 use Kirby\Exception\ErrorPageException;
@@ -19,6 +20,7 @@ use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
+use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
@@ -30,6 +32,7 @@ final readonly class OrderListing
     public const LIMIT = 25;
 
     private const RECENT_SUCCESSFUL_LIMIT = 10;
+    private const DISPUTE_RESPONSE_LIMIT = 5;
 
     private const SEARCH_FIELDS = [
         'uuid',
@@ -106,12 +109,26 @@ final readonly class OrderListing
         return new OrderListResult($pageSummaries, $pagination);
     }
 
-    /** @return list<OrderSummary> */
-    public function recentSuccessful(): array
+    public function overview(): OverviewOrders
+    {
+        // Reading summaries validates every stored order. Share that work across the Overview lists.
+        $summaries = $this->summaries();
+
+        return new OverviewOrders(
+            recentSuccessful: $this->recentSuccessful($summaries),
+            requiringDisputeResponse: $this->requiringDisputeResponse($summaries),
+        );
+    }
+
+    /**
+     * @param list<OrderSummary> $summaries
+     * @return list<OrderSummary>
+     */
+    private function recentSuccessful(array $summaries): array
     {
         $query = OrderListQuery::successful();
         $summaries = array_filter(
-            $this->summaries(),
+            $summaries,
             fn(OrderSummary $summary): bool => $this->matches($summary, $query),
         );
 
@@ -126,6 +143,36 @@ final readonly class OrderListing
         });
 
         return array_slice($summaries, 0, self::RECENT_SUCCESSFUL_LIMIT);
+    }
+
+    /**
+     * @param list<OrderSummary> $summaries
+     * @return list<OrderSummary>
+     */
+    private function requiringDisputeResponse(array $summaries): array
+    {
+        $query = OrderListQuery::requiringDisputeResponse();
+        $summaries = array_filter(
+            $summaries,
+            fn(OrderSummary $summary): bool => $this->matches($summary, $query),
+        );
+
+        usort($summaries, static function (OrderSummary $left, OrderSummary $right): int {
+            // Unknown deadlines follow dated disputes. UUIDs keep the cut-off stable when deadlines tie.
+            $leftDeadline = $left->earliestDisputeResponseDeadline();
+            $rightDeadline = $right->earliestDisputeResponseDeadline();
+            $deadlineComparison = ($leftDeadline === null) <=> ($rightDeadline === null);
+
+            if ($deadlineComparison === 0) {
+                $deadlineComparison = $leftDeadline <=> $rightDeadline;
+            }
+
+            return $deadlineComparison !== 0
+                ? $deadlineComparison
+                : strcmp($left->pageUuid(), $right->pageUuid());
+        });
+
+        return array_slice($summaries, 0, self::DISPUTE_RESPONSE_LIMIT);
     }
 
     /** @return list<OrderSummary> */
@@ -184,8 +231,11 @@ final readonly class OrderListing
         $paymentStatus = $data['paymentStatus'];
         /** @var string $refundStatus */
         $refundStatus = $data['refundStatus'];
-        /** @var string $disputeStatus */
-        $disputeStatus = $data['disputeStatus'];
+        /** @var string $disputeStatusValue */
+        $disputeStatusValue = $data['disputeStatus'];
+        $disputeStatus = DisputeStatus::from($disputeStatusValue);
+        /** @var list<array{status: string, evidenceDueBy: ?int}> $disputes */
+        $disputes = $data['disputes'] ?? [];
         /** @var list<array<string, mixed>> $events */
         $events = $data['events'] ?? [];
         /** @var list<array<string, mixed>> $lifecycleDeliveries */
@@ -202,11 +252,37 @@ final readonly class OrderListing
             checkoutStatus: CheckoutStatus::from($checkoutStatus),
             paymentStatus: PaymentStatus::from($paymentStatus),
             refundStatus: RefundStatus::from($refundStatus),
-            disputeStatus: DisputeStatus::from($disputeStatus),
+            disputeStatus: $disputeStatus,
+            earliestDisputeResponseDeadline: $disputeStatus === DisputeStatus::NeedsResponse
+                ? self::earliestDisputeResponseDeadline($disputes)
+                : null,
             total: $this->total($data),
             failedEvents: $this->hasFailedEntry($events),
             failedHooks: $this->hasFailedEntry($lifecycleDeliveries),
         );
+    }
+
+    /** @param list<array{status: string, evidenceDueBy: ?int}> $disputes */
+    private static function earliestDisputeResponseDeadline(array $disputes): ?DateTimeImmutable
+    {
+        $earliestEvidenceDueBy = null;
+
+        foreach ($disputes as $dispute) {
+            // A dispute can retain its deadline after it stops needing a response.
+            if (DisputeSnapshot::statusRequiresResponse($dispute['status']) === false) {
+                continue;
+            }
+
+            $evidenceDueBy = $dispute['evidenceDueBy'];
+
+            if ($evidenceDueBy !== null && ($earliestEvidenceDueBy === null || $evidenceDueBy < $earliestEvidenceDueBy)) {
+                $earliestEvidenceDueBy = $evidenceDueBy;
+            }
+        }
+
+        return $earliestEvidenceDueBy === null
+            ? null
+            : (new DateTimeImmutable())->setTimestamp($earliestEvidenceDueBy);
     }
 
     /** @param array<string, mixed> $data */

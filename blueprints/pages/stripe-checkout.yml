@@ -18,8 +18,8 @@ tabs:
     label: programmatordev.stripe-checkout.tabs.overview
     icon: dashboard
     sections:
-      successfulOrders:
-        type: stripe-checkout-successful-orders
+      overview:
+        type: stripe-checkout-overview
   orders:
     label: programmatordev.stripe-checkout.tabs.orders
     icon: cart
