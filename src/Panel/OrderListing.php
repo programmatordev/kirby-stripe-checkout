@@ -8,6 +8,7 @@ use Brick\Money\Money;
 use DateTimeImmutable;
 use DateTimeZone;
 use Kirby\Cms\App;
+use Kirby\Cms\Page;
 use Kirby\Cms\Pages;
 use Kirby\Exception\ErrorPageException;
 use Kirby\Toolkit\Collection;
@@ -26,6 +27,7 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
+use Throwable;
 
 /** @internal Reads the native Order inventory once and owns the fixed Panel list semantics. */
 final readonly class OrderListing
@@ -63,14 +65,8 @@ final readonly class OrderListing
 
     public function query(OrderListQuery $query): OrderListResult
     {
-        $summaries = $this->summaries();
-
-        if ($query->search() !== null) {
-            $summaries = $this->search($summaries, $query->search());
-        }
-
         $summaries = array_values(array_filter(
-            $summaries,
+            $this->summaries(query: $query),
             fn(OrderSummary $summary): bool => $this->matches($summary, $query),
         ));
 
@@ -190,7 +186,7 @@ final readonly class OrderListing
      * @param list<OverviewPeriodTotals> $overviewPeriods
      * @return list<OrderSummary>
      */
-    private function summaries(array $overviewPeriods = []): array
+    private function summaries(array $overviewPeriods = [], ?OrderListQuery $query = null): array
     {
         PluginPermissions::require($this->kirby, 'orders.read');
 
@@ -199,10 +195,29 @@ final readonly class OrderListing
                 throw new OrderStorageException(PersistenceErrorCode::UUID_UNAVAILABLE);
             }
 
-            $summaries = [];
-            $successfulOrdersQuery = OrderListQuery::successful();
+            $pages = $this->orders->container()?->childrenAndDrafts() ?? new Pages();
+            $search = $query?->search();
 
-            foreach ($this->orders->container()?->childrenAndDrafts() ?? [] as $page) {
+            // Kirby's native search matches each Page independently, so it can narrow the candidates before validation.
+            if ($search !== null && App::instance()->isNativeComponent('search')) {
+                try {
+                    $pages = $pages->search($search, ['fields' => self::SEARCH_FIELDS]);
+                    $search = null;
+                } catch (Throwable) {
+                    // Retry after validation if reading an invalid Page interrupted native search.
+                }
+            }
+
+            // A custom search may depend on seeing the full validated collection before status filters apply.
+            $statusFilters = $search === null && $query !== null ? $this->statusFilters($query) : [];
+            $successfulOrdersQuery = OrderListQuery::successful();
+            $summaries = [];
+
+            foreach ($pages as $page) {
+                if ($statusFilters !== [] && $this->couldMatchStoredStatuses($page, $statusFilters) === false) {
+                    continue;
+                }
+
                 try {
                     $data = $this->orders->data($page);
                 } catch (OrderStorageException) {
@@ -228,11 +243,42 @@ final readonly class OrderListing
                     $overviewPeriod->record(confirmedAt: $confirmedAt, paidOrderTotal: $paidOrderTotal, refunds: $refunds);
                 }
             }
-
-            return $summaries;
         } catch (OrderStorageException) {
             throw new OrderQueryException();
         }
+
+        return $search === null ? $summaries : $this->searchValidatedSummaries($summaries, $search);
+    }
+
+    /** @return array<string, list<string>> Requested status values by native content field. */
+    private function statusFilters(OrderListQuery $query): array
+    {
+        return array_filter([
+            'checkoutstatus' => array_column($query->checkoutStatuses(), 'value'),
+            'paymentstatus' => array_column($query->paymentStatuses(), 'value'),
+            'refundstatus' => array_column($query->refundStatuses(), 'value'),
+            'disputestatus' => array_column($query->disputeStatuses(), 'value'),
+        ]);
+    }
+
+    /** @param array<string, list<string>> $statusFilters */
+    private function couldMatchStoredStatuses(Page $page, array $statusFilters): bool
+    {
+        try {
+            // Use the canonical language and version that the store validates below.
+            $fields = $page->version('latest')->read('default');
+        } catch (Throwable) {
+            // The canonical read owns failure handling for unreadable orders.
+            return true;
+        }
+
+        foreach ($statusFilters as $field => $statuses) {
+            if (in_array($fields[$field] ?? null, $statuses, true) === false) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @param array<string, mixed> $data */
@@ -391,15 +437,15 @@ final readonly class OrderListing
      * @param list<OrderSummary> $summaries
      * @return list<OrderSummary>
      */
-    private function search(array $summaries, string $search): array
+    private function searchValidatedSummaries(array $summaries, string $search): array
     {
-        // Build the native search collection only from Pages that passed Order validation above.
         $pages = new Pages(array_map(
             static fn(OrderSummary $summary): OrderPage => $summary->orderPage(),
             $summaries,
         ));
         $matches = $pages->search($search, ['fields' => self::SEARCH_FIELDS]);
 
+        // Intersect with the validated summaries so a search override cannot introduce other Pages.
         return array_values(array_filter(
             $summaries,
             static fn(OrderSummary $summary): bool => $matches->has($summary->orderPage()->id()),

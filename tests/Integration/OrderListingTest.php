@@ -7,6 +7,9 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use Brick\Money\Money;
 use DateTimeImmutable;
 use InvalidArgumentException;
+use Kirby\Cms\App;
+use Kirby\Cms\Page;
+use Kirby\Cms\Pages;
 use Kirby\Exception\PermissionException;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -337,6 +340,29 @@ final class OrderListingTest extends KirbyTestCase
         $this->assertCount(2, $listing->query(new OrderListQuery())->summaries());
     }
 
+    public function testCustomSearchStillReceivesAllValidatedOrdersBeforeStatusFiltering(): void
+    {
+        $this->environment->close();
+        $search =
+            /** @param Pages<Page> $pages @return Pages<Page> */
+            static fn(App $kirby, Pages $pages): Pages => $pages->count() === 2 ? $pages : $pages->limit(0);
+        $this->environment = KirbyTestEnvironment::start(options: [
+            'extensions' => ['components' => ['search' => $search]],
+        ]);
+        $this->kirby = $this->environment->app();
+        $createdAt = new DateTimeImmutable('2026-10-01T10:00:00Z');
+        $paid = $this->complete($this->createOrder($createdAt), PaymentStatus::Paid);
+        $this->createOrder($createdAt);
+        $this->createOrder($createdAt)->version('latest')->update(['subtotal' => 'invalid'], 'default');
+
+        $result = (new OrderListing($this->kirby))->query(new OrderListQuery(
+            search: 'custom search',
+            paymentStatuses: [PaymentStatus::Paid],
+        ));
+
+        $this->assertSame([$paid->uuid()->toString()], array_map(static fn($item): string => $item->pageUuid(), $result->summaries()));
+    }
+
     public function testFixedCommerceAndAttentionFiltersRemainIndependent(): void
     {
         $this->environment->close();
@@ -407,6 +433,19 @@ final class OrderListingTest extends KirbyTestCase
             $result = $listing->query(new OrderListQuery(search: $search));
             $this->assertSame([$partial->uuid()->toString()], array_map(static fn($item): string => $item->pageUuid(), $result->summaries()));
         }
+
+        $search = 're_listing-order-01';
+        $paidSearch = $listing->query(new OrderListQuery(
+            search: $search,
+            paymentStatuses: [PaymentStatus::Paid],
+        ));
+        $pendingSearch = $listing->query(new OrderListQuery(
+            search: $search,
+            paymentStatuses: [PaymentStatus::Pending],
+        ));
+
+        $this->assertSame([$partial->uuid()->toString()], array_map(static fn($item): string => $item->pageUuid(), $paidSearch->summaries()));
+        $this->assertSame([], $pendingSearch->summaries());
     }
 
     public function testOrdersSectionPresentsNativeOrderRowsWithoutProviderReads(): void
@@ -615,10 +654,15 @@ final class OrderListingTest extends KirbyTestCase
             $oldest ??= $order;
         }
 
+        $broken = $this->createOrder(new DateTimeImmutable('2026-10-27T10:00:00Z'));
+        $broken->version('latest')->update(['subtotal' => 'invalid'], 'default');
+
         $listing = new OrderListing($this->kirby);
         $first = $listing->query(new OrderListQuery());
         $second = $listing->query(new OrderListQuery(
             page: 2,
+            search: 'ORDER-',
+            checkoutStatuses: [CheckoutStatus::Creating],
         ));
 
         $this->assertCount(OrderListing::LIMIT, $first->summaries());
@@ -626,6 +670,7 @@ final class OrderListingTest extends KirbyTestCase
         $this->assertSame(26, $first->pagination()->total());
         $this->assertSame(2, $first->pagination()->pages());
         $this->assertSame(1, $first->pagination()->page());
+        $this->assertSame(26, $second->pagination()->total());
         $this->assertSame(2, $second->pagination()->page());
         $this->assertSame($oldest->uuid()->toString(), $second->summaries()[0]->pageUuid());
     }
