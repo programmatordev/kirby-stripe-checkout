@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use Brick\Money\Money;
 use DateTimeImmutable;
+use DateTimeZone;
 use Kirby\Cms\App;
 use Kirby\Cms\Pages;
 use Kirby\Exception\ErrorPageException;
@@ -33,6 +34,7 @@ final readonly class OrderListing
 
     private const RECENT_SUCCESSFUL_LIMIT = 10;
     private const DISPUTE_RESPONSE_LIMIT = 5;
+    private const OVERVIEW_PERIOD_DAYS = 30;
 
     private const SEARCH_FIELDS = [
         'uuid',
@@ -109,14 +111,23 @@ final readonly class OrderListing
         return new OrderListResult($pageSummaries, $pagination);
     }
 
-    public function overview(): OverviewOrders
+    public function overview(DateTimeImmutable $asOf): OverviewOrders
     {
-        // Reading summaries validates every stored order. Share that work across the Overview lists.
-        $summaries = $this->summaries();
+        $localDate = $asOf->setTimezone(new DateTimeZone(date_default_timezone_get()));
+        $today = $localDate->format('Y-m-d');
+        $currentStartDate = $localDate->modify('-' . self::OVERVIEW_PERIOD_DAYS . ' days')->format('Y-m-d');
+        $previousStartDate = $localDate->modify('-' . (2 * self::OVERVIEW_PERIOD_DAYS) . ' days')->format('Y-m-d');
+        $currentPeriod = new OverviewPeriodTotals(startDate: $currentStartDate, endDate: $today);
+        $previousPeriod = new OverviewPeriodTotals(startDate: $previousStartDate, endDate: $currentStartDate);
+
+        // Reading summaries validates every stored order. Share that work across the lists and stats.
+        $summaries = $this->summaries([$currentPeriod, $previousPeriod]);
 
         return new OverviewOrders(
             recentSuccessful: $this->recentSuccessful($summaries),
             requiringDisputeResponse: $this->requiringDisputeResponse($summaries),
+            currentPeriod: $currentPeriod,
+            previousPeriod: $previousPeriod,
         );
     }
 
@@ -175,8 +186,11 @@ final readonly class OrderListing
         return array_slice($summaries, 0, self::DISPUTE_RESPONSE_LIMIT);
     }
 
-    /** @return list<OrderSummary> */
-    private function summaries(): array
+    /**
+     * @param list<OverviewPeriodTotals> $overviewPeriods
+     * @return list<OrderSummary>
+     */
+    private function summaries(array $overviewPeriods = []): array
     {
         PluginPermissions::require($this->kirby, 'orders.read');
 
@@ -186,6 +200,7 @@ final readonly class OrderListing
             }
 
             $summaries = [];
+            $successfulOrdersQuery = OrderListQuery::successful();
 
             foreach ($this->orders->container()?->childrenAndDrafts() ?? [] as $page) {
                 try {
@@ -197,7 +212,21 @@ final readonly class OrderListing
                 }
 
                 /** @var OrderPage $page The store rejects every other Page model above. */
-                $summaries[] = $this->summary($page, $data);
+                $summary = $this->summary($page, $data);
+                $summaries[] = $summary;
+
+                if ($overviewPeriods === []) {
+                    continue;
+                }
+
+                $confirmedAt = $this->matches($summary, $successfulOrdersQuery) ? $summary->paidAt() : null;
+                $paidOrderTotal = $summary->paymentStatus() === PaymentStatus::Paid ? $summary->total() : null;
+                /** @var list<array{status: string, createdAt: int, amount: string, currency: string}> $refunds */
+                $refunds = $data['refunds'] ?? [];
+
+                foreach ($overviewPeriods as $overviewPeriod) {
+                    $overviewPeriod->record(confirmedAt: $confirmedAt, paidOrderTotal: $paidOrderTotal, refunds: $refunds);
+                }
             }
 
             return $summaries;

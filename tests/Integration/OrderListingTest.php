@@ -21,6 +21,7 @@ use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeCollection;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
+use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\PaymentSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RefundSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
@@ -72,6 +73,115 @@ final class OrderListingTest extends KirbyTestCase
             'checkoutStatus' => 'complete',
             'payment' => 'paid,no_payment_required',
         ], $filters);
+    }
+
+    public function testOverviewComparesCompleteDaysAndCountsRefundsByTheirOwnDate(): void
+    {
+        $this->completeFinancial($this->createOrder(new DateTimeImmutable('2026-03-15T23:59:59Z')), refundAmount: '8.00');
+        $this->completeFinancial(
+            $this->createOrder(new DateTimeImmutable('2026-02-13T10:00:00Z')),
+            refundAmount: '16.00',
+            refundCreatedAt: new DateTimeImmutable('2026-03-16T00:00:00Z'),
+        );
+        $this->complete(
+            $this->createOrder(new DateTimeImmutable('2026-03-15T10:00:00Z')),
+            PaymentStatus::Paid,
+            ['paidAt' => '2026-03-16T00:00:00Z', 'total' => '48.00'],
+        );
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-04-14T22:59:59Z')), PaymentStatus::Paid);
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-04-01T10:00:00Z')), PaymentStatus::NoPaymentRequired);
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-04-02T10:00:00Z')), PaymentStatus::Pending);
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-04-14T23:00:00Z')), PaymentStatus::Paid);
+        $previousTimezone = date_default_timezone_get();
+
+        try {
+            date_default_timezone_set('Europe/Lisbon');
+            $stats = OverviewSection::response($this->kirby, new DateTimeImmutable('2026-04-15T12:00:00Z'))['stats'];
+        } finally {
+            date_default_timezone_set($previousTimezone);
+        }
+
+        $stats = array_column($stats, null, 'label');
+        $this->assertSame('3', $stats['Successful orders']['value']);
+        $this->assertSame('+200%', $stats['Successful orders']['info'] ?? null);
+        $this->assertSame('€80.00', $stats['Paid order total']['value']);
+        $this->assertSame('+150%', $stats['Paid order total']['info'] ?? null);
+        $this->assertSame('€40.00', $stats['Average paid order value']['value']);
+        $this->assertSame('+25%', $stats['Average paid order value']['info'] ?? null);
+        $this->assertSame('€16.00', $stats['Refunds']['value']);
+        $this->assertSame('+100%', $stats['Refunds']['info'] ?? null);
+        $this->assertArrayNotHasKey('theme', $stats['Refunds']);
+    }
+
+    public function testOverviewKeepsMoneyInItsOwnCurrencyAndHandlesNoPreviousActivity(): void
+    {
+        $createdAt = new DateTimeImmutable('2026-04-01T12:00:00Z');
+        $this->complete($this->createOrder($createdAt), PaymentStatus::Paid);
+        $this->complete(
+            $this->createOrder($createdAt, currency: 'USD'),
+            PaymentStatus::Paid,
+            ['total' => '56.00'],
+        );
+
+        $stats = OverviewSection::response($this->kirby, new DateTimeImmutable('2026-04-15T12:00:00Z'))['stats'];
+        $stats = array_column($stats, null, 'label');
+        $this->assertSame('2', $stats['Successful orders']['value']);
+        $this->assertSame('€32.00', $stats['Paid order total (EUR)']['value']);
+        $this->assertSame('$56.00', $stats['Paid order total (USD)']['value']);
+        $this->assertSame('No previous activity', $stats['Paid order total (USD)']['info'] ?? null);
+    }
+
+    public function testOverviewStartsEachComparisonPeriodAtTheBeginningOfItsLocalDay(): void
+    {
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-01-07T05:30:00Z')), PaymentStatus::Paid);
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-02-06T05:30:00Z')), PaymentStatus::Paid);
+        $previousTimezone = date_default_timezone_get();
+
+        try {
+            // Havana skips midnight on this date. The earlier cutoffs still start at 00:00 local time.
+            date_default_timezone_set('America/Havana');
+            $stats = OverviewSection::response($this->kirby, new DateTimeImmutable('2026-03-08T12:00:00Z'))['stats'];
+        } finally {
+            date_default_timezone_set($previousTimezone);
+        }
+
+        $stats = array_column($stats, null, 'label');
+        $this->assertSame('1', $stats['Successful orders']['value']);
+        $this->assertSame('0%', $stats['Successful orders']['info'] ?? null);
+    }
+
+    public function testOverviewUsesTheFirstMidnightWhenTheLocalDayStartsTwice(): void
+    {
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-10-24T23:59:59Z')), PaymentStatus::Paid);
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-10-25T00:30:00Z')), PaymentStatus::Paid);
+        $previousTimezone = date_default_timezone_get();
+
+        try {
+            date_default_timezone_set('Atlantic/Azores');
+            $listing = new OrderListing($this->kirby);
+            $onTransitionDay = $listing->overview(new DateTimeImmutable('2026-10-25T12:00:00Z'));
+            $thirtyDaysLater = $listing->overview(new DateTimeImmutable('2026-11-24T12:00:00Z'));
+        } finally {
+            date_default_timezone_set($previousTimezone);
+        }
+
+        $this->assertSame(1, $onTransitionDay->currentPeriod->successfulOrders());
+        $this->assertSame(1, $thirtyDaysLater->currentPeriod->successfulOrders());
+        $this->assertSame(1, $thirtyDaysLater->previousPeriod->successfulOrders());
+    }
+
+    public function testOverviewComparesAverageOrderValuesBeforeRoundingForDisplay(): void
+    {
+        $previousPeriod = new DateTimeImmutable('2026-03-10T12:00:00Z');
+        $currentPeriod = new DateTimeImmutable('2026-04-01T12:00:00Z');
+        $this->complete($this->createOrder($previousPeriod), PaymentStatus::Paid, ['total' => '1.00']);
+        $this->complete($this->createOrder($previousPeriod), PaymentStatus::Paid, ['total' => '1.01']);
+        $this->complete($this->createOrder($currentPeriod), PaymentStatus::Paid, ['total' => '1.00']);
+
+        $stats = OverviewSection::response($this->kirby, new DateTimeImmutable('2026-04-15T12:00:00Z'))['stats'];
+        $stats = array_column($stats, null, 'label');
+        $this->assertSame('€1.00', $stats['Average paid order value']['value']);
+        $this->assertSame('-0.5%', $stats['Average paid order value']['info'] ?? null);
     }
 
     public function testOverviewShowsAtMostFiveOrdersByTheirEarliestDisputeResponseDeadline(): void
@@ -570,7 +680,7 @@ final class OrderListingTest extends KirbyTestCase
         (new OrderListing($this->kirby))->query(new OrderListQuery());
     }
 
-    private function createOrder(DateTimeImmutable $createdAt): OrderPage
+    private function createOrder(DateTimeImmutable $createdAt, string $currency = 'EUR'): OrderPage
     {
         $this->sequence++;
         $uuid = sprintf('listing-order-%02d', $this->sequence);
@@ -582,8 +692,11 @@ final class OrderListingTest extends KirbyTestCase
             userUuid: null,
             languageCode: 'en',
             uiMode: UiMode::Hosted,
-            currency: 'EUR',
-            lineItems: [OrderFixture::lineItem()],
+            currency: $currency,
+            lineItems: [OrderLineItemSnapshot::fromArray([
+                ...OrderFixture::lineItemData(),
+                'currency' => $currency,
+            ])],
         );
 
         return (new OrderPageStore($this->kirby))->create(
@@ -653,10 +766,15 @@ final class OrderListingTest extends KirbyTestCase
     }
 
     /** @param list<array{status: string, evidenceDueBy: ?string}> $disputes */
-    private function completeFinancial(OrderPage $orderPage, string $refundAmount, array $disputes = []): OrderPage
-    {
+    private function completeFinancial(
+        OrderPage $orderPage,
+        string $refundAmount,
+        array $disputes = [],
+        ?DateTimeImmutable $refundCreatedAt = null,
+    ): OrderPage {
         $store = new OrderPageStore($this->kirby);
         $createdAt = OrderData::date($store->data($orderPage)['createdAt']);
+        $refundCreatedAt ??= $createdAt;
         $paymentIntentId = 'pi_' . $orderPage->slug();
         $chargeId = 'ch_' . $orderPage->slug();
         $payment = Payment::fromSnapshot(new PaymentSnapshot(
@@ -681,16 +799,16 @@ final class OrderListingTest extends KirbyTestCase
             'currency' => 'EUR',
             'payment_intent' => $paymentIntentId,
             'charge' => $chargeId,
-            'created' => $createdAt->getTimestamp(),
+            'created' => $refundCreatedAt->getTimestamp(),
             'status' => 'succeeded',
-        ], $paymentIntentId)->observed(null, $createdAt);
+        ], $paymentIntentId)->observed(null, $refundCreatedAt);
         $facts = [
             'stripePaymentIntentId' => $paymentIntentId,
             'stripeChargeId' => $chargeId,
             'payment' => $payment->toArray(),
             'refundStatus' => $refundAmount === '32.00' ? RefundStatus::Full->value : RefundStatus::Partial->value,
             'refundedTotal' => $refundAmount,
-            'refundUpdatedAt' => OrderData::timestamp($createdAt),
+            'refundUpdatedAt' => OrderData::timestamp($refundCreatedAt),
             'refunds' => [$refund->toArray()],
         ];
 

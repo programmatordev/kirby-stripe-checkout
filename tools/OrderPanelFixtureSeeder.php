@@ -78,6 +78,8 @@ final class OrderPanelFixtureSeeder
         'panelorder000020' => 'ORD-FIX-FINANCIAL-MIXED',
         'panelorder000021' => 'ORD-FIX-REFUND-ACTION',
         self::MEMBER_ORDER_UUID => 'ORD-FIX-MEMBER',
+        'panelorder000023' => 'ORD-FIX-PREVIOUS-PAID',
+        'panelorder000024' => 'ORD-FIX-PREVIOUS-REFUND',
     ];
 
     private readonly OrderPageStore $store;
@@ -354,6 +356,29 @@ final class OrderPanelFixtureSeeder
                 ),
                 Refund::STATUS_REQUIRES_ACTION,
                 '16.00',
+            ),
+            // These orders give the previous period a higher paid total and matching refunds on the documented review date.
+            'panelorder000023' => fn(?OrderPage $page): OrderPage => $this->ensureComplete(
+                $this->fixtureOrder(
+                    page: $page,
+                    uuid: 'panelorder000023',
+                    createdAt: $createdAt->modify('-4 days'),
+                    lineItems: [$this->lineItem('Studio print set', '300.00')],
+                ),
+                PaymentStatus::Paid,
+            ),
+            'panelorder000024' => fn(?OrderPage $page): OrderPage => $this->withRefund(
+                $this->ensureComplete(
+                    $this->fixtureOrder(
+                        page: $page,
+                        uuid: 'panelorder000024',
+                        createdAt: $createdAt->modify('-2 days'),
+                        lineItems: [$this->lineItem('Ceramic dinnerware set', '280.00')],
+                    ),
+                    PaymentStatus::Paid,
+                ),
+                Refund::STATUS_SUCCEEDED,
+                '64.00',
             ),
         ];
         $member = $this->store->order(OrderData::pageUuid(self::MEMBER_ORDER_UUID));

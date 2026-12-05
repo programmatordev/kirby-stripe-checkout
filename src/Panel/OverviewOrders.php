@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Panel;
 
-/** @internal The bounded order lists shown together on the Overview. */
+/** @internal The order lists and period totals shown together on the Overview. */
 final readonly class OverviewOrders
 {
     /**
@@ -14,6 +14,8 @@ final readonly class OverviewOrders
     public function __construct(
         private array $recentSuccessful,
         private array $requiringDisputeResponse,
+        public OverviewPeriodTotals $currentPeriod,
+        public OverviewPeriodTotals $previousPeriod,
     ) {}
 
     /** @return list<OrderSummary> */

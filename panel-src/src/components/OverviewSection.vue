@@ -7,12 +7,13 @@ export default {
 		return {
 			isLoading: true,
 			hasError: false,
+			stats: [],
 			sections: {}
 		};
 	},
 	watch: {
 		timestamp() {
-			// Kirby signals a model update through the section timestamp, so refresh the custom list here.
+			// Kirby signals a model update through the section timestamp, so refresh the Overview here.
 			this.fetch();
 		}
 	},
@@ -32,7 +33,8 @@ export default {
 		},
 		async fetch() {
 			try {
-				const { sections } = await this.load();
+				const { sections, stats } = await this.load();
+				this.stats = stats;
 				this.sections = sections;
 				this.hasError = false;
 			} catch {
@@ -59,6 +61,9 @@ export default {
 			/>
 		</k-section>
 		<template v-else>
+			<k-section :headline="sectionLabel('stats', 'title')">
+				<k-stats :reports="stats" />
+			</k-section>
 			<k-section
 				v-for="(section, name) in sections"
 				:key="name"

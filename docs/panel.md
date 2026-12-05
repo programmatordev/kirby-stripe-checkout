@@ -87,6 +87,12 @@ The area stays registered even when omitted from a custom `panel.menu`. Use Kirb
 
 The area path is `stripe-checkout`. Its native blueprint tabs use `overview`, `orders`, `settings`, and `diagnostics` query values, for example `stripe-checkout?tab=diagnostics`. Menu visibility does not replace the area and plugin permission checks.
 
+## Overview
+
+The Overview compares the last 30 complete days with the preceding 30 days in the store's timezone. Successful orders are counted when payment is confirmed or a checkout completes without requiring payment. The paid order total and average include paid orders before refunds. The refunds figure includes successful refunds issued in the period, even when the original order is older. Monetary figures are shown separately by currency.
+
+Below the stats, the Overview shows recent successful orders and disputes that need a response. All figures come from local orders and reflect the latest Stripe state the plugin has recorded.
+
 ## Local diagnostics
 
 The Diagnostics tab leads with a compact summary for Checkout setup, the Stripe account, webhooks and operations. Warnings and failures appear first with a direct remediation action when the plugin can offer one. Remaining checks are grouped into Stripe, operations, system and environment sections. Healthy Settings values that only repeat configured choices are omitted.

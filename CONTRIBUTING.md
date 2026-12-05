@@ -109,6 +109,8 @@ ddev kirby stripe-checkout:seed-orders
 
 The command covers incomplete Checkout states, payment outcomes, shipping and customer detail, refunds, and disputes. It makes no Stripe requests, preserves unrelated Orders and safely reuses its own deterministic fixtures on later runs. Generated Order content remains ignored; the command and its fixture catalogue are development-only and excluded from the Composer package.
 
+Use 5 December 2026 as the reference date for the seeded Overview comparison. On that date, the order count rises, paid order value falls, and refunds stay flat when using the seed data alone. The fixture dates are fixed, so the comparisons change as the 30-day windows move forward.
+
 The DDEV `kirby` command boots `index.site.php` before handing control to Kirby CLI. This repository keeps the distributable plugin bootstrap in the root `index.php`, while ordinary consumer installations already have the site entry point Kirby CLI expects.
 
 ### Cart checks
