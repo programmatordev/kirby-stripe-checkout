@@ -984,7 +984,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         ], $paymentIntentId);
         $refunds = RefundCollection::fromSnapshots([$refund, $failedRefund], $paymentIntentId, $amount)
             ->observed(null, $createdAt);
-        $dispute = DisputeSnapshot::fromStripe([
+        $stripeDispute = [
             'id' => 'dp_response',
             'object' => Dispute::OBJECT_NAME,
             'amount' => 1600,
@@ -1001,8 +1001,18 @@ final class OrderPageStoreTest extends KirbyTestCase
                 'submission_count' => 0,
             ],
             'balance_transactions' => [],
+        ];
+        $dispute = DisputeSnapshot::fromStripe($stripeDispute, $paymentIntentId);
+        $unchallengeableDispute = DisputeSnapshot::fromStripe([
+            ...$stripeDispute,
+            'id' => 'dp_unchallengeable',
+            'status' => Dispute::STATUS_LOST,
+            'evidence_details' => [
+                ...$stripeDispute['evidence_details'],
+                'due_by' => 0,
+            ],
         ], $paymentIntentId);
-        $disputes = DisputeCollection::fromSnapshots([$dispute], $paymentIntentId, $amount)
+        $disputes = DisputeCollection::fromSnapshots([$dispute, $unchallengeableDispute], $paymentIntentId, $amount)
             ->observed(null, $createdAt);
         $page = (new OrderPageStore($this->kirby))->update($page->uuid()->toString(), static fn(array $data): array => [
             ...$data,
@@ -1098,6 +1108,8 @@ final class OrderPageStoreTest extends KirbyTestCase
         $technicalDispute = OrderData::map($technicalDisputes[0] ?? null);
         $this->assertSame('€16.00', $technicalDispute['amount'] ?? null);
         $this->assertSame('08 Jan 2026 12:00:00', $technicalDispute['evidencedueby'] ?? null);
+        $this->assertSame('–', OrderData::map($disputeSummaries[1] ?? null)['evidencedueby'] ?? null);
+        $this->assertSame('', OrderData::map($technicalDisputes[1] ?? null)['evidencedueby'] ?? null);
 
         $this->assertSame('Refund requires action', $reports[2]['label']);
         $this->assertSame('negative', $reports[2]['theme']);

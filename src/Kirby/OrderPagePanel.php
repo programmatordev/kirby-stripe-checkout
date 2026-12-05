@@ -285,7 +285,7 @@ final class OrderPagePanel extends Page
                 panelLocale: $this->panelLocale(),
                 moneyFormatter: $moneyFormatter,
             );
-            $evidenceDueBy = self::formattedUnixDate(
+            $evidenceDueBy = self::formattedEvidenceDeadline(
                 value: $dispute['evidenceDueBy'] ?? null,
                 panelLocale: $this->panelLocale(),
             );
@@ -699,6 +699,14 @@ final class OrderPagePanel extends Page
         );
     }
 
+    private static function formattedEvidenceDeadline(mixed $value, string $panelLocale): ?string
+    {
+        // Stripe uses zero when the issuer disallows an evidence response.
+        // Show an empty deadline in the Panel while preserving Stripe's value in the stored dispute.
+        // https://docs.stripe.com/api/disputes/object#dispute_object-evidence_details-due_by
+        return $value === 0 ? null : self::formattedUnixDate($value, $panelLocale);
+    }
+
     private static function formattedAmount(
         mixed $value,
         string $currency,
@@ -954,7 +962,7 @@ final class OrderPagePanel extends Page
             $dispute = self::map($valueDispute);
             $currency = OrderData::string($dispute['currency'] ?? null);
             $dispute['amount'] = self::formattedAmount($dispute['amount'] ?? null, $currency, $panelLocale, $moneyFormatter);
-            $dispute['evidenceDueBy'] = self::formattedUnixDate($dispute['evidenceDueBy'] ?? null, $panelLocale);
+            $dispute['evidenceDueBy'] = self::formattedEvidenceDeadline($dispute['evidenceDueBy'] ?? null, $panelLocale);
             $dispute['createdAt'] = self::formattedUnixDate($dispute['createdAt'] ?? null, $panelLocale);
             $dispute['firstObservedAt'] = self::formattedDate($dispute['firstObservedAt'] ?? null, $panelLocale);
             $dispute['updatedAt'] = self::formattedDate($dispute['updatedAt'] ?? null, $panelLocale);
@@ -1185,7 +1193,7 @@ final class OrderPagePanel extends Page
                 'amount' => self::formattedAmount($dispute['amount'] ?? null, $currency, $panelLocale, $moneyFormatter),
                 'status' => self::providerLabel('disputeStatuses', OrderData::string($dispute['status'] ?? null)),
                 'reason' => self::providerLabel('disputeReasons', OrderData::string($dispute['reason'] ?? null)),
-                'evidenceDueBy' => self::formattedUnixDate($dispute['evidenceDueBy'] ?? null, $panelLocale) ?? '–',
+                'evidenceDueBy' => self::formattedEvidenceDeadline($dispute['evidenceDueBy'] ?? null, $panelLocale) ?? '–',
                 'createdAt' => self::formattedUnixDate($dispute['createdAt'] ?? null, $panelLocale),
                 'updatedAt' => self::formattedDate($dispute['updatedAt'] ?? null, $panelLocale),
             ];

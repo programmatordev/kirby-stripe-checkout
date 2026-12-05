@@ -58,9 +58,13 @@ Failed requests set `result` to `null`. A completed housekeeping batch can retur
 
 ## Overview
 
-The Overview shows the ten latest successful orders for Panel users with `orders.read`. Orders qualify when Checkout is complete and payment is paid or was never required. The table follows the Orders column order and status tags, with the confirmation date showing when the plugin recorded success. **View all successful orders** opens the Orders tab with the matching filters.
+Panel users with `orders.read` can see stats comparing the last 30 complete days with the preceding 30 days in the store's timezone. Successful orders count toward the period when the plugin records payment confirmation or a completed checkout that requires no payment. The paid order total and average include paid orders before refunds. The refunds figure includes successful refunds issued in the period, even when the original order is older. Monetary figures are shown separately by currency.
 
-When disputes need a response, the Overview also shows up to five affected orders. Each order appears once, sorted by its earliest deadline among the disputes that still need a response. Orders with no recorded deadline appear after dated ones. On narrow screens, the list shows the order number and evidence deadline. **View all affected orders** opens the Orders tab with the **Needs response** dispute filter. Opening the Overview uses locally stored orders.
+Below the stats, the Overview shows up to ten recent successful orders. The table follows the Orders column order and status tags, with the confirmation date showing when the plugin recorded success. **View all successful orders** opens the Orders tab with the matching filters.
+
+When disputes need a response, the Overview also shows up to five affected orders. Each order appears once, sorted by its earliest deadline among the disputes that still need a response. Orders with no recorded deadline appear after dated ones. On narrow screens, the list shows the order number and evidence deadline. **View all affected orders** opens the Orders tab with the **Needs response** dispute filter.
+
+The stats and tables use local orders and reflect the latest Stripe state the plugin has recorded.
 
 Order timestamps use the store timezone and the operator's Panel locale. Order tables show hours and minutes, and the order detail includes seconds.
 
@@ -86,12 +90,6 @@ The area stays registered even when omitted from a custom `panel.menu`. Use Kirb
 ```
 
 The area path is `stripe-checkout`. Its native blueprint tabs use `overview`, `orders`, `settings`, and `diagnostics` query values, for example `stripe-checkout?tab=diagnostics`. Menu visibility does not replace the area and plugin permission checks.
-
-## Overview
-
-The Overview compares the last 30 complete days with the preceding 30 days in the store's timezone. Successful orders are counted when payment is confirmed or a checkout completes without requiring payment. The paid order total and average include paid orders before refunds. The refunds figure includes successful refunds issued in the period, even when the original order is older. Monetary figures are shown separately by currency.
-
-Below the stats, the Overview shows recent successful orders and disputes that need a response. All figures come from local orders and reflect the latest Stripe state the plugin has recorded.
 
 ## Local diagnostics
 
