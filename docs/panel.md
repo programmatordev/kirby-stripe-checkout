@@ -56,6 +56,12 @@ Every authorized operational outcome uses the same response envelope. `code` is 
 
 Failed requests set `result` to `null`. A completed housekeeping batch can return `partial_failure` with its sanitized counters in `result` and its stable issue in `error`. `retryable` is true only when the operation specifically classifies a later explicit invocation as useful; it never schedules or automatically replays an action. Authentication, area-access and permission failures keep Kirby's native Panel error response.
 
+## Overview
+
+The Overview shows the ten latest successful orders for Panel users with `orders.read`. Orders qualify when Checkout is complete and payment is paid or was never required. The table follows the Orders column order and status tags, with the confirmation date showing when the plugin recorded success. **View all successful orders** opens the Orders tab with the matching filters. Opening the Overview uses locally stored orders.
+
+Order timestamps use the store timezone and the operator's Panel locale. Both order tables show hours and minutes, and the order detail includes seconds.
+
 ## Orders index
 
 The Orders tab uses Kirby's native Pages table to show the complete local Order ledger, newest first and 25 records per page. The Filters drawer uses multiselect fields for every Checkout, payment, refund and dispute state, plus operational Event and hook failures. Clearing a field removes that category's constraint. The filter badge reports constrained categories, and the adjacent Clear filters action removes every constraint. Search remains independent and covers the complete ledger.

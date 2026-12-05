@@ -12,7 +12,9 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
+use ProgrammatorDev\StripeCheckout\Kirby\OrderPagePanel;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleErrorCode;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
@@ -28,6 +30,7 @@ use ProgrammatorDev\StripeCheckout\Panel\OrderAttentionFilter;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListing;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListQuery;
 use ProgrammatorDev\StripeCheckout\Panel\OrdersSection;
+use ProgrammatorDev\StripeCheckout\Panel\SuccessfulOrdersSection;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
@@ -36,6 +39,72 @@ use ProgrammatorDev\StripeCheckout\Test\Support\OrderFixture;
 final class OrderListingTest extends KirbyTestCase
 {
     private int $sequence = 0;
+
+    public function testOverviewShowsAtMostTenOrdersInSuccessOrder(): void
+    {
+        $delayed = $this->complete(
+            $this->createOrder(new DateTimeImmutable('2026-10-01T10:00:00Z')),
+            PaymentStatus::Pending,
+        );
+
+        for ($day = 2; $day <= 12; $day++) {
+            $order = $this->createOrder(new DateTimeImmutable(sprintf('2026-10-%02dT10:00:00Z', $day)));
+            $this->complete($order, $day === 12 ? PaymentStatus::NoPaymentRequired : PaymentStatus::Paid);
+        }
+
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-10-14T10:00:00Z')), PaymentStatus::Pending);
+        $this->complete($this->createOrder(new DateTimeImmutable('2026-10-15T10:00:00Z')), PaymentStatus::Failed);
+        $this->complete($delayed, PaymentStatus::Paid, ['paidAt' => '2026-10-13T10:00:00Z']);
+        $hub = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        /** @var array{rows: list<array{title: array{text: string}}>, viewAllUrl: string} $response */
+        $response = $hub->blueprint()->section('successfulOrders')?->toResponse() ?? [];
+
+        $this->assertSame(
+            ['ORDER-1', 'ORDER-12', 'ORDER-11', 'ORDER-10', 'ORDER-9', 'ORDER-8', 'ORDER-7', 'ORDER-6', 'ORDER-5', 'ORDER-4'],
+            array_column(array_column($response['rows'], 'title'), 'text'),
+        );
+        parse_str((string) parse_url($response['viewAllUrl'], PHP_URL_QUERY), $filters);
+        $this->assertSame([
+            'tab' => 'orders',
+            'checkoutStatus' => 'complete',
+            'payment' => 'paid,no_payment_required',
+        ], $filters);
+    }
+
+    public function testPanelOrderDatesUseTheStoreTimezoneAndOperatorsLocale(): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            users: [[
+                'id' => 'panel-admin',
+                'email' => 'panel-admin@example.test',
+                'language' => 'pt_PT',
+                'role' => 'admin',
+            ]],
+            impersonate: 'panel-admin',
+        );
+        $this->kirby = $this->environment->app();
+        $order = $this->complete(
+            $this->createOrder(new DateTimeImmutable('2026-07-01T22:30:00Z')),
+            PaymentStatus::Paid,
+            ['paidAt' => '2026-07-01T23:59:48Z'],
+        );
+        $previousTimezone = date_default_timezone_get();
+
+        try {
+            date_default_timezone_set('Europe/Lisbon');
+            $orders = OrdersSection::response($this->kirby);
+            $overview = SuccessfulOrdersSection::response($this->kirby);
+            $detail = $order->panel()->versions()['latest'] ?? null;
+        } finally {
+            date_default_timezone_set($previousTimezone);
+        }
+
+        $this->assertSame('01 jul. 2026 23:30', $orders['data'][0]['createdAt']);
+        $this->assertSame('02 jul. 2026 00:59', $overview['rows'][0]['confirmedAt']);
+        $this->assertIsArray($detail);
+        $this->assertSame('02 jul. 2026 00:59:48', $detail[strtolower(OrderPagePanel::handle('formattedPaidAt'))] ?? null);
+    }
 
     public function testDefaultLedgerAndNativePartialSearchUseValidatedCanonicalFacts(): void
     {
@@ -229,10 +298,20 @@ final class OrderListingTest extends KirbyTestCase
             'stripe-checkout-order-state',
             $statusColumn['type'] ?? null,
         );
+        $this->assertTrue($statusColumn['mobile'] ?? false);
+        $totalColumn = $columns['total'] ?? null;
+        $this->assertIsArray($totalColumn);
+        $this->assertSame('right', $totalColumn['align'] ?? null);
         $titleColumn = $columns['title'] ?? null;
         $this->assertIsArray($titleColumn);
         $this->assertArrayNotHasKey('width', $titleColumn);
         $this->assertArrayNotHasKey('attention', $columns);
+
+        $overview = SuccessfulOrdersSection::response($this->kirby);
+        $this->assertSame(['title', 'confirmedAt', 'customer', 'status', 'total'], array_keys($overview['columns']));
+        $this->assertSame($statusColumn, $overview['columns']['status']);
+        $this->assertSame($totalColumn, $overview['columns']['total']);
+        $this->assertSame($row['status'], $overview['rows'][0]['status']);
     }
 
     public function testOrdersSectionShowsADashForUnavailableCustomerAndTotal(): void
@@ -500,7 +579,7 @@ final class OrderListingTest extends KirbyTestCase
             ];
 
             if (in_array($paymentStatus, [PaymentStatus::Paid, PaymentStatus::NoPaymentRequired], true)) {
-                $completed['paidAt'] = $data['createdAt'];
+                $completed['paidAt'] ??= $data['createdAt'];
             }
 
             if ($paymentStatus === PaymentStatus::Failed) {

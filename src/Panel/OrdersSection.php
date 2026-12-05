@@ -6,10 +6,10 @@ namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use InvalidArgumentException;
 use Kirby\Cms\App;
+use Kirby\Panel\Panel;
 use Kirby\Panel\Ui\Item\PageItem;
 use Kirby\Toolkit\I18n;
 use Kirby\Toolkit\Pagination;
-use ProgrammatorDev\StripeCheckout\Money\MoneyFormatter;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
@@ -66,14 +66,22 @@ final class OrdersSection
             ];
         }
 
-        $moneyFormatter = new MoneyFormatter($kirby);
-        // Content language selects translated settings; operator-facing amounts follow the authenticated Panel user.
-        $panelLanguage = $kirby->user()?->language() ?? $kirby->panelLanguage();
-        $panelLocale = $kirby->translation($panelLanguage)->locale();
+        $orderTable = new OrderTable($kirby);
         $data = [];
 
         foreach ($result->summaries() as $summary) {
-            $data[] = self::order($summary, $moneyFormatter, $panelLocale);
+            // Reuse Kirby's native Page item identity and detail metadata for each collection row.
+            $item = (new PageItem(
+                page: $summary->orderPage(),
+                image: false,
+                layout: 'table',
+                text: $summary->orderNumber(),
+            ))->props();
+            $data[] = [
+                ...$item,
+                ...$orderTable->cells($summary),
+                'createdAt' => $orderTable->formattedDate($summary->createdAt()),
+            ];
         }
 
         return [
@@ -83,6 +91,20 @@ final class OrdersSection
             'options' => self::options($query),
             'pagination' => self::pagination($result->pagination()),
         ];
+    }
+
+    public static function filteredUrl(OrderListQuery $query): string
+    {
+        $parameters = ['tab' => 'orders'];
+
+        // The Orders tab restores multiselect filters from comma-separated URL values.
+        foreach (self::filters($query) as $name => $values) {
+            if ($values !== []) {
+                $parameters[$name] = implode(',', $values);
+            }
+        }
+
+        return Panel::url('stripe-checkout', ['query' => $parameters]);
     }
 
     private static function query(App $kirby): OrderListQuery
@@ -155,70 +177,13 @@ final class OrdersSection
         ];
     }
 
-    /** @return array<mixed> */
-    private static function order(
-        OrderSummary $summary,
-        MoneyFormatter $moneyFormatter,
-        string $panelLocale,
-    ): array {
-        // Reuse Kirby's native Page item identity and detail metadata for each collection row.
-        $item = (new PageItem(
-            page: $summary->orderPage(),
-            image: false,
-            layout: 'table',
-            text: $summary->orderNumber(),
-        ))->props();
-
-        return [
-            ...$item,
-            'title' => [
-                'href' => $summary->orderPage()->panel()->url(),
-                'text' => $summary->orderNumber(),
-            ],
-            'createdAt' => $summary->createdAt()->format(DATE_ATOM),
-            'customer' => self::customerEmail($summary),
-            'status' => self::statusTags($summary),
-            'total' => $summary->total() === null
-                ? '–'
-                : $moneyFormatter->format($summary->total(), locale: $panelLocale),
-        ];
-    }
-
     /** @return array<string, mixed> */
     private static function options(OrderListQuery $query): array
     {
         return [
             'add' => false,
             'batch' => false,
-            'columns' => [
-                'title' => [
-                    'label' => self::translation('orders.fields.orderNumber'),
-                    'mobile' => true,
-                    'type' => 'url',
-                ],
-                'createdAt' => [
-                    'display' => 'DD MMM YYYY',
-                    'label' => self::translation('orders.fields.createdAt'),
-                    'time' => ['display' => 'HH:mm'],
-                    'type' => 'date',
-                    'width' => '1/6',
-                ],
-                'customer' => [
-                    'label' => self::translation('orders.fields.customer'),
-                    'type' => 'text',
-                    'width' => '1/4',
-                ],
-                'status' => [
-                    'label' => self::translation('orders.fields.status'),
-                    'type' => 'stripe-checkout-order-state',
-                    'width' => '1/5',
-                ],
-                'total' => [
-                    'align' => 'end',
-                    'label' => self::translation('orders.fields.total'),
-                    'width' => '1/8',
-                ],
-            ],
+            'columns' => OrderTable::columns(dateField: 'createdAt', dateLabelKey: 'orders.fields.createdAt'),
             'empty' => self::translation(self::isFiltered($query)
                 ? 'orders.index.emptyFiltered'
                 : 'orders.index.empty'),
@@ -242,77 +207,6 @@ final class OrdersSection
             || $query->refundStatuses() !== []
             || $query->disputeStatuses() !== []
             || $query->attentionFilters() !== [];
-    }
-
-    private static function customerEmail(OrderSummary $summary): string
-    {
-        return $summary->customerEmail() ?? '–';
-    }
-
-    /** @return list<array{key: string, text: string, theme: string}> */
-    private static function statusTags(OrderSummary $summary): array
-    {
-        $checkoutStatus = $summary->checkoutStatus();
-
-        if ($checkoutStatus !== CheckoutStatus::Complete) {
-            return [[
-                'key' => 'checkout-' . $checkoutStatus->value,
-                'text' => self::translation('orders.index.option.checkout.' . $checkoutStatus->value),
-                'theme' => match ($checkoutStatus) {
-                    CheckoutStatus::CreationFailed => 'negative',
-                    CheckoutStatus::CreationUncertain,
-                    CheckoutStatus::Expired => 'notice',
-                    default => 'info',
-                },
-            ]];
-        }
-
-        $paymentStatus = $summary->paymentStatus();
-        // Payment remains the primary state; related financial states follow only when they apply.
-        $tags = [[
-            'key' => 'payment-' . $paymentStatus->value,
-            'text' => self::translation('orders.index.status.payment.' . $paymentStatus->value),
-            'theme' => match ($paymentStatus) {
-                PaymentStatus::Paid,
-                PaymentStatus::NoPaymentRequired => 'positive',
-                PaymentStatus::Pending => 'notice',
-                PaymentStatus::Failed => 'negative',
-                PaymentStatus::Unpaid => 'passive',
-            },
-        ]];
-
-        $refundStatus = $summary->refundStatus();
-
-        if ($refundStatus !== RefundStatus::None) {
-            $tags[] = [
-                'key' => 'refund-' . $refundStatus->value,
-                'text' => self::translation('orders.index.status.refund.' . $refundStatus->value),
-                'theme' => match ($refundStatus) {
-                    RefundStatus::Pending,
-                    RefundStatus::Partial => 'notice',
-                    RefundStatus::Full => 'passive',
-                    RefundStatus::Failed => 'negative',
-                },
-            ];
-        }
-
-        $disputeStatus = $summary->disputeStatus();
-
-        if ($disputeStatus !== DisputeStatus::None) {
-            $tags[] = [
-                'key' => 'dispute-' . $disputeStatus->value,
-                'text' => self::translation('orders.index.status.dispute.' . $disputeStatus->value),
-                'theme' => match ($disputeStatus) {
-                    DisputeStatus::NeedsResponse,
-                    DisputeStatus::ResolvedLost => 'negative',
-                    DisputeStatus::UnderReview,
-                    DisputeStatus::Mixed => 'notice',
-                    DisputeStatus::ResolvedFavorable => 'positive',
-                },
-            ];
-        }
-
-        return $tags;
     }
 
     /**

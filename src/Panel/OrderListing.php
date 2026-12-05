@@ -29,6 +29,8 @@ final readonly class OrderListing
 {
     public const LIMIT = 25;
 
+    private const RECENT_SUCCESSFUL_LIMIT = 10;
+
     private const SEARCH_FIELDS = [
         'uuid',
         'orderNumber',
@@ -56,7 +58,6 @@ final readonly class OrderListing
 
     public function query(OrderListQuery $query): OrderListResult
     {
-        PluginPermissions::require($this->kirby, 'orders.read');
         $summaries = $this->summaries();
 
         if ($query->search() !== null) {
@@ -106,8 +107,32 @@ final readonly class OrderListing
     }
 
     /** @return list<OrderSummary> */
+    public function recentSuccessful(): array
+    {
+        $query = OrderListQuery::successful();
+        $summaries = array_filter(
+            $this->summaries(),
+            fn(OrderSummary $summary): bool => $this->matches($summary, $query),
+        );
+
+        // Sort by confirmation so a delayed payment can bring an older order into the Overview.
+        // The stored paidAt also covers checkouts that completed without requiring payment.
+        usort($summaries, static function (OrderSummary $left, OrderSummary $right): int {
+            $paidAtComparison = $right->paidAt() <=> $left->paidAt();
+
+            return $paidAtComparison !== 0
+                ? $paidAtComparison
+                : strcmp($left->pageUuid(), $right->pageUuid());
+        });
+
+        return array_slice($summaries, 0, self::RECENT_SUCCESSFUL_LIMIT);
+    }
+
+    /** @return list<OrderSummary> */
     private function summaries(): array
     {
+        PluginPermissions::require($this->kirby, 'orders.read');
+
         try {
             if (Uuids::enabled() === false) {
                 throw new OrderStorageException(PersistenceErrorCode::UUID_UNAVAILABLE);
@@ -151,6 +176,8 @@ final readonly class OrderListing
         $orderNumber = $data['orderNumber'];
         /** @var string $createdAt */
         $createdAt = $data['createdAt'];
+        /** @var string|null $paidAt */
+        $paidAt = $data['paidAt'] ?? null;
         /** @var string $checkoutStatus */
         $checkoutStatus = $data['checkoutStatus'];
         /** @var string $paymentStatus */
@@ -170,6 +197,7 @@ final readonly class OrderListing
             pageUuid: $pageUuid,
             orderNumber: $orderNumber,
             createdAt: OrderData::date($createdAt),
+            paidAt: $paidAt === null ? null : OrderData::date($paidAt),
             customerEmail: $customerEmail,
             checkoutStatus: CheckoutStatus::from($checkoutStatus),
             paymentStatus: PaymentStatus::from($paymentStatus),

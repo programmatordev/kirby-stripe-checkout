@@ -9,13 +9,20 @@ use ProgrammatorDev\StripeCheckout\Exception\MoneyException;
 use ProgrammatorDev\StripeCheckout\Money\MoneyErrorCode;
 
 /**
- * Resolves one validated locale from explicit, language, or App settings.
+ * Resolves storefront and Panel locales from their respective language settings.
  *
  * @internal
  */
 final class LocaleResolver
 {
     public function __construct(private readonly App $kirby) {}
+
+    public function panel(): string
+    {
+        $panelLanguage = $this->kirby->user()?->language() ?? $this->kirby->panelLanguage();
+
+        return $this->kirby->translation($panelLanguage)->locale();
+    }
 
     public function resolve(?string $explicit = null): string
     {

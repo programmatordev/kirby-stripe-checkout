@@ -288,7 +288,7 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertNotContains('Run housekeeping', $buttonLabels);
     }
 
-    public function testSettingsReaderGetsOnlyOverviewAndSettingsTabs(): void
+    public function testSettingsReaderGetsOnlySettingsAndCannotLoadTheOrdersOverview(): void
     {
         $this->restartWithPermissions([
             'settings.read' => true,
@@ -303,7 +303,9 @@ final class PanelAreaTest extends KirbyTestCase
         $options = $blueprint['options'];
 
         $this->assertSame('k-page-view', $view['component']);
-        $this->assertSame(['overview', 'settings'], array_column($props['tabs'], 'name'));
+        $this->assertSame(['settings'], array_column($props['tabs'], 'name'));
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $this->assertNull($page->blueprint()->section('successfulOrders'));
         $this->assertTrue($options['access']);
         $this->assertFalse($options['list']);
         $this->assertTrue($options['read']);
@@ -344,7 +346,7 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertContains('environment', array_column($response['sections'], 'name'));
     }
 
-    public function testOrdersReaderGetsOnlyTheNativeOrdersTabAndSection(): void
+    public function testOrdersReaderGetsTheOverviewAndOrdersWithoutSettingsAccess(): void
     {
         $this->restartWithPermissions([
             'settings.read' => false,
@@ -364,7 +366,9 @@ final class PanelAreaTest extends KirbyTestCase
         /** @var array{data: list<mixed>, type: string} $response */
         $response = $page->blueprint()->section('orders')?->toResponse() ?? [];
 
-        $this->assertSame(['orders'], array_column($props['tabs'], 'name'));
+        $this->assertSame(['overview', 'orders'], array_column($props['tabs'], 'name'));
+        $overview = $page->blueprint()->section('successfulOrders')?->toResponse() ?? [];
+        $this->assertSame([], $overview['rows'] ?? null);
         $this->assertFalse($props['permissions']['update']);
         $this->assertSame('stripe-checkout-orders', $sections['orders']['type']);
         $this->assertSame('stripe-checkout-orders', $response['type']);

@@ -71,6 +71,14 @@ final readonly class OrderListQuery
         }
     }
 
+    public static function successful(): self
+    {
+        return new self(
+            checkoutStatuses: [CheckoutStatus::Complete],
+            paymentStatuses: [PaymentStatus::Paid, PaymentStatus::NoPaymentRequired],
+        );
+    }
+
     public function page(): int
     {
         return $this->page;

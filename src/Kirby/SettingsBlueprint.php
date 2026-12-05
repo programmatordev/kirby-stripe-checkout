@@ -72,11 +72,11 @@ final class SettingsBlueprint
         $tabs = $blueprint['tabs'];
 
         if ($canReadSettings === false) {
-            unset($tabs['overview']);
             unset($tabs['settings']);
         }
 
         if ($canReadOrders === false) {
+            unset($tabs['overview']);
             unset($tabs['orders']);
         }
 

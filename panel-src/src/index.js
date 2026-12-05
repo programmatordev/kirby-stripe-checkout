@@ -14,6 +14,7 @@ import MoneyPreview from "./components/MoneyPreview.vue";
 import OrdersSection from "./components/OrdersSection.vue";
 import OrderStatusField from "./components/OrderStatusField.vue";
 import OrderStatePreview from "./components/OrderStatePreview.vue";
+import SuccessfulOrdersSection from "./components/SuccessfulOrdersSection.vue";
 
 panel.plugin("programmatordev/stripe-checkout", {
 	components: {
@@ -36,6 +37,7 @@ panel.plugin("programmatordev/stripe-checkout", {
 	},
 	sections: {
 		"stripe-checkout-diagnostics": DiagnosticsSection,
-		"stripe-checkout-orders": OrdersSection
+		"stripe-checkout-orders": OrdersSection,
+		"stripe-checkout-successful-orders": SuccessfulOrdersSection
 	}
 });

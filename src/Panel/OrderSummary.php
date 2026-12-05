@@ -12,7 +12,7 @@ use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
 
-/** @internal Validated facts needed by one Orders index row. */
+/** @internal Validated facts for the Panel order lists. */
 final readonly class OrderSummary
 {
     public function __construct(
@@ -20,6 +20,7 @@ final readonly class OrderSummary
         private string $pageUuid,
         private string $orderNumber,
         private DateTimeImmutable $createdAt,
+        private ?DateTimeImmutable $paidAt,
         private ?string $customerEmail,
         private CheckoutStatus $checkoutStatus,
         private PaymentStatus $paymentStatus,
@@ -48,6 +49,11 @@ final readonly class OrderSummary
     public function createdAt(): DateTimeImmutable
     {
         return $this->createdAt;
+    }
+
+    public function paidAt(): ?DateTimeImmutable
+    {
+        return $this->paidAt;
     }
 
     public function customerEmail(): ?string

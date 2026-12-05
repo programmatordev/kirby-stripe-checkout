@@ -28,6 +28,7 @@ use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Panel\DiagnosticsSection;
 use ProgrammatorDev\StripeCheckout\Panel\OrdersSection;
 use ProgrammatorDev\StripeCheckout\Panel\StripeCheckoutArea;
+use ProgrammatorDev\StripeCheckout\Panel\SuccessfulOrdersSection;
 use ProgrammatorDev\StripeCheckout\Plugin\PluginMetadata;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
@@ -84,6 +85,7 @@ App::plugin(
         'sections' => [
             'stripe-checkout-diagnostics' => DiagnosticsSection::definition(),
             'stripe-checkout-orders' => OrdersSection::definition(),
+            'stripe-checkout-successful-orders' => SuccessfulOrdersSection::definition(),
         ],
         'fieldMethods' => [
             'toProductOptions' => static function (Field $field): ProductOptions {

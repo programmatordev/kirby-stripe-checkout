@@ -256,49 +256,50 @@ export default {
 
 <style>
 /* The native index is not a stable order identifier, and Collection reserves an empty options slot. */
-.k-table:has(.k-stripe-checkout-order-state-preview)
+.k-table:has(.k-table-index-column):has(.k-stripe-checkout-order-state-preview)
 	:is(.k-table-index-column, .k-table-options-column) {
 	display: none;
 }
 
-.k-table:has(.k-stripe-checkout-order-state-preview)
+.k-table:has(.k-table-index-column):has(.k-stripe-checkout-order-state-preview)
 	thead [data-column-id="title"] {
 	border-start-start-radius: var(--rounded);
 }
 
-.k-table:has(.k-stripe-checkout-order-state-preview)
+.k-table:has(.k-table-index-column):has(.k-stripe-checkout-order-state-preview)
 	thead [data-column-id="total"] {
 	border-start-end-radius: var(--rounded);
 }
 
-.k-table:has(.k-stripe-checkout-order-state-preview)
+.k-table:has(.k-table-index-column):has(.k-stripe-checkout-order-state-preview)
 	[data-column-id="total"] {
 	border-inline-end: 0;
 }
 
-.k-table:has(.k-stripe-checkout-order-state-preview)
+.k-table:has(.k-table-index-column):has(.k-stripe-checkout-order-state-preview)
 	tbody tr:last-child [data-column-id="title"] {
 	border-end-start-radius: var(--rounded);
 }
 
-.k-table:has(.k-stripe-checkout-order-state-preview)
+.k-table:has(.k-table-index-column):has(.k-stripe-checkout-order-state-preview)
 	tbody tr:last-child [data-column-id="total"] {
 	border-end-end-radius: var(--rounded);
 }
 
 @container (max-width: 40rem) {
+	/* Status is the last visible column on narrow screens in both order tables. */
 	.k-table:has(.k-stripe-checkout-order-state-preview)
-		[data-column-id="title"] {
+		[data-column-id="status"] {
 		border-inline-end: 0;
 	}
 
 	.k-table:has(.k-stripe-checkout-order-state-preview)
-		thead [data-column-id="title"] {
+		thead [data-column-id="status"] {
 		border-start-end-radius: var(--rounded);
 	}
 
 	.k-table:has(.k-stripe-checkout-order-state-preview)
-		tbody tr:last-child [data-column-id="title"] {
+		tbody tr:last-child [data-column-id="status"] {
 		border-end-end-radius: var(--rounded);
 	}
 }

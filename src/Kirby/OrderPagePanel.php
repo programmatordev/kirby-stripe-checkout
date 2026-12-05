@@ -6,8 +6,6 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Brick\Math\BigDecimal;
 use DateTimeImmutable;
-use DateTimeZone;
-use IntlDateFormatter;
 use Kirby\Cms\App;
 use Kirby\Cms\Language;
 use Kirby\Form\Fields;
@@ -26,7 +24,9 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Order\PaymentAction;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
+use ProgrammatorDev\StripeCheckout\Panel\PanelDateFormatter;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
+use ProgrammatorDev\StripeCheckout\Translation\LocaleResolver;
 use Stripe\Dispute;
 use Stripe\Refund;
 
@@ -34,8 +34,6 @@ use Stripe\Refund;
 final class OrderPagePanel extends Page
 {
     public const PREFIX = OrderSchema::PRESENTATION_FIELD_PREFIX;
-
-    private const PANEL_DATE_PATTERN = 'dd MMM yyyy HH:mm:ss';
 
     /**
      * Share one validated snapshot between the native versions and buttons projections.
@@ -680,10 +678,7 @@ final class OrderPagePanel extends Page
 
     private function panelLocale(): string
     {
-        $kirby = $this->model->kirby();
-        $panelLanguage = $kirby->user()?->language() ?? $kirby->panelLanguage();
-
-        return $kirby->translation($panelLanguage)->locale();
+        return (new LocaleResolver($this->model->kirby()))->panel();
     }
 
     private static function formattedDate(mixed $value, string $panelLocale): ?string
@@ -694,7 +689,7 @@ final class OrderPagePanel extends Page
             return null;
         }
 
-        return self::formattedDateTime(new DateTimeImmutable($value), $panelLocale);
+        return PanelDateFormatter::format(new DateTimeImmutable($value), $panelLocale);
     }
 
     private static function formattedUnixDate(mixed $value, string $panelLocale): ?string
@@ -703,31 +698,10 @@ final class OrderPagePanel extends Page
             return null;
         }
 
-        return self::formattedDateTime(
+        return PanelDateFormatter::format(
             (new DateTimeImmutable())->setTimestamp(OrderData::integer($value)),
             $panelLocale,
         );
-    }
-
-    private static function formattedDateTime(
-        DateTimeImmutable $date,
-        string $panelLocale,
-    ): string {
-        $timezoneName = date_default_timezone_get();
-        $date = $date->setTimezone(new DateTimeZone($timezoneName));
-        $formatter = new IntlDateFormatter(
-            locale: $panelLocale,
-            dateType: IntlDateFormatter::NONE,
-            timeType: IntlDateFormatter::NONE,
-            timezone: $timezoneName,
-            calendar: IntlDateFormatter::GREGORIAN,
-            pattern: self::PANEL_DATE_PATTERN,
-        );
-        $formattedDate = $formatter->format($date);
-
-        return is_string($formattedDate)
-            ? $formattedDate
-            : $date->format('d M Y H:i:s');
     }
 
     private static function formattedAmount(
