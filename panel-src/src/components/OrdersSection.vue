@@ -45,6 +45,7 @@ export default {
 
 		return {
 			filters: state.filters,
+			loadRequestId: 0,
 			pagination: { page: state.page },
 			searching: Boolean(state.searchterm),
 			searchterm: state.searchterm
@@ -164,6 +165,10 @@ export default {
 			}));
 		},
 		async load(silent = false) {
+			const requestId = ++this.loadRequestId;
+			const viewProps = this.$panel.view.props;
+			const requestUrl = window.location.href;
+
 			// Extend the native Pages request with the commerce filters it does not know about.
 			this.isProcessing = true;
 			this.error = null;
@@ -178,6 +183,12 @@ export default {
 					page: this.pagination.page,
 					searchterm: this.searchterm
 				});
+
+				// Search, filtering and pagination can overlap and complete out of order.
+				if (requestId !== this.loadRequestId) {
+					return;
+				}
+
 				this.options = response.options;
 				this.pagination = response.pagination;
 				this.filters = response.filters;
@@ -189,12 +200,16 @@ export default {
 				}
 
 				this.data = response.data;
-				this.updateLocation(response.pagination.page);
+				this.updateLocation(response.pagination.page, viewProps, requestUrl);
 			} catch (error) {
-				this.error = this.$t("programmatordev.stripe-checkout.orders.index.error");
+				if (requestId === this.loadRequestId) {
+					this.error = this.$t("programmatordev.stripe-checkout.orders.index.error");
+				}
 			} finally {
-				this.isProcessing = false;
-				this.isLoading = false;
+				if (requestId === this.loadRequestId) {
+					this.isProcessing = false;
+					this.isLoading = false;
+				}
 			}
 		},
 		openFilters() {
@@ -224,14 +239,35 @@ export default {
 				Object.entries(this.filters).map(([key, value]) => [key, value.join(",")])
 			);
 		},
-		updateLocation(page) {
-			const url = new URL(window.location.href);
+		updateLocation(page, viewProps, requestUrl) {
+			// Kirby can replace a view at the same URL.
+			// Browser history can change before Kirby has finished opening the next view.
+			if (this.$panel.view.props !== viewProps || window.location.href !== requestUrl) {
+				return;
+			}
+
+			if (viewProps.api !== this.parent || viewProps.tab?.name !== "orders") {
+				return;
+			}
+
+			const url = new URL(requestUrl);
+			const viewUrl = this.$panel.view.url();
+			const tab = url.searchParams.get("tab");
+			// A delayed search can start after Back changes the URL while Kirby is still loading the destination.
+			if (url.pathname !== viewUrl.pathname) {
+				return;
+			}
+
+			// Kirby can resolve Orders as the default tab before the URL names it explicitly.
+			if (tab !== viewProps.tab.name && tab !== viewUrl.searchParams.get("tab")) {
+				return;
+			}
 
 			for (const key of queryKeys) {
 				url.searchParams.delete(key);
 			}
 
-			url.searchParams.set("tab", "orders");
+			url.searchParams.set("tab", viewProps.tab.name);
 
 			for (const [key, value] of Object.entries(this.filters)) {
 				if (value.length > 0) {

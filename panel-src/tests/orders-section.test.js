@@ -17,6 +17,8 @@ function location(href) {
 }
 
 function section(get) {
+	const parent = "/pages/stripe-checkout";
+	const viewUrl = window.location.href;
 	const drawer = {
 		close() {},
 		open(config) {
@@ -27,7 +29,13 @@ function section(get) {
 	const section = {
 		...options.data(),
 		$api: { get },
-		$panel: { drawer },
+		$panel: {
+			drawer,
+			view: {
+				props: { api: parent, tab: { name: "orders" } },
+				url: () => new URL(viewUrl)
+			}
+		},
 		$t: key => key,
 		data: [],
 		error: null,
@@ -35,7 +43,7 @@ function section(get) {
 		isProcessing: false,
 		name: "orders",
 		options: {},
-		parent: "/pages/stripe-checkout",
+		parent,
 		reload() {}
 	};
 
@@ -55,7 +63,7 @@ function section(get) {
 }
 
 test("Orders section extends Kirby's native Pages table and sends its additional filters", async () => {
-	location("https://example.test/panel/stripe-checkout?tab=orders");
+	location("https://example.test/panel/stripe-checkout");
 	const calls = [];
 	const response = {
 		data: [{ id: "order-1" }],
@@ -121,6 +129,128 @@ test("Orders section restores shareable state and keeps request failures generic
 
 	assert.equal(component.error, "programmatordev.stripe-checkout.orders.index.error");
 	assert.equal(component.isLoading, false);
+});
+
+test("an older Orders response cannot replace the latest results, filters or URL", async () => {
+	location("https://example.test/panel/stripe-checkout?tab=orders");
+	const pendingResponse = Promise.withResolvers();
+	const paidResponse = Promise.withResolvers();
+	const component = section((endpoint, { payment }) => payment === "pending"
+		? pendingResponse.promise
+		: paidResponse.promise);
+	component.filters.payment = ["pending"];
+	component.pagination.page = 2;
+	const pendingLoad = component.load(true);
+	component.filters.payment = ["paid"];
+	component.pagination.page = 1;
+	const paidLoad = component.load(true);
+
+	paidResponse.resolve({
+		data: [{ id: "paid-order" }],
+		filters: { ...component.filters, payment: ["paid"] },
+		options: {},
+		pagination: { page: 1 }
+	});
+	await paidLoad;
+	pendingResponse.resolve({
+		data: [{ id: "pending-order" }],
+		filters: { ...component.filters, payment: ["pending"] },
+		options: {},
+		pagination: { page: 2 }
+	});
+	await pendingLoad;
+
+	assert.deepEqual(component.data, [{ id: "paid-order" }]);
+	assert.deepEqual(component.filters.payment, ["paid"]);
+	assert.equal(component.pagination.page, 1);
+	assert.equal(window.location.href, "https://example.test/panel/stripe-checkout?tab=orders&payment=paid");
+});
+
+test("an older Orders failure cannot interrupt a newer load", async () => {
+	location("https://example.test/panel/stripe-checkout?tab=orders");
+	const olderResponse = Promise.withResolvers();
+	const newerResponse = Promise.withResolvers();
+	const component = section((endpoint, { searchterm }) => searchterm === "older"
+		? olderResponse.promise
+		: newerResponse.promise);
+	component.searchterm = "older";
+	const olderLoad = component.load();
+	component.searchterm = "newer";
+	const newerLoad = component.load();
+
+	olderResponse.reject(new Error("Earlier search failed"));
+	await olderLoad;
+
+	assert.equal(component.error, null);
+	assert.equal(component.isProcessing, true);
+	assert.equal(component.isLoading, true);
+
+	newerResponse.resolve({
+		data: [],
+		filters: component.filters,
+		options: {},
+		pagination: { page: 1 }
+	});
+	await newerLoad;
+	assert.equal(component.isProcessing, false);
+	assert.equal(component.isLoading, false);
+});
+
+test("an Orders response leaves the URL alone after Panel navigation", async t => {
+	const ordersUrl = "https://example.test/panel/stripe-checkout?tab=orders";
+	const diagnosticsUrl = "https://example.test/panel/stripe-checkout?tab=diagnostics";
+	const navigations = [
+		{ name: "browser history changes before Kirby updates the view", url: diagnosticsUrl },
+		{ name: "Kirby has opened another tab", url: diagnosticsUrl, tab: "diagnostics" },
+		{ name: "Kirby opens a new Orders view at the same URL", url: ordersUrl, tab: "orders" }
+	];
+
+	for (const { name, url, tab } of navigations) {
+		await t.test(name, async () => {
+			location(ordersUrl);
+			const response = Promise.withResolvers();
+			const component = section(() => response.promise);
+			component.searchterm = "ORDER-1";
+			const load = component.load(true);
+
+			window.location.href = url;
+			if (tab) {
+				component.$panel.view.props = { api: component.parent, tab: { name: tab } };
+			}
+			response.resolve({ data: [], filters: component.filters, options: {}, pagination: { page: 1 } });
+			await load;
+
+			assert.equal(window.location.href, url);
+		});
+	}
+});
+
+test("an Orders search starting during browser navigation respects the destination", async t => {
+	const ordersUrl = "https://example.test/panel/stripe-checkout?tab=orders";
+	const destinations = [
+		{ name: "another tab", url: "https://example.test/panel/stripe-checkout?tab=diagnostics" },
+		{ name: "the default tab", url: "https://example.test/panel/stripe-checkout" },
+		{ name: "another page with the same tab name", url: "https://example.test/panel/pages/archive?tab=orders" }
+	];
+
+	for (const { name, url } of destinations) {
+		await t.test(name, async () => {
+			location(ordersUrl);
+			const component = section(async () => ({
+				data: [],
+				filters: component.filters,
+				options: {},
+				pagination: { page: 1 }
+			}));
+			component.searchterm = "ORDER-1";
+
+			// Back updates the address bar while Kirby is still loading the destination.
+			window.location.href = url;
+			await component.load(true);
+
+			assert.equal(window.location.href, url);
+		});
+	}
 });
 
 test("Orders section clears changed filters to its unfiltered default", () => {
