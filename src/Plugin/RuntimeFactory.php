@@ -495,8 +495,9 @@ final class RuntimeFactory
     public function diagnosticReportStore(): DiagnosticReportStore
     {
         $stripe = $this->configurationReport()->configuration()?->stripe();
+        // An SDK upgrade can change the expected webhook API version while the Stripe configuration stays the same.
         $scope = $stripe?->hasSecretKey() === true
-            ? $stripe->secretKeyFingerprint('diagnostics:' . WebhookRoutes::url($this->kirby))
+            ? $stripe->secretKeyFingerprint('diagnostics:' . ApiVersion::CURRENT . ':' . WebhookRoutes::url($this->kirby))
             : null;
 
         return new DiagnosticReportStore(
