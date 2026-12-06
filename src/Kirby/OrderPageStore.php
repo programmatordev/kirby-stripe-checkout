@@ -565,7 +565,7 @@ final class OrderPageStore
         $deletion = OrderWriteLock::run($this->kirby, $pageId, function () use ($pageId, $isEligible, $now): ?OrderDeletion {
             // An earlier cleanup candidate may since have been paid.
             // Eligibility must be checked again against the record protected by this lock.
-            $page = $this->requirePage($pageId);
+            $page = $this->requireDraft($pageId);
             $data = $this->data($page);
 
             if ($isEligible($data) === false) {
