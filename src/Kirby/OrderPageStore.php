@@ -334,6 +334,15 @@ final class OrderPageStore
 
     public function requirePage(string $pageId): OrderPage
     {
+        $page = $this->requireDraft($pageId);
+        $this->data($page);
+
+        return $page;
+    }
+
+    /** Resolves the current order draft before canonical content validation. */
+    private function requireDraft(string $pageId): OrderPage
+    {
         $this->requireUuids();
         $container = $this->container();
         $page = $container?->drafts()->find($pageId);
@@ -341,8 +350,6 @@ final class OrderPageStore
         if ($page instanceof OrderPage === false) {
             throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
         }
-
-        $this->data($page);
 
         return $page;
     }
@@ -389,7 +396,7 @@ final class OrderPageStore
         $deliveryIds = [];
         $updated = OrderWriteLock::run($this->kirby, $pageId, function () use ($pageId, $reduce, $notifications, $triggerType, $triggerId, &$deliveryIds): OrderPage {
             // Reload after acquiring the lock: a writer may have committed while this request waited, changing which transitions are valid.
-            $page = $this->requirePage($pageId);
+            $page = $this->requireDraft($pageId);
             $before = $this->data($page);
             $candidate = $reduce($before);
 
@@ -474,7 +481,10 @@ final class OrderPageStore
             }
 
             $this->persist($page, [...$content, ...OrderSerializer::encode($after)], 'default');
-            $updated = $this->requirePage($page->id());
+
+            // Kirby keeps the original model at its pre-write state.
+            // Reload the draft to verify the persisted content.
+            $updated = $this->requireDraft($page->id());
 
             if (OrderSerializer::hash($this->data($updated)) !== OrderSerializer::hash($after)) {
                 throw new OrderStorageException(PersistenceErrorCode::VERIFY_FAILED);
