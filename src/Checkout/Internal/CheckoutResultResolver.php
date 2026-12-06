@@ -87,7 +87,7 @@ final readonly class CheckoutResultResolver
                 && $nextAction !== null
                 && $checkoutStatus !== CheckoutStatus::Expired
                 && in_array($paymentStatus, [PaymentStatus::Unpaid, PaymentStatus::Pending], true)
-                && $payment?->stripePaymentIntentId() === $state->paymentIntentId()
+                && $payment->stripePaymentIntentId() === $state->paymentIntentId()
             ) {
                 // The one-time action remains usable only while current canonical payment facts still match its provider observation.
                 $payment = Payment::fromArray($paymentData, nextAction: $nextAction);

@@ -609,7 +609,7 @@ final class CheckoutSessionSnapshotNormalizer
             ]);
         }
 
-        if ($calculatedTotal !== $providerTotal || ($providerTotal > 0 && $discounts === [])) {
+        if ($calculatedTotal !== $providerTotal) {
             throw new OrderDataException();
         }
 

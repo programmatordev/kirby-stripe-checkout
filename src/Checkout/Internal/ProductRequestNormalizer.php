@@ -72,7 +72,7 @@ final class ProductRequestNormalizer
         }
 
         // Retain the facts accepted for each final quantity so Checkout does not resolve them again.
-        return array_values($products);
+        return $products;
     }
 
     private function resolveMergedProduct(ProductRequest $existing, ProductRequest $incoming): Product
