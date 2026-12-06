@@ -95,8 +95,7 @@ final class CheckoutSessionReconciler
     /** Reconciles current provider state while retaining transient facts needed by the immediate caller. */
     public function reconcileResult(string $pageUuid, string $sessionId, ?Event $event = null): ReconciliationResult
     {
-        $page = $this->orders->order($pageUuid) ?? throw new OrderDataException();
-        $data = $this->orders->data($page);
+        $data = $this->orders->orderData($pageUuid) ?? throw new OrderDataException();
         $order = OrderSerializer::context($data);
         $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
         $baseline = $data;
@@ -270,8 +269,7 @@ final class CheckoutSessionReconciler
             for ($read = 0; $read < 3; $read++) {
                 // The early correlation read is already complete; the same locked conflict check protects its original baseline.
                 if ($observation === null) {
-                    $page = $this->orders->order($pageUuid) ?? throw new OrderDataException();
-                    $baseline = $this->orders->data($page);
+                    $baseline = $this->orders->orderData($pageUuid) ?? throw new OrderDataException();
                     $observation = $this->retrieve($baseline, $sessionId);
                 }
 
