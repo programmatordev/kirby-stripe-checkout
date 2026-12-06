@@ -214,7 +214,7 @@ final class OrderPageStore
     }
 
     /** @return Pages<Page> */
-    public function orders(): Pages
+    public function orders(?string $userUuid = null): Pages
     {
         try {
             $this->requireUuids();
@@ -222,6 +222,10 @@ final class OrderPageStore
 
             foreach ($this->container()?->childrenAndDrafts() ?? [] as $page) {
                 try {
+                    if ($userUuid !== null && $this->matchesStoredOwner($page, $userUuid) === false) {
+                        continue;
+                    }
+
                     $this->data($page);
                     $pages[] = $page;
                 } catch (OrderStorageException) {
@@ -271,9 +275,7 @@ final class OrderPageStore
     /** @return Pages<Page> */
     public function ordersFor(User $user): Pages
     {
-        $userUuid = $this->userUuid($user);
-
-        return $this->orders()->filterBy('userUuid', $userUuid);
+        return $this->orders(userUuid: $this->userUuid($user));
     }
 
     public function orderFor(User $user, string $uuid): ?OrderPage
@@ -282,6 +284,19 @@ final class OrderPageStore
         $page = $this->order($uuid);
 
         return ($page?->content('default')->data()['useruuid'] ?? null) === $userUuid ? $page : null;
+    }
+
+    private function matchesStoredOwner(Page $page, string $userUuid): bool
+    {
+        try {
+            // Read the default language so translations cannot affect ownership.
+            // Kirby's version cache lets data() reuse this read when it validates the same Page.
+            $fields = $page->version('latest')->read('default');
+
+            return ($fields['useruuid'] ?? null) === $userUuid;
+        } catch (Throwable) {
+            throw new OrderStorageException(PersistenceErrorCode::CONTENT_INVALID);
+        }
     }
 
     private function userUuid(User $user): string

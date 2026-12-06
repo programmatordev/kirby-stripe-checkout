@@ -621,6 +621,22 @@ final class OrderPageStoreTest extends KirbyTestCase
 
     public function testUserQueriesDoNotDiscloseOtherUsersOrGuestOrders(): void
     {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(languages: [
+            [
+                'code' => 'en',
+                'default' => true,
+                'locale' => 'en_US',
+                'name' => 'English',
+            ],
+            [
+                'code' => 'pt',
+                'locale' => 'pt_PT',
+                'name' => 'Português',
+            ],
+        ]);
+        $this->kirby = $this->environment->app();
+        $this->kirby->setCurrentLanguage('pt');
         $first = new User([
             'id' => 'buyer-one',
             'email' => 'one@example.test',
@@ -630,10 +646,20 @@ final class OrderPageStoreTest extends KirbyTestCase
             'email' => 'two@example.test',
         ]);
         $owned = $this->createOrder($first->uuid()->toString());
-        $this->createOrder($second->uuid()->toString());
+        $other = $this->createOrder($second->uuid()->toString());
         $this->createOrder();
+        $invalid = $this->createOrder($first->uuid()->toString());
+        $invalid->version('latest')->update(['subtotal' => 'invalid'], 'default');
+
+        $translated = $this->createOrder($first->uuid()->toString());
+        // Simulate imported content that bypassed the native protection of the owner field.
+        F::write($translated->version('latest')->contentFile('pt'), \Kirby\Data\Txt::encode([
+            'userUuid' => $second->uuid()->toString(),
+        ]));
+
         $api = new StripeCheckout($this->kirby);
-        $this->assertCount(1, $api->ordersFor($first));
+        $this->assertSame([$owned->id()], $api->ordersFor($first)->keys());
+        $this->assertSame([$other->id()], $api->ordersFor($second)->keys());
         $this->assertNull($api->orderFor($second, $owned->uuid()->toString()));
         $this->assertSame($owned->id(), $api->orderFor($first, $owned->uuid()->toString())?->id());
     }
