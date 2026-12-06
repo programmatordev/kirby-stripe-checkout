@@ -350,7 +350,13 @@ final readonly class OrderListing
 
             $evidenceDueBy = $dispute['evidenceDueBy'];
 
-            if ($evidenceDueBy !== null && ($earliestEvidenceDueBy === null || $evidenceDueBy < $earliestEvidenceDueBy)) {
+            // Stripe reports zero when the issuer disallows an evidence response.
+            // https://docs.stripe.com/api/disputes/object#dispute_object-evidence_details-due_by
+            if ($evidenceDueBy === null || $evidenceDueBy === 0) {
+                continue;
+            }
+
+            if ($earliestEvidenceDueBy === null || $evidenceDueBy < $earliestEvidenceDueBy) {
                 $earliestEvidenceDueBy = $evidenceDueBy;
             }
         }

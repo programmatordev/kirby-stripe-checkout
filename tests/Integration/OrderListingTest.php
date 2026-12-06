@@ -189,15 +189,16 @@ final class OrderListingTest extends KirbyTestCase
 
     public function testOverviewShowsAtMostFiveOrdersByTheirEarliestDisputeResponseDeadline(): void
     {
-        $dispute = static fn(string $status, ?string $evidenceDueBy = null): array => [
+        $dispute = static fn(string $status, string|int|null $evidenceDueBy = null): array => [
             'status' => $status,
             'evidenceDueBy' => $evidenceDueBy,
         ];
         $disputesByOrder = [
-            [$dispute('needs_response')],
+            [$dispute('needs_response', 0)],
             [
                 $dispute('warning_needs_response', '2026-10-20T10:00:00Z'),
                 $dispute('needs_response', '2026-10-12T10:00:00Z'),
+                $dispute('needs_response', 0),
                 $dispute('under_review', '2026-10-08T10:00:00Z'),
             ],
             [$dispute('appeal_needs_response', '2026-10-11T10:00:00Z')],
@@ -810,7 +811,7 @@ final class OrderListingTest extends KirbyTestCase
         });
     }
 
-    /** @param list<array{status: string, evidenceDueBy: ?string}> $disputes */
+    /** @param list<array{status: string, evidenceDueBy: string|int|null}> $disputes */
     private function completeFinancial(
         OrderPage $orderPage,
         string $refundAmount,
@@ -860,7 +861,7 @@ final class OrderListingTest extends KirbyTestCase
         $disputeSnapshots = [];
 
         foreach ($disputes as $index => $dispute) {
-            $evidenceDueBy = $dispute['evidenceDueBy'] === null ? null : new DateTimeImmutable($dispute['evidenceDueBy']);
+            $evidenceDueBy = $dispute['evidenceDueBy'];
             $disputeSnapshots[] = DisputeSnapshot::fromStripe([
                 'id' => 'du_' . $orderPage->slug() . '-' . ($index + 1),
                 'object' => 'dispute',
@@ -872,7 +873,7 @@ final class OrderListingTest extends KirbyTestCase
                 'status' => $dispute['status'],
                 'reason' => 'fraudulent',
                 'evidence_details' => [
-                    'due_by' => $evidenceDueBy?->getTimestamp(),
+                    'due_by' => is_string($evidenceDueBy) ? (new DateTimeImmutable($evidenceDueBy))->getTimestamp() : $evidenceDueBy,
                     'has_evidence' => false,
                     'past_due' => false,
                     'submission_count' => 0,
