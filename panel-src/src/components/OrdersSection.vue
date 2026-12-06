@@ -1,4 +1,6 @@
 <script>
+import { createRequestSequence } from "../request-sequence.js";
+
 const defaultFilters = () => ({
 	attention: [],
 	checkoutStatus: [],
@@ -45,7 +47,7 @@ export default {
 
 		return {
 			filters: state.filters,
-			loadRequestId: 0,
+			loadRequests: createRequestSequence(),
 			pagination: { page: state.page },
 			searching: Boolean(state.searchterm),
 			searchterm: state.searchterm
@@ -165,7 +167,7 @@ export default {
 			}));
 		},
 		async load(silent = false) {
-			const requestId = ++this.loadRequestId;
+			const isCurrent = this.loadRequests.start();
 			const viewProps = this.$panel.view.props;
 			const requestUrl = window.location.href;
 
@@ -185,7 +187,7 @@ export default {
 				});
 
 				// Search, filtering and pagination can overlap and complete out of order.
-				if (requestId !== this.loadRequestId) {
+				if (!isCurrent()) {
 					return;
 				}
 
@@ -202,11 +204,11 @@ export default {
 				this.data = response.data;
 				this.updateLocation(response.pagination.page, viewProps, requestUrl);
 			} catch (error) {
-				if (requestId === this.loadRequestId) {
+				if (isCurrent()) {
 					this.error = this.$t("programmatordev.stripe-checkout.orders.index.error");
 				}
 			} finally {
-				if (requestId === this.loadRequestId) {
+				if (isCurrent()) {
 					this.isProcessing = false;
 					this.isLoading = false;
 				}

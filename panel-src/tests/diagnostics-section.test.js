@@ -52,8 +52,7 @@ test("diagnostic actions expose the active request with Kirby's native button st
 test("failed diagnostic loads expose the issue and leave the loading state", async () => {
 	const error = new Error("Diagnostics unavailable");
 	const section = {
-		isLoading: false,
-		issue: null,
+		...diagnostics.data(),
 		async load() {
 			throw error;
 		}

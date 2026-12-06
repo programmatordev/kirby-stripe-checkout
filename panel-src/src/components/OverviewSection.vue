@@ -1,4 +1,6 @@
 <script>
+import { createRequestSequence } from "../request-sequence.js";
+
 const translationPrefix = "programmatordev.stripe-checkout.overview";
 
 export default {
@@ -7,6 +9,7 @@ export default {
 		return {
 			isLoading: true,
 			hasError: false,
+			loadRequests: createRequestSequence(),
 			stats: [],
 			sections: {}
 		};
@@ -32,15 +35,26 @@ export default {
 			}];
 		},
 		async fetch() {
+			const isCurrent = this.loadRequests.start();
+
 			try {
 				const { sections, stats } = await this.load();
+
+				if (!isCurrent()) {
+					return;
+				}
+
 				this.stats = stats;
 				this.sections = sections;
 				this.hasError = false;
 			} catch {
-				this.hasError = true;
+				if (isCurrent()) {
+					this.hasError = true;
+				}
 			} finally {
-				this.isLoading = false;
+				if (isCurrent()) {
+					this.isLoading = false;
+				}
 			}
 		},
 		sectionLabel(name, key) {

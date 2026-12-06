@@ -70,6 +70,8 @@
 </template>
 
 <script>
+import { createRequestSequence } from "../request-sequence.js";
+
 export default {
 	name: "CataloguePickerField",
 	props: {
@@ -116,7 +118,7 @@ export default {
 			localCatalogue: { ...this.catalogue },
 			localSelected: this.selected ?? (hydrating ? null : this.fallback(this.value)),
 			hydrating,
-			hydrationRequestId: 0
+			hydrationRequests: createRequestSequence()
 		};
 	},
 	computed: {
@@ -172,7 +174,7 @@ export default {
 			if (value) {
 				// Server-selected props can arrive with value and bypass hydration.
 				// Supersede any earlier read before accepting their current facts.
-				this.hydrationRequestId++;
+				this.hydrationRequests.invalidate();
 				this.localSelected = value;
 				this.hydrating = false;
 			}
@@ -219,7 +221,7 @@ export default {
 			} : null;
 		},
 		async hydrate(value) {
-			const requestId = ++this.hydrationRequestId;
+			const isCurrent = this.hydrationRequests.start();
 
 			if (!value) {
 				this.hydrating = false;
@@ -242,7 +244,7 @@ export default {
 				});
 
 				// Drawers can switch variants before an earlier cache read finishes.
-				if (requestId !== this.hydrationRequestId) {
+				if (!isCurrent()) {
 					return;
 				}
 
@@ -253,11 +255,11 @@ export default {
 				this.localSelected = response?.data?.find(item => item.id === value)
 					?? this.fallback(value);
 			} catch (error) {
-				if (requestId === this.hydrationRequestId) {
+				if (isCurrent()) {
 					this.localSelected = this.fallback(value);
 				}
 			} finally {
-				if (requestId === this.hydrationRequestId) {
+				if (isCurrent()) {
 					this.hydrating = false;
 				}
 			}

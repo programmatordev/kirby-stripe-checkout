@@ -1,10 +1,13 @@
 <script>
+import { createRequestSequence } from "../request-sequence.js";
+
 export default {
 	mixins: ["section"],
 	data() {
 		return {
 			isLoading: true,
 			issue: null,
+			loadRequests: createRequestSequence(),
 			requestingEndpoint: null,
 			sections: [],
 			summary: {
@@ -53,17 +56,27 @@ export default {
 			});
 		},
 		async fetch() {
+			const isCurrent = this.loadRequests.start();
 			this.isLoading = true;
 			this.issue = null;
 
 			try {
 				const response = await this.load();
+
+				if (!isCurrent()) {
+					return;
+				}
+
 				this.sections = response.sections;
 				this.summary = response.summary;
 			} catch (error) {
-				this.issue = error;
+				if (isCurrent()) {
+					this.issue = error;
+				}
 			} finally {
-				this.isLoading = false;
+				if (isCurrent()) {
+					this.isLoading = false;
+				}
 			}
 		},
 		async request(endpoint, successMessage) {

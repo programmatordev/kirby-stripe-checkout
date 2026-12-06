@@ -28,15 +28,17 @@ for (const fails of [false, true]) {
 		});
 		const current = { id: "txcd_current", text: "Current classification" };
 		const field = {
+			value: "txcd_old",
 			catalogueReadable: true,
-			apiEndpoint: "/field",
-			hydrationRequestId: 0,
-			hydrating: false,
-			localCatalogue: { status: "ready" },
-			localSelected: null,
+			catalogue: { status: "ready" },
+			endpoint: "/field",
+			get apiEndpoint() {
+				return component.computed.apiEndpoint.call(this);
+			},
 			$api: { get: () => pendingResponse },
 			fallback: () => ({ id: "txcd_old", text: "Old fallback" })
 		};
+		Object.assign(field, component.data.call(field));
 		field.hydrate = value => component.methods.hydrate.call(field, value);
 		const hydration = field.hydrate("txcd_old");
 		component.watch.selected.call(field, current);

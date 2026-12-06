@@ -99,6 +99,7 @@
 <script>
 import { formatAmount } from "../money.js";
 import { importPreset, reconcile } from "../product-options.js";
+import { createRequestSequence } from "../request-sequence.js";
 import { resolveStableId, stableId } from "../synchronized-structure.js";
 
 const emptyValue = () => ({ options: [], variants: [] });
@@ -152,8 +153,8 @@ export default {
 			localValue: this.clone(this.value),
 			localStripePriceItems: {},
 			localTaxCodeItems: {},
-			stripePriceRequestIds: {},
-			taxCodeRequestIds: {},
+			stripePriceRequests: createRequestSequence(),
+			taxCodeRequests: createRequestSequence(),
 			variantPage: 1,
 			variantPageSize: 10
 		};
@@ -687,12 +688,7 @@ export default {
 				return;
 			}
 
-			const requestIds = {};
-
-			for (const id of selected) {
-				requestIds[id] = (this.stripePriceRequestIds[id] ?? 0) + 1;
-				this.stripePriceRequestIds[id] = requestIds[id];
-			}
+			const requests = selected.map(id => ({ id, isCurrent: this.stripePriceRequests.start(id) }));
 
 			try {
 				const response = await this.$api.get(`${this.endpoints.field}/prices`, {
@@ -700,9 +696,9 @@ export default {
 					view: "selected"
 				});
 
-				for (const id of selected) {
+				for (const { id, isCurrent } of requests) {
 					// Per-ID freshness also permits concurrent reads of other table pages.
-					if (requestIds[id] !== this.stripePriceRequestIds[id]) {
+					if (!isCurrent()) {
 						continue;
 					}
 
@@ -735,12 +731,7 @@ export default {
 				return;
 			}
 
-			const requestIds = {};
-
-			for (const id of selected) {
-				requestIds[id] = (this.taxCodeRequestIds[id] ?? 0) + 1;
-				this.taxCodeRequestIds[id] = requestIds[id];
-			}
+			const requests = selected.map(id => ({ id, isCurrent: this.taxCodeRequests.start(id) }));
 
 			try {
 				const response = await this.$api.get(`${this.endpoints.field}/tax-codes`, {
@@ -748,9 +739,9 @@ export default {
 					view: "selected"
 				});
 
-				for (const id of selected) {
+				for (const { id, isCurrent } of requests) {
 					// An older batch must not replace refreshed requirement warnings.
-					if (requestIds[id] !== this.taxCodeRequestIds[id]) {
+					if (!isCurrent()) {
 						continue;
 					}
 
