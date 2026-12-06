@@ -36,8 +36,8 @@ use Throwable;
 final class CartViewFactory
 {
     /**
-     * The closure creates a fresh resolver for each presentation.
-     * Keeping one resolver here would retain user/language context across Cart operations.
+     * The closure creates a fresh resolver when the Cart operation has no resolver yet.
+     * Keeping one resolver here would retain user, language and Price facts across operations.
      *
      * @param Closure(): CheckoutResolver $checkoutResolverFactory
      */
@@ -46,7 +46,12 @@ final class CartViewFactory
         private readonly Closure $checkoutResolverFactory,
     ) {}
 
-    public function create(CartSnapshot $snapshot, CartMutator $mutator, bool $resolve = true): Cart
+    public function createCheckoutResolver(): CheckoutResolver
+    {
+        return ($this->checkoutResolverFactory)();
+    }
+
+    public function create(CartSnapshot $snapshot, CartMutator $mutator, bool $resolve = true, ?CheckoutResolver $checkoutResolver = null): Cart
     {
         if ($resolve === false) {
             return new Cart(
@@ -63,7 +68,6 @@ final class CartViewFactory
             );
         }
 
-        $resolver = null;
         $currency = null;
         $subtotal = null;
         $shippingQuote = null;
@@ -73,8 +77,8 @@ final class CartViewFactory
         $checkoutItems = [];
 
         try {
-            $resolver = ($this->checkoutResolverFactory)();
-            $currency = Currency::of($resolver->currency());
+            $checkoutResolver ??= $this->createCheckoutResolver();
+            $currency = Currency::of($checkoutResolver->currency());
             $subtotal = Money::zero($currency);
         } catch (Throwable $error) {
             $errors[] = $this->error($error);
@@ -87,15 +91,15 @@ final class CartViewFactory
             $itemErrors = [];
 
             try {
-                $resolver ??= ($this->checkoutResolverFactory)();
-                $product = $resolver->resolveProduct($entry->request());
+                $checkoutResolver ??= $this->createCheckoutResolver();
+                $product = $checkoutResolver->resolveProduct($entry->request());
 
                 // A saved selection may become unavailable, never a different product.
                 if (ProductRequestData::sameItem($entry->request(), $product->request()) === false) {
                     throw new InvalidProductException(ProductErrorCode::RESOLVER_CHANGED_REQUEST);
                 }
 
-                $checkoutItem = $resolver->checkoutLineItem($product);
+                $checkoutItem = $checkoutResolver->checkoutLineItem($product);
                 $itemPrice = $checkoutItem->price();
                 $itemSubtotal = $checkoutItem->subtotal();
                 $checkoutItems[] = $checkoutItem;
@@ -112,9 +116,9 @@ final class CartViewFactory
 
         $checkoutContext = null;
 
-        if ($snapshot->entries() !== [] && $errors === [] && $resolver !== null) {
+        if ($snapshot->entries() !== [] && $errors === [] && $checkoutResolver !== null) {
             try {
-                $checkoutContext = $resolver->checkoutContext(
+                $checkoutContext = $checkoutResolver->checkoutContext(
                     $checkoutItems,
                     CheckoutSource::Cart,
                 );
@@ -134,14 +138,14 @@ final class CartViewFactory
             } else {
                 if ($checkoutContext->shippableItems() !== []) {
                     $shippingCountryOptions = (new ShippingCountryOptions())->forCodes(
-                        $resolver->shippingCountryCodes(),
+                        $checkoutResolver->shippingCountryCodes(),
                     );
                 }
 
                 try {
-                    $shippingQuote = $resolver->resolveShippingQuote(
+                    $shippingQuote = $checkoutResolver->resolveShippingQuote(
                         $checkoutContext,
-                        $resolver->shippingContext($snapshot->shippingCountry()),
+                        $checkoutResolver->shippingContext($snapshot->shippingCountry()),
                     );
 
                     if ($shippingQuote?->status() === ShippingQuoteStatus::Unavailable) {

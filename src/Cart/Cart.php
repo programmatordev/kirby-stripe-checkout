@@ -13,6 +13,9 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutator;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartViewFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
+use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use Throwable;
 
@@ -46,16 +49,24 @@ final class Cart
     /** @param array<string, string> $options */
     public function add(string $reference, int $quantity = 1, array $options = []): self
     {
-        return $this->mutate(fn(): CartSnapshot => $this->mutator->add(ProductRequestData::parse([
-            'reference' => $reference,
-            'quantity' => $quantity,
-            'selectedOptions' => $options,
-        ])));
+        return $this->mutate(fn(ProductRequestNormalizer $requestNormalizer): CartSnapshot => $this->mutator->add(
+            request: ProductRequestData::parse([
+                'reference' => $reference,
+                'quantity' => $quantity,
+                'selectedOptions' => $options,
+            ]),
+            requestNormalizer: $requestNormalizer,
+        ));
     }
 
     public function update(string $itemId, int $quantity, ?string $revision = null): self
     {
-        return $this->mutate(fn(): CartSnapshot => $this->mutator->update($itemId, $quantity, $revision ?? $this->revision()));
+        return $this->mutate(fn(ProductRequestNormalizer $requestNormalizer): CartSnapshot => $this->mutator->update(
+            itemId: $itemId,
+            quantity: $quantity,
+            revision: $revision ?? $this->revision(),
+            requestNormalizer: $requestNormalizer,
+        ));
     }
 
     public function remove(string $itemId, ?string $revision = null): self
@@ -163,11 +174,21 @@ final class Cart
         return $this->errors;
     }
 
-    /** @param Closure(): CartSnapshot $operation */
+    /** @param Closure(ProductRequestNormalizer): CartSnapshot $operation */
     private function mutate(Closure $operation): self
     {
+        $checkoutResolver = null;
+        $requestNormalizer = new ProductRequestNormalizer(function (ProductRequest $request) use (&$checkoutResolver): Product {
+            // Create the resolver only when the write needs to validate a selection.
+            // The refreshed view can then reuse any Prices resolved during the write.
+            $checkoutResolver ??= $this->views->createCheckoutResolver();
+
+            return $checkoutResolver->cartProduct($request);
+        });
+
         try {
-            $next = $this->views->create($operation(), $this->mutator);
+            $snapshot = $operation($requestNormalizer);
+            $next = $this->views->create($snapshot, $this->mutator, checkoutResolver: $checkoutResolver);
         } catch (Throwable $error) {
             $current = $error instanceof CartMutationException ? $error->current() : null;
 

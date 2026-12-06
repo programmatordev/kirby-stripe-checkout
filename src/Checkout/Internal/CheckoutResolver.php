@@ -27,6 +27,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingZoneScope;
 use ProgrammatorDev\StripeCheckout\Shipping\StripeShippingCountryRegistry;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\PriceResolver;
+use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 
@@ -34,6 +35,9 @@ use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 final class CheckoutResolver
 {
     private ?ProductResolutionContext $context = null;
+
+    /** @var array<string, StripePrice>|null */
+    private ?array $stripePrices;
 
     /**
      * These closures construct dependencies on demand:
@@ -51,7 +55,11 @@ final class CheckoutResolver
         private readonly TaxCodeValidator $taxCodeValidator,
         private readonly ShippingQuotePipeline $shippingQuotes,
         private readonly bool $customShippingResolver,
-    ) {}
+        bool $reuseStripePrices = false,
+    ) {
+        // Only a Cart operation shares Price facts between selection validation and presentation.
+        $this->stripePrices = $reuseStripePrices ? [] : null;
+    }
 
     public function currency(): string
     {
@@ -97,7 +105,7 @@ final class CheckoutResolver
     {
         $productPrice = $product->price();
         $stripePrice = $productPrice instanceof StripePriceReference
-            ? ($this->stripePriceResolverFactory)()->resolve($productPrice, $this->currency())
+            ? $this->resolveStripePrice($productPrice)
             : null;
 
         return new CheckoutLineItem($product, $stripePrice);
@@ -107,11 +115,12 @@ final class CheckoutResolver
     public function cartProduct(ProductRequest $request): Product
     {
         $product = $this->resolveProduct($request);
+        $productPrice = $product->price();
 
-        if ($product->price() instanceof StripePriceReference) {
+        if ($productPrice instanceof StripePriceReference) {
             // Selection writes check eligibility, not presentation totals.
             // A cart must remain editable even when its resolved subtotal is unavailable.
-            ($this->stripePriceResolverFactory)()->resolve($product->price(), $this->currency());
+            $this->resolveStripePrice($productPrice);
         }
 
         return $product;
@@ -218,5 +227,23 @@ final class CheckoutResolver
     private function productContext(): ProductResolutionContext
     {
         return $this->context ??= ($this->productContextFactory)();
+    }
+
+    private function resolveStripePrice(StripePriceReference $reference): StripePrice
+    {
+        // The resolver keeps one currency and Stripe configuration for the operation, so the Price ID is sufficient as the key.
+        $priceId = $reference->priceId();
+
+        if (isset($this->stripePrices[$priceId])) {
+            return $this->stripePrices[$priceId];
+        }
+
+        $stripePrice = ($this->stripePriceResolverFactory)()->resolve($reference, $this->currency());
+
+        if ($this->stripePrices !== null) {
+            $this->stripePrices[$priceId] = $stripePrice;
+        }
+
+        return $stripePrice;
     }
 }

@@ -38,9 +38,9 @@ final class CartSelectionTest extends KirbyTestCase
         $plugin = new StripeCheckout($this->kirby);
         $requestNormalizer = new ProductRequestNormalizer($plugin->resolveProduct(...));
         $store = new InMemoryCartStore(new CartSnapshot(Uuid::generate(), 'initial-revision', [], 100, 100));
-        $cart = new CartMutator($store, $requestNormalizer, Uuid::generate(...));
-        $first = $cart->add(new ProductRequest($page->id(), 2));
-        $merged = $cart->add(new ProductRequest($page->uuid()->toString(), 3));
+        $cart = new CartMutator($store, Uuid::generate(...));
+        $first = $cart->add(new ProductRequest($page->id(), 2), $requestNormalizer);
+        $merged = $cart->add(new ProductRequest($page->uuid()->toString(), 3), $requestNormalizer);
         $products = $requestNormalizer->normalizeDirectInput([
             ['reference' => $page->id(), 'quantity' => 2],
             ['reference' => $page->uuid()->toString(), 'quantity' => 3],

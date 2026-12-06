@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Brick\Money\Money;
+use DateTimeImmutable;
 use Kirby\Cms\File;
 use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
@@ -17,11 +18,15 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\KirbySessionCartStore;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
+use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
@@ -710,24 +715,43 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame(300, $session->timeout());
     }
 
-    public function testStripePricesAreRetrievedFreshAndUnavailablePricesCannotBeAdded(): void
+    public function testStripePricesAreReusedWithinEachCartOperationAndRetrievedFreshForTheNext(): void
     {
         $this->restart(['programmatordev.stripe-checkout' => [
             'settings' => ['priceSource' => 'stripe'],
-            'stripe' => ['secretKey' => 'sk_test_cart_fixture'],
+            'stripe' => [
+                'secretKey' => 'sk_test_cart_fixture',
+                'webhookSecret' => 'whsec_test_cart_fixture',
+            ],
         ]]);
         $page = $this->product()->update(['stripePrice' => 'price_fixture']);
-        $amount = 2000;
-        $active = true;
-        $requests = 0;
+        $other = $this->kirby->site()->createChild([
+            'slug' => 'bag',
+            'template' => 'default',
+            'content' => [
+                'title' => 'Bag',
+                'stripePrice' => 'price_fixture',
+            ],
+        ])->changeStatus('unlisted');
+        $stripe = new class {
+            public int $amount = 2000;
+            public bool $active = true;
+            public int $requests = 0;
+        };
         $client = $this->createMock(ClientInterface::class);
-        $client->method('request')->willReturnCallback(static function () use (&$amount, &$active, &$requests): array {
-            $requests++;
+        $client->method('request')->willReturnCallback(static function (string $method, string $url) use ($stripe): array {
+            $priceId = match (parse_url($url, PHP_URL_PATH)) {
+                '/v1/prices/price_fixture' => 'price_fixture',
+                '/v1/prices/price_other' => 'price_other',
+                default => throw new RuntimeException('Unexpected Stripe request.'),
+            };
+            $unitAmount = $priceId === 'price_fixture' ? $stripe->amount : 1000;
+            $stripe->requests++;
 
             return [json_encode([
-                'id' => 'price_fixture', 'object' => 'price', 'active' => $active,
+                'id' => $priceId, 'object' => 'price', 'active' => $priceId === 'price_fixture' ? $stripe->active : true,
                 'billing_scheme' => 'per_unit', 'currency' => 'eur', 'type' => 'one_time',
-                'unit_amount' => $amount, 'unit_amount_decimal' => (string) $amount,
+                'unit_amount' => $unitAmount, 'unit_amount_decimal' => (string) $unitAmount,
                 'custom_unit_amount' => null, 'nickname' => null, 'recurring' => null,
                 'tax_behavior' => 'unspecified', 'tiers_mode' => null, 'transform_quantity' => null,
                 'product' => [
@@ -739,12 +763,57 @@ final class CartApiTest extends KirbyTestCase
         ApiRequestor::setHttpClient($client);
         $cart = $this->cart()->add($page->id(), 2);
         $this->assertSame('40.00', (string) $cart->subtotal()?->getAmount());
-        $amount = 2500;
-        $this->assertSame('50.00', (string) $this->cart()->subtotal()?->getAmount());
-        $this->assertSame($cart->revision(), $this->cart()->revision());
-        $active = false;
-        $this->assertNull($this->cart()->subtotal());
-        $this->assertTrue($this->cart()->hasErrors());
+        $this->assertSame(1, $stripe->requests);
+
+        $stripe->amount = 2500;
+        $cart->add($page->uuid()->toString());
+        $this->assertSame('75.00', (string) $cart->subtotal()?->getAmount());
+        $this->assertSame(2, $stripe->requests);
+
+        $cart->add($other->id());
+        $this->assertCount(2, $cart->items());
+        $this->assertSame('100.00', (string) $cart->subtotal()?->getAmount());
+        $this->assertSame(3, $stripe->requests);
+
+        $stripe->amount = 3000;
+        $freshCart = $this->cart();
+        $this->assertSame('120.00', (string) $freshCart->subtotal()?->getAmount());
+        $this->assertSame($cart->revision(), $freshCart->revision());
+        $this->assertSame(4, $stripe->requests);
+
+        $stripe->amount = 3500;
+        $cart->update($cart->items()[0]->id(), 4);
+        $this->assertSame('175.00', (string) $cart->subtotal()?->getAmount());
+        $this->assertSame(5, $stripe->requests);
+
+        $other->update(['stripePrice' => 'price_other']);
+        $this->assertSame('150.00', (string) $this->cart()->subtotal()?->getAmount());
+        $this->assertSame(7, $stripe->requests);
+
+        $submissionData = (new StripeCheckout($this->kirby))->checkout()->submissionData();
+        $stripe->active = false;
+        $stripe->requests = 0;
+
+        try {
+            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
+                input: new CheckoutSubmissionInput(
+                    checkoutSource: CheckoutSource::Cart,
+                    attemptToken: new AttemptToken($submissionData['attemptToken']),
+                    cartRevision: $submissionData['revision'] ?? null,
+                    items: [],
+                    shippingCountry: null,
+                ),
+                acceptedAt: new DateTimeImmutable(),
+            );
+            $this->fail('Checkout must reject a Price archived after the cart was displayed.');
+        } catch (InvalidProductException $error) {
+            $this->assertSame(ProductErrorCode::STRIPE_PRICE_INELIGIBLE, $error->errorCode());
+            $this->assertSame(1, $stripe->requests);
+        }
+
+        $unavailableCart = $this->cart();
+        $this->assertNull($unavailableCart->subtotal());
+        $this->assertTrue($unavailableCart->hasErrors());
 
         try {
             $cart->add($page->id());
@@ -753,9 +822,9 @@ final class CartApiTest extends KirbyTestCase
             $this->assertSame('cart.product_unavailable', $error->errorCode());
         }
 
-        $beforeClear = $requests;
+        $stripe->requests = 0;
         $cart->clear();
-        $this->assertSame($beforeClear, $requests);
+        $this->assertSame(0, $stripe->requests);
         $this->assertTrue($cart->isEmpty());
     }
 

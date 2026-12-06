@@ -35,7 +35,6 @@ final class CartMutator
      */
     public function __construct(
         private readonly CartStoreInterface $store,
-        private readonly ProductRequestNormalizer $requestNormalizer,
         private readonly Closure $newId,
         ?Closure $newRevision = null,
         ?Closure $clock = null,
@@ -44,17 +43,17 @@ final class CartMutator
         $this->clock = $clock ?? time(...);
     }
 
-    public function add(ProductRequest $request): CartSnapshot
+    public function add(ProductRequest $request, ProductRequestNormalizer $requestNormalizer): CartSnapshot
     {
         // Add is relative to the latest quantity, so it needs no caller revision.
-        return $this->store->mutate(function (CartSnapshot $current) use ($request): CartSnapshot {
+        return $this->store->mutate(function (CartSnapshot $current) use ($request, $requestNormalizer): CartSnapshot {
             // Resolve aliases before comparing so page IDs and UUIDs can merge into the same line when they identify the same product/options.
-            $request = $this->requestNormalizer->normalize($request);
+            $request = $requestNormalizer->normalize($request);
             $entries = $current->entries();
 
             foreach ($entries as $index => $entry) {
                 if (ProductRequestData::sameItem($entry->request(), $request)) {
-                    $entries[$index] = new CartEntry($entry->id(), $this->requestNormalizer->merge($entry->request(), $request));
+                    $entries[$index] = new CartEntry($entry->id(), $requestNormalizer->merge($entry->request(), $request));
 
                     return $this->changed($current, $entries, $current->shippingCountry());
                 }
@@ -70,9 +69,9 @@ final class CartMutator
         });
     }
 
-    public function update(string $itemId, int $quantity, string $revision): CartSnapshot
+    public function update(string $itemId, int $quantity, string $revision, ProductRequestNormalizer $requestNormalizer): CartSnapshot
     {
-        return $this->store->mutate(function (CartSnapshot $current) use ($itemId, $quantity, $revision): CartSnapshot {
+        return $this->store->mutate(function (CartSnapshot $current) use ($itemId, $quantity, $revision, $requestNormalizer): CartSnapshot {
             $this->requireRevision($current, $revision);
 
             if ($quantity < 1) {
@@ -84,7 +83,7 @@ final class CartMutator
             $entry = $entries[$index];
             // Even an unchanged quantity must still pass current product rules;
             // a successful no-op then preserves the original snapshot/revision.
-            $request = $this->requestNormalizer->withQuantity($entry->request(), $quantity);
+            $request = $requestNormalizer->withQuantity($entry->request(), $quantity);
 
             if ($quantity === $entry->request()->quantity()) {
                 return $current;

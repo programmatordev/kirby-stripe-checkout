@@ -30,7 +30,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutUrlBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CompletedCheckoutCartClearer;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DisputeRetriever;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\IncompleteOrderRecovery;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\RefundRetriever;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestContextFactory;
@@ -60,10 +59,8 @@ use ProgrammatorDev\StripeCheckout\Product\Internal\KirbyPageLocator;
 use ProgrammatorDev\StripeCheckout\Product\Internal\KirbyPageProductResolver;
 use ProgrammatorDev\StripeCheckout\Product\Internal\ProductOptionsFactory;
 use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
-use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolverInterface;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
@@ -125,7 +122,7 @@ final class RuntimeFactory
             checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
             cartClearer: $this->createCompletedCheckoutCartClearer(
                 $cartStore,
-                $this->createCartMutator($cartStore),
+                new CartMutator($cartStore, Uuid::generate(...)),
                 $attemptStore,
             ),
             attemptStore: $attemptStore,
@@ -189,7 +186,7 @@ final class RuntimeFactory
         }
 
         $store = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
-        $mutator = $this->createCartMutator($store);
+        $mutator = new CartMutator($store, Uuid::generate(...));
         $snapshot = $this->createCompletedCheckoutCartClearer(
             $store,
             $mutator,
@@ -202,16 +199,9 @@ final class RuntimeFactory
     /** Browser-return cleanup uses the same guarded mutation without depending on current cart enablement. */
     public function cartMutator(): CartMutator
     {
-        return $this->createCartMutator(new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...)));
-    }
+        $store = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
 
-    private function createCartMutator(KirbySessionCartStore $cartStore): CartMutator
-    {
-        $requestNormalizer = new ProductRequestNormalizer(
-            fn(ProductRequest $request): Product => (new self($this->kirby))->checkoutResolver()->cartProduct($request),
-        );
-
-        return new CartMutator($cartStore, $requestNormalizer, Uuid::generate(...));
+        return new CartMutator($store, Uuid::generate(...));
     }
 
     private function createCompletedCheckoutCartClearer(
@@ -330,12 +320,12 @@ final class RuntimeFactory
         return new CartViewFactory(
             kirby: $this->kirby,
             // A retained Cart can survive login/logout and language changes in the same request.
-            // Capture current inputs for each new presentation.
-            checkoutResolverFactory: fn(): CheckoutResolver => (new self($this->kirby))->checkoutResolver(),
+            // Capture current inputs and create a fresh Price lookup for each Cart operation.
+            checkoutResolverFactory: fn(): CheckoutResolver => (new self($this->kirby))->checkoutResolver(reuseStripePrices: true),
         );
     }
 
-    public function checkoutResolver(): CheckoutResolver
+    public function checkoutResolver(bool $reuseStripePrices = false): CheckoutResolver
     {
         return new CheckoutResolver(
             settings: $this->settings(),
@@ -345,6 +335,7 @@ final class RuntimeFactory
             taxCodeValidator: $this->taxCodeValidator(),
             shippingQuotes: new ShippingQuotePipeline($this->kirby, $this->shippingResolver()),
             customShippingResolver: $this->shipping()->resolver() !== null,
+            reuseStripePrices: $reuseStripePrices,
         );
     }
 

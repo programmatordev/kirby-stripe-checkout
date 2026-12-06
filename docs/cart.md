@@ -166,7 +166,7 @@ These are the item's chosen values, not every option available on the product. A
 
 ### Resolution and errors
 
-The cart stores only product references, quantities, and option IDs—not prices or product details. Each fresh read resolves current products and prices. Stripe-source products use fresh, validated Stripe Prices rather than treating the Panel catalogue cache as authority.
+The cart stores only product references, quantities, and option IDs—not prices or product details. Each fresh read resolves current products and prices. Stripe-source products use fresh, validated Stripe Prices rather than treating the Panel catalogue cache as authority. A cart read or update reuses a successfully resolved Price within that operation.
 
 An item that becomes unavailable stays visible with `hasErrors()` and `errors()`, and can still be removed. Each CartError has a stable `code()`, translated `message()`, and optional `itemId()`. Cart-level `errors()` includes line errors too. Messages can be customized using [translation overrides](translations.md). `hasErrors()` does not guarantee whether a later Checkout attempt will succeed.
 

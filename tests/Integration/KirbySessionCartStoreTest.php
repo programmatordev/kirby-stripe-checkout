@@ -33,8 +33,9 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
         $secondSession = $this->sessions()->get($token);
         $second = new KirbySessionCartStore($secondSession, Uuid::generate(...));
         $this->assertSame($initial->revision(), $second->read()->revision());
-        $this->mutator($first)->add(new ProductRequest('shirt', 2));
-        $merged = $this->mutator($second)->add(new ProductRequest('shirt', 3));
+        $requestNormalizer = $this->requestNormalizer();
+        $this->mutator($first)->add(new ProductRequest('shirt', 2), $requestNormalizer);
+        $merged = $this->mutator($second)->add(new ProductRequest('shirt', 3), $requestNormalizer);
         $this->assertSame(5, $merged->entries()[0]->request()->quantity());
         $this->assertSame($merged->revision(), $first->read()->revision());
         $this->assertSame($initial->id(), $merged->id());
@@ -110,8 +111,9 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
     {
         $store = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
         $mutator = $this->mutator($store);
-        $first = $mutator->add(new ProductRequest('shirt'));
-        $second = $mutator->add(new ProductRequest('shirt'));
+        $requestNormalizer = $this->requestNormalizer();
+        $first = $mutator->add(new ProductRequest('shirt'), $requestNormalizer);
+        $second = $mutator->add(new ProductRequest('shirt'), $requestNormalizer);
         $withShippingCountry = $mutator->updateShippingCountry('PT', $second->revision());
         $this->assertSame($withShippingCountry->revision(), $mutator->clearIfMatches($first->id(), $first->revision())->revision());
         $this->assertSame($withShippingCountry->revision(), $mutator->clearIfMatches('other-cart', $withShippingCountry->revision())->revision());
@@ -127,7 +129,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
         $secondSession = $this->sessions()->create();
         $first = new KirbySessionCartStore($firstSession, Uuid::generate(...));
         $second = new KirbySessionCartStore($secondSession, Uuid::generate(...));
-        $this->mutator($first)->add(new ProductRequest('shirt'));
+        $this->mutator($first)->add(new ProductRequest('shirt'), $this->requestNormalizer());
         $this->assertSame([], $second->read()->entries());
         $this->assertNotSame($first->read()->id(), $second->read()->id());
         $firstSession->destroy();
@@ -212,7 +214,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
     {
         $session = $this->sessions()->create(['expiryTime' => time() + 2, 'renewable' => false]);
         $store = new KirbySessionCartStore($session, Uuid::generate(...));
-        $old = $this->mutator($store)->add(new ProductRequest('shirt'));
+        $old = $this->mutator($store)->add(new ProductRequest('shirt'), $this->requestNormalizer());
         $cookie = 'stripe_cart_expiry_test';
         $token = $session->token();
         $this->assertNotNull($token);
@@ -243,11 +245,16 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
 
     private function mutator(KirbySessionCartStore $store): CartMutator
     {
-        return new CartMutator($store, new ProductRequestNormalizer(static fn(ProductRequest $request): Product => new Product(
+        return new CartMutator($store, Uuid::generate(...));
+    }
+
+    private function requestNormalizer(): ProductRequestNormalizer
+    {
+        return new ProductRequestNormalizer(static fn(ProductRequest $request): Product => new Product(
             $request,
             'Shirt',
             false,
             new StripePriceReference('price_fixture'),
-        )), Uuid::generate(...));
+        ));
     }
 }
