@@ -34,11 +34,11 @@ The bundled development site maps Stripe credentials from DDEV environment varia
 ddev restart
 ```
 
-The local file is ignored by Git and the complete `.ddev` and `site` directories are excluded from the Composer package. `KIRBY_STRIPE_CHECKOUT_SECRET_KEY` is sufficient for the Stripe Price catalogue, resolver, and explicit API-level Checkout Session checks. Rendering embedded Checkout also needs the publishable key; [signed webhook checks](docs/webhooks.md) need the signing secret. Browser Checkout integration is not yet complete.
+The local file is ignored by Git and the complete `.ddev` and `site` directories are excluded from the Composer package. Use `KIRBY_STRIPE_CHECKOUT_SECRET_KEY` for Stripe Price and API-level Session checks. The [browser Checkout fixtures](#browser-checkout) also require `KIRBY_STRIPE_CHECKOUT_WEBHOOK_SECRET`. Set it to the signing secret for the endpoint or Stripe CLI listener used for [signed webhook checks](docs/webhooks.md). Embedded Checkout also needs `KIRBY_STRIPE_CHECKOUT_PUBLISHABLE_KEY` from the same test environment.
 
 Authenticate the operating-system Stripe CLI separately with `stripe login` when a check needs test resources or webhook forwarding. Never run repository checks against live-mode credentials or make Stripe-assisted checks part of the default offline suite.
 
-For a Session check, verify the account and test-mode credentials first, tag the created Sessions, and expire them afterward. Include physical, mixed, digital-only, free-shipping, and inclusive/exclusive-tax cases when checking shipping. Retrieve the expanded selected Shipping Rate and tax allocations after changing options in Checkout; successful Session creation alone does not verify the final shipping amounts. Do not change account registrations or catalogue resources unless that check specifically requires and authorizes it.
+For an API-level Session check, verify the account and test-mode credentials first, tag the created Sessions, and expire any that remain open afterward. Include physical, mixed, digital-only, free-shipping, and inclusive/exclusive-tax cases when checking shipping. Retrieve the expanded selected Shipping Rate and tax allocations after changing options in Checkout; successful Session creation alone does not verify the final shipping amounts. Do not change account registrations or catalogue resources unless that check specifically requires and authorizes it.
 
 ## Checks
 
@@ -115,13 +115,24 @@ The DDEV `kirby` command boots `index.site.php` before handing control to Kirby 
 
 ### Cart checks
 
-The home page and Products page show the catalogue. Product pages have option selectors, a live selected price and add-to-cart forms. The shared storefront keeps one cart on every page: a sticky sidebar on desktop and a collapsible panel above the content on smaller screens. Its update/remove/clear controls use the real plugin routes and the project-owned HTML renderer in `site/config/config.php`. These templates, snippets and their small JavaScript examples are excluded from the Composer package. The Test pages menu keeps hosted/embedded and return-page previews available without pretending to submit Checkout or create orders.
+The home page and Products page show the catalogue. Product pages have option selectors, a live selected price and add-to-cart forms. The shared storefront keeps one cart on every page: a sticky sidebar on desktop and a collapsible panel above the content on smaller screens. Its update/remove/clear controls use the real plugin routes and the project-owned HTML renderer in `site/config/config.php`. These templates, snippets and their small JavaScript examples are excluded from the Composer package.
 
 Use the EN/PT links to switch the current product's language. Product content, options, amounts and plugin errors follow the active language; the development storefront's own interface copy is intentionally English. Product details and a Panel edit link are tucked into a disclosure on each product. Missing product images have an explicit placeholder; configured Kirby images are displayed on cards, the product page and cart items.
 
 For offline manual checks, use Kirby as the price source with EUR configured and the committed physical/digital/option fixtures. Test adding twice, changing quantity, selecting another variant, removing and clearing. The option product includes an unavailable Digital/English combination; it must disable Add to cart. Different option combinations must appear as separate cart lines. Open two tabs and confirm that a stale update reports a conflict with the current cart rather than overwriting it. The Refresh cart control reads the latest state without replaying a write. Controls are temporarily locked while a request is pending. Check both desktop and phone widths, including a long cart's scroll area. Switch to `/pt/cart` to verify the same selections and translated errors. An incognito browser should have an independent cart.
 
 `tests/Integration/CartRoutesTest.php` covers route/PHP parity, native CSRF, strict bodies, language routing, session isolation/login/logout, protected fields, revision conflicts, Stripe failures through offline fakes, JSON/HTML negotiation and rendering failures after writes. Stripe-source manual checks use fresh Stripe Price lookups and therefore require explicit test-account access; they are not part of offline curl verification.
+
+### Browser Checkout
+
+These fixtures create Stripe test Sessions and local Orders. Set the test credentials above, then open the plugin's **Settings** tab. For the bundled Kirby-priced products, choose **Managed in Kirby**, set **Store currency** to EUR, and select **No** for **Products require shipping by default**. Use the digital product for a basic purchase. For physical products, configure a shipping zone and select a country it covers.
+
+- **Hosted.** Set **Checkout location** to **Stripe-hosted page**. Use **Checkout with JavaScript** and **Checkout without JavaScript** from the cart or the **Direct Checkout** form on a product page. Both go directly to Stripe. The JavaScript form receives the redirect URL in JSON, and the native form follows the server redirect. You can try both with JavaScript enabled.
+- **Embedded.** Set **Checkout location** to **Embedded on this site**. With items in the cart, choose **Open Embedded Checkout** in the cart or open **Embedded Checkout** from **Test pages**. For a direct purchase, choose **Open Embedded Checkout** in the product form. Stripe mounts on the Kirby page after the checkout request succeeds.
+
+To see return details, set **After completed Checkout** to **Checkout success** and **After leaving hosted Checkout** to **Checkout cancelled** while in hosted mode. Completed embedded Sessions also use the saved success page. In embedded mode, set **After an incomplete embedded Checkout** to **Embedded Checkout return** to test an open or expired Session returning to the site.
+
+Follow the return in the same browser and on the same host to see the one-time result. Opening the result pages directly from **Test pages** shows their empty state. A completed cart checkout clears the cart if it stayed unchanged, while direct checkout leaves the cart intact. For payment verification, check the reconciled Order and use signed webhooks to test later payment updates. See the [Checkout guide](docs/checkout.md#browser-returns) for return behavior and embedded resume.
 
 ### Fixture content
 
