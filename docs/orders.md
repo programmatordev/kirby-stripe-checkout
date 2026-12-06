@@ -43,6 +43,8 @@ tabs:
 
 You can also replace the blueprint. This changes presentation, not protection: UUID, order number, states, totals, provider references, timestamps and snapshots remain plugin-owned. Changing the slug, template, status, title or parent, duplicating an order, and ordinary deletion are blocked, including for admins. Keep the plugin's Page models registered.
 
+When customizing the lifecycle deliveries table, use the bundled `orderViewLifecycleDeliveries` field. It shows delivery history and payload availability. The replay payload is kept in order storage for hook retries.
+
 Custom fields use normal Kirby updates, validation and `page.update:before`/`page.update:after` hooks:
 
 Here, custom fields means developer-added order fields such as internal notes—not Stripe Checkout's collected custom fields, which remain in the protected `customFields` snapshot.

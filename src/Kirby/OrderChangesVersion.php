@@ -5,12 +5,11 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Kirby\Cms\Language;
-use Kirby\Content\Version;
 use Kirby\Toolkit\BlockCollectionAccess;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 
 /** @internal Native editing version with live, read-only order facts. */
-final class OrderChangesVersion extends Version
+final class OrderChangesVersion extends OrderVersion
 {
     /** @return array<string, string>|null */
     #[BlockCollectionAccess]

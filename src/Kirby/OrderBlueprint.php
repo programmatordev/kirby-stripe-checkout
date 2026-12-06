@@ -129,7 +129,6 @@ final class OrderBlueprint
             'initiatingLineItems' => self::initiatingLineItemsField(),
             'stripeShippingRateIds' => ['type' => 'tags'],
             'events' => self::eventsField(),
-            'lifecycleDeliveries' => self::lifecycleDeliveriesField(),
             default => [
                 'type' => in_array($handle, OrderSchema::SNAPSHOTS, true) ? 'textarea' : 'text',
             ],
@@ -290,6 +289,7 @@ final class OrderBlueprint
             ],
             'orderItems' => self::orderItemsField(),
             'orderDiscounts' => self::orderDiscountsField(),
+            'lifecycleDeliveries' => self::lifecycleDeliveriesField(),
             'taxBreakdown' => self::taxBreakdownField(),
             'checkoutCustomFields' => self::checkoutCustomFieldsField(),
             'customerSummary' => self::customerSummaryField(),
@@ -488,8 +488,8 @@ final class OrderBlueprint
             OrderPagePanel::handle('checkoutAttemptRetryUntil') => 'retryUntil',
             OrderPagePanel::handle('checkoutAttemptGuestReference') => 'guestReference',
             OrderPagePanel::handle('checkoutSessionRequest') => 'sessionRequest',
+            OrderPagePanel::handle('lifecycleDeliveries') => 'lifecycleDeliveries',
             'events' => 'events',
-            'lifecycleDeliveries' => 'lifecycleDeliveries',
             default => null,
         };
 
@@ -737,10 +737,10 @@ final class OrderBlueprint
 
         $processingHistory = self::headline('processingHistory');
         $fields[$processingHistory] = self::fieldAtWidth($processingHistory, '1/1');
+        $fields['events'] = self::fieldAtWidth('events', '1/1');
 
-        foreach (['events', 'lifecycleDeliveries'] as $handle) {
-            $fields[$handle] = self::fieldAtWidth($handle, '1/1');
-        }
+        $lifecycleDeliveries = OrderPagePanel::handle('lifecycleDeliveries');
+        $fields[$lifecycleDeliveries] = self::fieldAtWidth($lifecycleDeliveries, '1/1');
 
         return $fields;
     }

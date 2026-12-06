@@ -54,11 +54,11 @@ final class OrderPage extends ProtectedOrderPage
 
     public function version(VersionId|string|null $versionId = null): Version
     {
-        $version = parent::version($versionId);
+        $id = VersionId::from($versionId ?? 'latest');
 
-        return $version->id()->is('changes')
-            ? new OrderChangesVersion($this, $version->id())
-            : $version;
+        return $id->is('changes')
+            ? new OrderChangesVersion($this, $id)
+            : new OrderVersion($this, $id);
     }
 
     /**

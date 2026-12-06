@@ -111,6 +111,37 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertNull($api->order('page://missing'));
     }
 
+    public function testNativePageApiKeepsLifecycleReplayPayloadPrivate(): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            options: ['api.allowImpersonation' => true],
+            roles: [[
+                'name' => 'reader',
+                'permissions' => ['programmatordev.stripe-checkout' => [
+                    'orders.read' => true,
+                ]],
+            ]],
+            users: [[
+                'id' => 'reader',
+                'email' => 'reader@example.test',
+                'role' => 'reader',
+            ]],
+        );
+        $this->kirby = $this->environment->app();
+        $page = $this->createOrder();
+        $this->assertNotEmpty($page->version('latest')->read('default')['lifecycledeliveries'] ?? null);
+
+        // A separate request loads the newly created draft from disk.
+        $kirby = $this->kirby->clone();
+        $kirby->impersonate('reader');
+        /** @var array{data: array{id: string, content: array<string, mixed>}} $response */
+        $response = $kirby->api()->call('pages/' . str_replace('/', '+', $page->id()), 'GET');
+
+        $this->assertSame($page->id(), $response['data']['id']);
+        $this->assertArrayNotHasKey('lifecycledeliveries', $response['data']['content']);
+    }
+
     public function testPanelProjectionExposesNestedOrderFactsWithoutChangingContent(): void
     {
         $page = $this->createOrder(createdAt: new DateTimeImmutable('2026-01-01T12:00:00Z'));
@@ -125,17 +156,27 @@ final class OrderPageStoreTest extends KirbyTestCase
         $expectedDeliveryExpiresAt = OrderData::date($storedDelivery['expiresAt'] ?? null)
             ->setTimezone($applicationTimezone)
             ->format('d M Y H:i:s');
+
+        Changes::save($page, ['note' => 'Pending note']);
         $versions = $page->panel()->versions();
+
         $requestHandle = strtolower(OrderPagePanel::handle('checkoutSessionRequest'));
         $tokenHandle = strtolower(OrderPagePanel::handle('checkoutAttemptTokenHash'));
         $retryUntilHandle = strtolower(OrderPagePanel::handle('checkoutAttemptRetryUntil'));
         $sourceHandle = strtolower(OrderPagePanel::handle('checkoutAttemptSource'));
         $uiModeHandle = strtolower(OrderPagePanel::handle('checkoutAttemptUiMode'));
         $orderItemsHandle = strtolower(OrderPagePanel::handle('orderItems'));
+        $lifecycleDeliveriesHandle = strtolower(OrderPagePanel::handle('lifecycleDeliveries'));
+        $expectedNotes = [
+            'latest' => null,
+            'changes' => 'Pending note',
+        ];
 
-        foreach (['latest', 'changes'] as $version) {
+        foreach ($expectedNotes as $version => $expectedNote) {
             $values = $versions[$version] ?? null;
             $this->assertIsArray($values);
+            $this->assertSame($expectedNote, $values['note'] ?? null);
+            $this->assertArrayNotHasKey('lifecycledeliveries', $values);
             $this->assertSame($page->title()->value(), $values['title'] ?? null);
             $this->assertNotEmpty($values[$tokenHandle] ?? null);
             $this->assertSame('02 Jan 2026 11:00:00', $values[$retryUntilHandle] ?? null);
@@ -164,7 +205,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->assertSame(1600.0, $initiatingLineItem['providerprice'] ?? null);
             $this->assertSame('€32.00', $initiatingLineItem['subtotal'] ?? null);
             $this->assertSame(3200.0, $initiatingLineItem['providersubtotal'] ?? null);
-            $deliveries = $values['lifecycledeliveries'] ?? null;
+            $deliveries = $values[$lifecycleDeliveriesHandle] ?? null;
             $this->assertIsArray($deliveries);
             $this->assertCount(1, $deliveries);
             $delivery = $deliveries[0] ?? null;
@@ -177,6 +218,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->assertSame($expectedDeliveryExpiresAt, $delivery['expiresat'] ?? null);
             $this->assertTrue($delivery['payloadretained'] ?? false);
             $this->assertSame('', $delivery['nextactiontype'] ?? null);
+            $this->assertArrayNotHasKey('event', $delivery);
             $this->assertArrayNotHasKey('payload', $delivery);
             $this->assertArrayNotHasKey('ordersnapshot', $delivery);
             $this->assertArrayNotHasKey('nextaction', $delivery);
@@ -185,6 +227,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $content = $page->content('default')->toArray();
         $this->assertArrayNotHasKey($requestHandle, $content);
         $this->assertArrayNotHasKey($tokenHandle, $content);
+        $this->assertArrayNotHasKey($lifecycleDeliveriesHandle, $content);
     }
 
     public function testPanelPresentsSelectedOptionsAsOperatorTags(): void

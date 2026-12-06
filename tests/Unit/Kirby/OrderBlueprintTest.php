@@ -396,7 +396,7 @@ final class OrderBlueprintTest extends TestCase
         $technical = self::map($tabs['technical'] ?? null);
         $fields = self::tabFields($technical);
         $this->assertSame('structure', self::map($fields['events'] ?? null)['type'] ?? null);
-        $lifecycleDeliveries = self::map($fields['lifecycleDeliveries'] ?? null);
+        $lifecycleDeliveries = self::map($fields[OrderPagePanel::handle('lifecycleDeliveries')] ?? null);
         $this->assertSame('structure', $lifecycleDeliveries['type'] ?? null);
         $deliveryFields = self::map($lifecycleDeliveries['fields'] ?? null);
         $this->assertSame('toggle', self::map($deliveryFields['payloadRetained'] ?? null)['type'] ?? null);

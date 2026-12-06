@@ -549,7 +549,7 @@ final class OrderPagePanel extends Page
                 moneyFormatter: $moneyFormatter,
             ),
             'events' => self::technicalEvents($order['events'] ?? null, $panelLocale),
-            'lifecycleDeliveries' => self::lifecycleDeliveries($order['lifecycleDeliveries'] ?? null, $panelLocale),
+            self::handle('lifecycleDeliveries') => self::lifecycleDeliveries($order['lifecycleDeliveries'] ?? null, $panelLocale),
         ];
 
         foreach (self::CHECKOUT_ATTEMPT_FIELDS as $field) {
