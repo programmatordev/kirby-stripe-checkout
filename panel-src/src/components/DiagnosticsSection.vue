@@ -73,7 +73,8 @@ export default {
 
 			try {
 				this.requestingEndpoint = endpoint;
-				await this.$api.post(endpoint);
+				// Kirby registers catalogue refreshes as area requests under the Panel URL.
+				await this.$panel.post(endpoint);
 				await this.fetch();
 				this.$panel.notification.success(successMessage);
 			} catch (error) {

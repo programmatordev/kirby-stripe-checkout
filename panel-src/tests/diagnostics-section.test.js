@@ -65,20 +65,18 @@ test("failed diagnostic loads expose the issue and leave the loading state", asy
 	assert.equal(section.isLoading, false);
 });
 
-test("diagnostic requests reload the section and report success", async () => {
+test("diagnostic Panel requests reload the section and report success", async () => {
 	const deferredRequest = deferred();
 	const postedEndpoints = [];
 	const successMessages = [];
 	let fetches = 0;
 	const section = {
 		requestingEndpoint: null,
-		$api: {
+		$panel: {
 			post(endpoint) {
 				postedEndpoints.push(endpoint);
 				return deferredRequest.promise;
-			}
-		},
-		$panel: {
+			},
 			notification: {
 				success(message) {
 					successMessages.push(message);
@@ -116,12 +114,11 @@ test("failed diagnostic requests report the error and restore the actions", asyn
 	let successes = 0;
 	const section = {
 		requestingEndpoint: null,
-		$api: {
-			async post() {
-				throw error;
-			}
-		},
 		$panel: {
+			async post(endpoint) {
+				assert.equal(endpoint, "stripe-checkout/diagnostics/tax-codes/refresh");
+				throw error;
+			},
 			error(reportedError) {
 				reportedErrors.push(reportedError);
 			},
@@ -138,7 +135,7 @@ test("failed diagnostic requests report the error and restore the actions", asyn
 
 	await diagnostics.methods.request.call(
 		section,
-		"stripe-checkout/diagnostics/prices/refresh",
+		"stripe-checkout/diagnostics/tax-codes/refresh",
 		"Refreshed"
 	);
 
