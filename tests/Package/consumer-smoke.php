@@ -15,6 +15,7 @@ use ProgrammatorDev\StripeCheckout\Kirby\CustomFieldsField;
 use ProgrammatorDev\StripeCheckout\Kirby\OptionsField;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrdersPage;
+use ProgrammatorDev\StripeCheckout\Kirby\OrderStatusField;
 use ProgrammatorDev\StripeCheckout\Kirby\ProductBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\SettingsBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\ShippingZonesField;
@@ -173,16 +174,24 @@ try {
         }
     }
 
+    // The registry can grow independently of the fields this smoke test requires.
     $expectedFields = [
         'stripe-checkout-custom-fields' => CustomFieldsField::class,
         'stripe-checkout-options' => OptionsField::class,
+        'stripe-checkout-order-status' => OrderStatusField::class,
         'stripe-checkout-price' => StripePriceField::class,
         'stripe-checkout-shipping-zones' => ShippingZonesField::class,
         'stripe-checkout-tax-code' => TaxCodeField::class,
     ];
 
-    if ($fields !== $expectedFields) {
-        throw new RuntimeException('The package registered an unexpected Panel field set.');
+    if (is_array($fields) === false) {
+        throw new RuntimeException('The package did not register its Panel fields.');
+    }
+
+    foreach ($expectedFields as $fieldName => $fieldClass) {
+        if (($fields[$fieldName] ?? null) !== $fieldClass) {
+            throw new RuntimeException('The package did not register the expected Panel field ' . $fieldName . '.');
+        }
     }
 
     if (

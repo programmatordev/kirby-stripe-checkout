@@ -34,12 +34,12 @@ runtime_roots=(
   blueprints
   config
   docs
+  snippets
   src
   translations
 )
 
-# Every tracked runtime file must be packaged.
-# New classes and documentation are covered automatically without extending a second filename allowlist.
+# An export-ignore rule can omit a tracked runtime file and still pass the allowlist below.
 while IFS= read -r runtime_file; do
   if grep -Fxq "$runtime_file" "$archive_files"; then
     continue
@@ -49,7 +49,7 @@ while IFS= read -r runtime_file; do
   exit 1
 done < <(git -C "$repository_root" ls-files -- "${runtime_roots[@]}")
 
-allowed='^(LICENSE|README\.md|composer\.json|index\.(css|js|php)|blueprints(/.*)?|config(/.*)?|docs(/.*)?|src(/.*)?|translations(/.*)?)$'
+allowed='^(LICENSE|README\.md|composer\.json|index\.(css|js|php)|blueprints(/.*)?|config(/.*)?|docs(/.*)?|snippets(/.*)?|src(/.*)?|translations(/.*)?)$'
 unexpected="$(grep -Ev "$allowed" "$archive_files" || true)"
 
 if [[ -n "$unexpected" ]]; then
