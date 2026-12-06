@@ -42,8 +42,7 @@ final readonly class IncompleteOrderRecovery
         ?SessionDiscoveryProgress $progress = null,
     ): ?SessionDiscoveryProgress {
         // A webhook may have repaired the association between pages; recheck current eligibility before resuming.
-        $orderPage = $this->orders->order($pageUuid) ?? throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
-        $data = $this->orders->data($orderPage);
+        $data = $this->orders->orderData($pageUuid) ?? throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
 
         if ($this->retentionPolicy->needsSessionDiscovery($data, $checkedAt) === false) {
             return null;

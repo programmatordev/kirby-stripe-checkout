@@ -151,8 +151,7 @@ final class CheckoutSessionReconciler
     public function reconcileRefund(RefundCorrelation $correlation): OrderPage
     {
         try {
-            $page = $this->orders->order($correlation->pageUuid) ?? throw new OrderDataException();
-            $data = $this->orders->data($page);
+            $data = $this->orders->orderData($correlation->pageUuid) ?? throw new OrderDataException();
             $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
 
             if (($checkoutAttempt['credentialMode'] ?? null) !== $this->credentialMode->value) {
@@ -193,8 +192,7 @@ final class CheckoutSessionReconciler
     public function reconcileDispute(DisputeCorrelation $correlation): OrderPage
     {
         try {
-            $page = $this->orders->order($correlation->pageUuid) ?? throw new OrderDataException();
-            $data = $this->orders->data($page);
+            $data = $this->orders->orderData($correlation->pageUuid) ?? throw new OrderDataException();
             $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
 
             if (($checkoutAttempt['credentialMode'] ?? null) !== $this->credentialMode->value) {

@@ -176,13 +176,13 @@ final readonly class CheckoutSubmissionFactory
         $nonBlockingOrderPageUuids = [];
 
         foreach ($this->attemptStore->acceptedOrderPageUuidsForCart($cart, $checkedAt) as $pageUuid) {
-            $page = $this->orderPageStore->order($pageUuid);
+            $data = $this->orderPageStore->orderData($pageUuid);
 
-            if ($page === null) {
+            if ($data === null) {
                 continue;
             }
 
-            $checkoutStatus = CheckoutStatus::from(OrderData::string($this->orderPageStore->data($page)['checkoutStatus']));
+            $checkoutStatus = CheckoutStatus::from(OrderData::string($data['checkoutStatus']));
 
             if (in_array($checkoutStatus, [CheckoutStatus::CreationFailed, CheckoutStatus::Expired], true)) {
                 $nonBlockingOrderPageUuids[] = $pageUuid;

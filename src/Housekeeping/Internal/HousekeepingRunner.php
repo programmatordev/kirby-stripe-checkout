@@ -154,13 +154,11 @@ final readonly class HousekeepingRunner
         HousekeepingState $state,
         int &$recoveredOrders,
     ): HousekeepingState {
-        $orderPage = $this->orders->order($pageUuid);
+        $data = $this->orders->orderData($pageUuid);
 
-        if ($orderPage === null) {
+        if ($data === null) {
             return $state->withoutProgressForOrder($pageUuid);
         }
-
-        $data = $this->orders->data($orderPage);
 
         if ($this->retentionPolicy->needsCheckoutRecovery($data, $checkedAt) === false) {
             return $state->withoutProgressForOrder($pageUuid);
@@ -183,13 +181,14 @@ final readonly class HousekeepingRunner
             $this->checkoutSessionReconciler->reconcile($pageUuid, $sessionId);
         }
 
-        $recoveredPage = $this->orders->order($pageUuid);
+        // A successful recovery attempt can leave the order unresolved.
+        // Count recovery from the current saved order.
+        $recoveredData = $this->orders->orderData($pageUuid);
 
-        if ($recoveredPage === null) {
+        if ($recoveredData === null) {
             return $state->withoutProgressForOrder($pageUuid);
         }
 
-        $recoveredData = $this->orders->data($recoveredPage);
         $associationRecovered = $sessionId === null && isset($recoveredData['stripeCheckoutSessionId']);
         $knownSessionResolved = $sessionId !== null && $this->retentionPolicy->needsCheckoutRecovery($recoveredData, $checkedAt) === false;
 

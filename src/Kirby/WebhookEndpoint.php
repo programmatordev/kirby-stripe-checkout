@@ -151,14 +151,13 @@ final class WebhookEndpoint
         $pageUuid = is_string($pageUuid) ? $pageUuid : null;
 
         try {
-            $page = $pageUuid === null ? null : $this->orders->order($pageUuid);
+            $data = $pageUuid === null ? null : $this->orders->orderData($pageUuid);
 
-            if ($page === null) {
+            if ($data === null) {
                 return $this->failure($event, $pageUuid, self::HTTP_INTERNAL_SERVER_ERROR);
             }
 
             if ($type === Event::PAYMENT_INTENT_REQUIRES_ACTION) {
-                $data = $this->orders->data($page);
                 $sessionId = $data['stripeCheckoutSessionId'] ?? null;
 
                 // An early action needs the saved Session backlink, not completion or a pending-payment transition.
@@ -273,13 +272,12 @@ final class WebhookEndpoint
     private function isEventProcessed(Event $event, ?string $pageUuid): bool
     {
         try {
-            $page = $pageUuid === null ? null : $this->orders->order($pageUuid);
+            $data = $pageUuid === null ? null : $this->orders->orderData($pageUuid);
 
-            if ($page === null) {
+            if ($data === null) {
                 return false;
             }
 
-            $data = $this->orders->data($page);
             $attempt = OrderData::map($data['checkoutAttempt']);
             $mode = CredentialMode::from(OrderData::string($attempt['credentialMode']));
             $type = $event->toArray()['type'] ?? null;

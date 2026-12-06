@@ -70,13 +70,12 @@ final class CheckoutProviderReturnEndpoint
             $sessionId = OrderData::nonEmptyString($sessionId);
             $runtime = new RuntimeFactory($this->kirby);
             $orderPageStore = $runtime->orderPageStore();
-            $page = $orderPageStore->order($pageUuid);
+            $orderData = $orderPageStore->orderData($pageUuid);
 
-            if ($page === null) {
+            if ($orderData === null) {
                 return $this->redirect($fallbackUrl);
             }
 
-            $orderData = $orderPageStore->data($page);
             $checkoutAttempt = OrderData::map($orderData['checkoutAttempt']);
 
             if (UiMode::from(OrderData::string($checkoutAttempt['uiMode'])) !== $this->uiMode) {
@@ -141,7 +140,7 @@ final class CheckoutProviderReturnEndpoint
                 paymentIntentId: $paymentIntentId,
                 nextAction: $nextAction,
             );
-        } catch (InvalidArgumentException|OrderDataException|OrderQueryException|OrderStorageException) {
+        } catch (InvalidArgumentException|OrderDataException|OrderQueryException) {
             return $this->redirect($fallbackUrl);
         }
     }

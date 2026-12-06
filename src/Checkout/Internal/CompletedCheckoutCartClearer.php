@@ -42,13 +42,11 @@ final readonly class CompletedCheckoutCartClearer
 
         foreach ($pageUuids as $pageUuid) {
             try {
-                $page = $this->orderPageStore->order($pageUuid);
+                $orderData = $this->orderPageStore->orderData($pageUuid);
 
-                if ($page === null) {
+                if ($orderData === null) {
                     continue;
                 }
-
-                $orderData = $this->orderPageStore->data($page);
 
                 // Reconciliation has already made the local Order authoritative; ordinary Cart access never queries Stripe.
                 if (CheckoutStatus::from(OrderData::string($orderData['checkoutStatus'])) !== CheckoutStatus::Complete) {

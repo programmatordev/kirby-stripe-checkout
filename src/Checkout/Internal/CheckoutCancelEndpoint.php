@@ -12,7 +12,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
-use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use Throwable;
@@ -40,13 +39,12 @@ final class CheckoutCancelEndpoint
             $runtime = new RuntimeFactory($this->kirby);
             $urlBuilder = new CheckoutUrlBuilder($this->kirby);
             $orderPageStore = $runtime->orderPageStore();
-            $page = $orderPageStore->order($pageUuid);
+            $orderData = $orderPageStore->orderData($pageUuid);
 
-            if ($page === null) {
+            if ($orderData === null) {
                 return $this->redirect($fallbackUrl);
             }
 
-            $orderData = $orderPageStore->data($page);
             $checkoutAttempt = OrderData::map($orderData['checkoutAttempt']);
 
             if (UiMode::from(OrderData::string($checkoutAttempt['uiMode'])) !== UiMode::Hosted) {
@@ -95,7 +93,7 @@ final class CheckoutCancelEndpoint
             }
 
             return $this->redirect($destinationUrl);
-        } catch (InvalidArgumentException|OrderDataException|OrderQueryException|OrderStorageException) {
+        } catch (InvalidArgumentException|OrderDataException|OrderQueryException) {
             // Cancellation is navigation only. Invalid or unavailable local state falls back without exposing Order facts.
             return $this->redirect($fallbackUrl);
         }

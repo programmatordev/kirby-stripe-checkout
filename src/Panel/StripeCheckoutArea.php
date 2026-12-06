@@ -23,7 +23,6 @@ use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
-use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
@@ -653,14 +652,12 @@ final class StripeCheckoutArea
         try {
             $pageUuid = OrderData::pageUuid($orderId);
             $store = new OrderPageStore($kirby);
-            $order = $store->order($pageUuid);
+            $data = $store->orderData($pageUuid);
 
-            if ($order === null) {
+            if ($data === null) {
                 return [];
             }
-
-            $data = $store->data($order);
-        } catch (OrderDataException|OrderQueryException|OrderStorageException) {
+        } catch (OrderDataException|OrderQueryException) {
             return [];
         }
 
@@ -690,14 +687,10 @@ final class StripeCheckoutArea
         try {
             $pageUuid = OrderData::pageUuid($orderId);
             $store = new OrderPageStore($kirby);
-            $order = $store->order($pageUuid);
+            $data = $store->orderData($pageUuid);
 
-            if ($order === null) {
-                return false;
-            }
-
-            return isset($store->data($order)['stripeCheckoutSessionId']);
-        } catch (OrderDataException|OrderQueryException|OrderStorageException) {
+            return isset($data['stripeCheckoutSessionId']);
+        } catch (OrderDataException|OrderQueryException) {
             return false;
         }
     }
@@ -715,17 +708,17 @@ final class StripeCheckoutArea
         try {
             $pageUuid = OrderData::pageUuid($orderId);
             $store = new OrderPageStore($kirby);
-            $order = $store->order($pageUuid);
+            $data = $store->orderData($pageUuid);
 
-            if ($order === null) {
+            if ($data === null) {
                 return false;
             }
 
             return RetentionPolicy::isManuallyEligible(
-                data: $store->data($order),
+                data: $data,
                 now: new DateTimeImmutable(),
             );
-        } catch (OrderDataException|OrderQueryException|OrderStorageException) {
+        } catch (OrderDataException|OrderQueryException) {
             // Never expose a destructive confirmation when the current Order cannot be safely revalidated.
             return false;
         }
