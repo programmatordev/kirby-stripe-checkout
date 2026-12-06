@@ -84,9 +84,9 @@ final class DiagnosticsSection
     public static function response(App $kirby): array
     {
         $report = (new LocalDiagnostics($kirby))->report();
-        $remoteReport = (new RuntimeFactory($kirby))->diagnosticReportStore()->read();
-        // Reuse this fact so the action builders do not resolve the same configuration independently.
-        $isStripeServerConfigured = self::isStripeServerConfigured($kirby);
+        $runtime = new RuntimeFactory($kirby);
+        $remoteReport = $runtime->diagnosticReportStore()->read();
+        $isStripeServerConfigured = $runtime->configurationReport()->configuration()?->stripe()->hasSecretKey() ?? false;
         $attentionItems = [];
         $groups = [
             'operations' => [],
@@ -264,14 +264,6 @@ final class DiagnosticsSection
             DiagnosticStatus::Warning => 'notice',
             default => 'info',
         };
-    }
-
-    private static function isStripeServerConfigured(App $kirby): bool
-    {
-        $report = (new RuntimeFactory($kirby))->configurationReport();
-
-        return $report->isValid()
-            && $report->configurationOrFail()->stripe()->hasSecretKey();
     }
 
     private static function localGroup(DiagnosticCheck $check): string

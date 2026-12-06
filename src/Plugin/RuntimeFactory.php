@@ -491,11 +491,17 @@ final class RuntimeFactory
         );
     }
 
-    /** Reading a cached report must not require valid current credentials or construct a Stripe client. */
+    /** Resolves the cached report's scope without constructing a Stripe client. */
     public function diagnosticReportStore(): DiagnosticReportStore
     {
+        $stripe = $this->configurationReport()->configuration()?->stripe();
+        $scope = $stripe?->hasSecretKey() === true
+            ? $stripe->secretKeyFingerprint('diagnostics:' . WebhookRoutes::url($this->kirby))
+            : null;
+
         return new DiagnosticReportStore(
-            $this->kirby->cache('programmatordev.stripe-checkout.diagnostics'),
+            cache: $this->kirby->cache('programmatordev.stripe-checkout.diagnostics'),
+            scope: $scope,
         );
     }
 

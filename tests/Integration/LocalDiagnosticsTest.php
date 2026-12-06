@@ -98,6 +98,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
     public function testRendersTheLatestSanitizedRemoteReportWithoutRunningIt(): void
     {
+        $this->configureRemoteDiagnostics();
         $report = new DiagnosticReport(
             checkedAt: new DateTimeImmutable('2026-11-15T12:00:00Z'),
             checks: [new DiagnosticCheck(
@@ -129,6 +130,44 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             'Ready',
             $summary['Stripe account']['label'],
         );
+    }
+
+    public function testDoesNotShowRemoteReadinessForAnotherStripeConfiguration(): void
+    {
+        $this->configureRemoteDiagnostics();
+        $report = new DiagnosticReport(
+            checkedAt: new DateTimeImmutable('2026-11-15T12:00:00Z'),
+            checks: [
+                new DiagnosticCheck(
+                    code: 'stripeAccount',
+                    status: DiagnosticStatus::Pass,
+                    messageKey: 'stripeAccount.ready',
+                ),
+                new DiagnosticCheck(
+                    code: 'stripeWebhook',
+                    status: DiagnosticStatus::Pass,
+                    messageKey: 'stripeWebhook.ready',
+                ),
+            ],
+        );
+        (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($report);
+        $summary = array_column(DiagnosticsSection::response($this->kirby)['summary']['reports'], 'label', 'value');
+        $this->assertSame('Ready', $summary['Stripe account']);
+        $this->assertSame('Ready', $summary['Webhooks']);
+
+        $configurationChanges = [
+            'live mode' => ['options' => ['programmatordev.stripe-checkout.stripe.secretKey' => 'sk_live_local_diagnostics']],
+            'another credential in test mode' => ['options' => ['programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_rotated_diagnostics']],
+            'missing credential' => ['options' => ['programmatordev.stripe-checkout.stripe.secretKey' => null]],
+            'another webhook URL' => ['urls' => ['index' => 'https://other-kirby-store.test']],
+        ];
+
+        foreach ($configurationChanges as $scenario => $changes) {
+            $kirby = $this->kirby->clone($changes);
+            $summary = array_column(DiagnosticsSection::response($kirby)['summary']['reports'], 'label', 'value');
+            $this->assertSame('Not checked', $summary['Stripe account'], $scenario);
+            $this->assertSame('Not checked', $summary['Webhooks'], $scenario);
+        }
     }
 
     public function testPresentsTheLatestSuccessfulRunsConsistently(): void
@@ -163,6 +202,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
     public function testPreservesAStableRemoteFailureCodeWithoutATranslation(): void
     {
+        $this->configureRemoteDiagnostics();
         $report = new DiagnosticReport(
             checkedAt: new DateTimeImmutable('2026-11-15T12:00:00Z'),
             checks: [new DiagnosticCheck(
@@ -199,6 +239,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
     public function testPresentsCompactWebhookWarningWithConfigurationAction(): void
     {
+        $this->configureRemoteDiagnostics();
         $url = 'https://kirby-stripe-checkout.test/stripe-checkout/webhook';
         $report = new DiagnosticReport(
             checkedAt: new DateTimeImmutable('2026-11-15T12:00:00Z'),
@@ -686,6 +727,17 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
         $this->assertSame(DiagnosticStatus::Fail, $checks['orders']->status());
         $this->assertSame('1', $checks['orders']->context()['count']);
+    }
+
+    private function configureRemoteDiagnostics(): void
+    {
+        $this->kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_local_diagnostics',
+            'programmatordev.stripe-checkout.stripe.webhookSecret' => 'whsec_local_diagnostics',
+            // Kirby's default prefix varies with the site URL. Keep the same entry to exercise the plugin's scope check.
+            'cache.programmatordev.stripe-checkout.diagnostics' => ['prefix' => 'local-diagnostics-test'],
+        ]]);
+        $this->kirby->impersonate('kirby');
     }
 
     /** @return array<string, DiagnosticCheck> */

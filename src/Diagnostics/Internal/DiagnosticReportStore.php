@@ -8,19 +8,30 @@ use Kirby\Cache\Cache;
 use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticReport;
 use Throwable;
 
-/** @internal Caches only the latest sanitized explicit remote report. */
+/** @internal Caches the latest sanitized remote report with its configuration fingerprint. */
 final readonly class DiagnosticReportStore
 {
     private const KEY = 'latest';
 
-    public function __construct(private Cache $cache) {}
+    public function __construct(
+        private Cache $cache,
+        private ?string $scope,
+    ) {}
 
     public function read(): ?DiagnosticReport
     {
-        try {
-            $report = $this->cache->get(self::KEY);
+        if ($this->scope === null) {
+            return null;
+        }
 
-            return $report === null ? null : DiagnosticReport::fromArray($report);
+        try {
+            $cached = $this->cache->get(self::KEY);
+
+            if (is_array($cached) === false || ($cached['scope'] ?? null) !== $this->scope) {
+                return null;
+            }
+
+            return DiagnosticReport::fromArray($cached['report'] ?? null);
         } catch (Throwable) {
             // Cached diagnostics are replaceable; an unreadable value is equivalent to no previous run.
             return null;
@@ -29,8 +40,15 @@ final readonly class DiagnosticReportStore
 
     public function write(DiagnosticReport $report): void
     {
+        if ($this->scope === null) {
+            return;
+        }
+
         try {
-            $this->cache->set(self::KEY, $report->toArray());
+            $this->cache->set(self::KEY, [
+                'scope' => $this->scope,
+                'report' => $report->toArray(),
+            ]);
         } catch (Throwable) {
             // A replaceable cached copy must not turn a completed diagnostic run into a failure.
         }

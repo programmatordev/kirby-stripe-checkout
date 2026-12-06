@@ -21,6 +21,7 @@ use Stripe\Util\ApiVersion;
 final class RemoteDiagnosticsTest extends KirbyTestCase
 {
     private const WEBHOOK_URL = 'https://kirby-stripe-checkout.test/stripe-checkout/webhook';
+    private const REPORT_SCOPE = 'remote-diagnostics-test';
 
     public function testCachesASanitizedPassingReportForOneWildcardEndpoint(): void
     {
@@ -228,8 +229,11 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
     public function testTreatsAnInvalidCachedReportAsMissing(): void
     {
         $cache = new MemoryCache();
-        $cache->set('latest', ['status' => 'pass']);
-        $store = new DiagnosticReportStore($cache);
+        $cache->set('latest', [
+            'scope' => self::REPORT_SCOPE,
+            'report' => ['status' => 'pass'],
+        ]);
+        $store = new DiagnosticReportStore(cache: $cache, scope: self::REPORT_SCOPE);
 
         $this->assertNull($store->read());
     }
@@ -238,7 +242,7 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
     {
         $diagnostics = new RemoteDiagnostics(
             gateway: new FakeDiagnosticsGateway(),
-            store: new DiagnosticReportStore(new NullCache()),
+            store: new DiagnosticReportStore(cache: new NullCache(), scope: self::REPORT_SCOPE),
             configuredMode: CredentialMode::Test,
             canonicalWebhookUrl: self::WEBHOOK_URL,
         );
@@ -264,7 +268,7 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
         };
         $diagnostics = new RemoteDiagnostics(
             gateway: new FakeDiagnosticsGateway(),
-            store: new DiagnosticReportStore($cache),
+            store: new DiagnosticReportStore(cache: $cache, scope: self::REPORT_SCOPE),
             configuredMode: CredentialMode::Test,
             canonicalWebhookUrl: self::WEBHOOK_URL,
         );
@@ -280,7 +284,8 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
         return new RemoteDiagnostics(
             gateway: $gateway,
             store: new DiagnosticReportStore(
-                $this->kirby->cache('programmatordev.stripe-checkout.diagnostics'),
+                cache: $this->kirby->cache('programmatordev.stripe-checkout.diagnostics'),
+                scope: self::REPORT_SCOPE,
             ),
             configuredMode: $configuredMode,
             canonicalWebhookUrl: self::WEBHOOK_URL,
