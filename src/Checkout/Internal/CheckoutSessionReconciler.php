@@ -45,13 +45,12 @@ final class CheckoutSessionReconciler
     public function syncOrder(string $pageUuid): ReconciliationResult
     {
         try {
-            $page = $this->orders->order($pageUuid);
+            $data = $this->orders->orderData($pageUuid);
 
-            if ($page === null) {
+            if ($data === null) {
                 return ReconciliationResult::failed(PersistenceErrorCode::ORDER_UNAVAILABLE);
             }
 
-            $data = $this->orders->data($page);
             $sessionId = $data['stripeCheckoutSessionId'] ?? null;
 
             if ($sessionId === null) {

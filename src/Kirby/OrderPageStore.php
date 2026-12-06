@@ -243,6 +243,30 @@ final class OrderPageStore
     /** @phpstan-impure Reads the current order inventory, which concurrent writers can change. */
     public function order(string $uuid): ?OrderPage
     {
+        $page = $this->findOrderPage($uuid);
+
+        if ($page === null) {
+            return null;
+        }
+
+        return $this->readOrderData($page) !== null ? $page : null;
+    }
+
+    /**
+     * Returns null for a missing or invalid order. Inventory failures still throw.
+     *
+     * @return array<string, mixed>|null
+     * @phpstan-impure Reads the current order inventory, which concurrent writers can change.
+     */
+    public function orderData(string $uuid): ?array
+    {
+        $page = $this->findOrderPage($uuid);
+
+        return $page !== null ? $this->readOrderData($page) : null;
+    }
+
+    private function findOrderPage(string $uuid): ?OrderPage
+    {
         try {
             OrderData::uuid($uuid);
             $slug = OrderData::text((new Uri($uuid))->host());
@@ -256,19 +280,19 @@ final class OrderPageStore
             // Keep lookups inside the owned container instead of resolving arbitrary site-wide Pages.
             $page = $this->container()?->drafts()->find($slug);
 
-            if ($page instanceof Page === false) {
-                return null;
-            }
-
-            try {
-                $this->data($page);
-            } catch (OrderStorageException) {
-                return null;
-            }
-
             return $page instanceof OrderPage ? $page : null;
         } catch (OrderStorageException) {
             throw new OrderQueryException();
+        }
+    }
+
+    /** @return array<string, mixed>|null */
+    private function readOrderData(OrderPage $page): ?array
+    {
+        try {
+            return $this->data($page);
+        } catch (OrderStorageException) {
+            return null;
         }
     }
 

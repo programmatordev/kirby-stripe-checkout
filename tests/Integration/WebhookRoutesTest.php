@@ -220,6 +220,20 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertArrayNotHasKey('events', $this->data());
     }
 
+    public function testManualReconciliationRejectsCorruptOrderBeforeProviderReads(): void
+    {
+        $reconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
+        $pageUuid = $this->order->pageUuid();
+        $page = $reconciler->reconcile($pageUuid, 'cs_webhook');
+        $page->version('latest')->update(['subtotal' => 'incorrect'], 'default');
+        $this->provider->requests = [];
+
+        $result = $reconciler->syncOrder($pageUuid);
+
+        $this->assertSame(PersistenceErrorCode::ORDER_UNAVAILABLE, $result->errorCode());
+        $this->assertSame([], $this->provider->requests);
+    }
+
     #[DataProvider('manualFinancialFamilies')]
     public function testManualLateFinancialReadFailureCannotCommitAPartialRefresh(string $family): void
     {
