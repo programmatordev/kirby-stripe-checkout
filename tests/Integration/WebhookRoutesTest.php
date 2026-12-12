@@ -42,6 +42,8 @@ use ProgrammatorDev\StripeCheckout\Test\Support\Stripe\WebhookCheckoutClient;
 use ReflectionProperty;
 use RuntimeException;
 use Stripe\ApiRequestor;
+use Stripe\Checkout\Session;
+use Stripe\Event;
 use Stripe\WebhookSignature;
 
 final class WebhookRoutesTest extends KirbyTestCase
@@ -662,6 +664,32 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertSame('processed', $this->entries('events')[0]['status']);
         $this->assertCount(2, $this->provider->requests);
         $this->assertNull($this->kirby->session()->token());
+    }
+
+    public function testProcessesCheckoutExpiryWithoutAPaymentIntent(): void
+    {
+        $this->provider->session['status'] = Session::STATUS_OPEN;
+        $this->provider->session['payment_status'] = Session::PAYMENT_STATUS_UNPAID;
+        $this->provider->session['payment_intent'] = null;
+        (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()
+            ->reconcile($this->order->pageUuid(), 'cs_webhook');
+        $this->assertSame('open', $this->data()['checkoutStatus']);
+
+        $this->provider->session['status'] = Session::STATUS_EXPIRED;
+        $this->assertResponse($this->send($this->event(Event::CHECKOUT_SESSION_EXPIRED)), 204);
+
+        $order = $this->data();
+        $this->assertSame('expired', $order['checkoutStatus']);
+        $this->assertSame('unpaid', $order['paymentStatus']);
+        $this->assertNull($order['stripePaymentIntentId'] ?? null);
+        $events = $this->entries('events');
+        $this->assertSame(['evt_checkout'], array_column($events, 'id'));
+        $this->assertSame(['processed'], array_column($events, 'status'));
+        $this->assertSame(
+            ['session.created', 'checkout.expired'],
+            array_map(static fn(LifecycleEvent $event): string => $event->type()->value, $this->delivered),
+        );
+        $this->assertSame('evt_checkout', $this->delivered[1]->triggerId());
     }
 
     public function testRedeliveryAfterALostSuccessfulResponseDoesNotRepeatEffects(): void

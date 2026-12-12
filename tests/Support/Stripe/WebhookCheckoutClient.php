@@ -136,7 +136,8 @@ final class WebhookCheckoutClient implements ClientInterface
         }
 
         if ($path === $sessionPath) {
-            $body = [...$this->session, 'payment_intent' => $this->paymentIntent];
+            // Preserve an explicit null when the session has no PaymentIntent.
+            $body = $this->session + ['payment_intent' => $this->paymentIntent];
         } elseif ($path === $sessionPath . '/line_items') {
             $body = [
                 'object' => 'list',
