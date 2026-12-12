@@ -55,7 +55,7 @@ $settings = $site->stripeCheckout()->settings();
     <div class="store-layout <?= $cart === null ? 'without-cart' : '' ?>">
         <main id="content" tabindex="-1"><?= $slots->content() ?></main>
         <?php if ($cart !== null): ?>
-            <aside id="cart" class="cart-sidebar" aria-label="Shopping cart">
+            <aside id="cart" class="cart-sidebar" aria-label="Shopping cart" data-cart-sidebar>
                 <?php snippet('cart', ['cart' => $cart, 'site' => $site]) ?>
                 <?php // Keep the live region outside the replaced fragment so announcements remain reliable.?>
                 <div class="cart-feedback">

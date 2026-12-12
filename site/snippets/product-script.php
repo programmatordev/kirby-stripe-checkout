@@ -1,6 +1,6 @@
 <script>
     (() => {
-        const product = document.currentScript.closest('.product-detail');
+        const product = document.currentScript.closest('[data-product-detail]');
         const forms = [...product.querySelectorAll('[data-product-selection]')];
 
         const updateVariantPresentation = form => {

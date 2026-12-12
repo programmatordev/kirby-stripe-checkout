@@ -1,7 +1,7 @@
 <script>
     (() => {
         // Development storefront only: keep the plugin's HTML renderer authoritative.
-        const sidebar = document.querySelector('#cart');
+        const sidebar = document.querySelector('[data-cart-sidebar]');
         const feedback = sidebar.querySelector('[data-cart-feedback]');
         const refresh = sidebar.querySelector('[data-cart-refresh]');
         const mobile = window.matchMedia('(max-width: 60rem)');
@@ -18,8 +18,31 @@
             });
         });
 
+        const readCartView = async response => {
+            if (!response.headers.get('Content-Type')?.includes('text/html')) {
+                throw new Error('No cart fragment');
+            }
+
+            const template = document.createElement('template');
+            template.innerHTML = await response.text();
+            const view = template.content.querySelector('[data-cart-view]');
+            if (!view) throw new Error('No cart fragment');
+
+            return view;
+        };
+
+        const readPageCart = async () => {
+            try {
+                const response = await fetch(window.location.href, { cache: 'no-store' });
+                return response.ok ? await readCartView(response) : null;
+            } catch {
+                return null;
+            }
+        };
+
         const request = async (form = null, submitter = null) => {
-            if (busy) return;
+            // Hosted Checkout owns its fieldset until its request finishes.
+            if (busy || sidebar.querySelector('[data-hosted-checkout][aria-busy="true"]')) return;
             const previous = cartView();
             const method = form?.dataset.cartMethod ?? 'GET';
             const successMessage = form?.dataset.cartSuccess;
@@ -30,7 +53,10 @@
             const restoreCartFocus = previous.contains(active);
             const action = form?.action;
             // Lock all controls while pending, preserving already-unavailable variants.
-            const fieldsets = [...document.querySelectorAll('[data-cart-method] fieldset')];
+            const fieldsets = [
+                ...document.querySelectorAll('[data-cart-method] fieldset'),
+                ...sidebar.querySelectorAll('[data-hosted-checkout] fieldset'),
+            ];
             const disabled = fieldsets.map(fieldset => fieldset.disabled);
             busy = true;
             fieldsets.forEach(fieldset => { fieldset.disabled = true; });
@@ -48,14 +74,24 @@
                 if (response.status === 204) {
                     response = await fetch(previous.dataset.cartUrl, { headers: { Accept: 'text/html' } });
                 }
-                const html = await response.text();
-                if (!response.headers.get('Content-Type')?.includes('text/html')) {
-                    throw new Error('No cart fragment');
+                let next = await readCartView(response);
+
+                if (next.hasAttribute('data-cart-needs-checkout-page')) {
+                    // A page GET binds the hosted form to this page. Use its cart too so the form and visible items share a revision.
+                    const pageCart = await readPageCart();
+
+                    // If the page could not be read, use the cart endpoint's result with its refresh hint.
+                    if (pageCart) {
+                        const operationError = next.querySelector('[data-cart-operation-error]');
+                        if (operationError) pageCart.querySelector('[data-cart-content]').prepend(operationError);
+
+                        // The page URL can still carry a result from a previous checkout submission.
+                        const checkoutError = pageCart.querySelector('[data-checkout-error]');
+                        if (checkoutError) checkoutError.hidden = true;
+
+                        next = pageCart;
+                    }
                 }
-                const template = document.createElement('template');
-                template.innerHTML = html;
-                const next = template.content.querySelector('[data-cart-view]');
-                if (!next) throw new Error('No cart fragment');
 
                 next.open = previous.open || method === 'POST' || !response.ok;
                 // Replace error fragments too: a 409 carries the current cart and fresh revision inputs, but must never trigger a write retry.

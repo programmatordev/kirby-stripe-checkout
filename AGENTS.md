@@ -16,6 +16,7 @@
 - Composer is the supported installation path. The root plugin bootstrap is canonical; the development-site loader must load it rather than duplicate it.
 - Prefix plugin-owned HTTP and Panel request routes with `stripe-checkout`. Prefer resource-oriented paths that identify the target resource in the URL, and use an explicit action suffix for commands, such as `stripe-checkout/orders/{orderId}/sync`.
 - Follow Kirby's documented Panel design system. Compose custom interfaces from Kirby components, patterns, states, tokens, and accessibility behavior whenever possible.
+- Use dedicated `data-*` attributes for JavaScript behavior hooks and keep styling classes independent. Use semantic HTML selectors when the behavior depends on the element's native role.
 - Make Panel configuration understandable to non-developers. When PHP configuration overrides a Panel value, show that the value is locked and explain its source.
 - Write Panel labels for shop operators: prefer concrete outcomes over implementation terminology. Use field help for non-obvious effects, prerequisites and lifecycle distinctions, and use an info field only when guidance applies to a whole group rather than one control.
 - Support multi-language Kirby sites deliberately. Persist stable identifiers independently from translated labels, and retain the language needed for customer-facing flows.

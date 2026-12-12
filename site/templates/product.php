@@ -69,7 +69,7 @@ snippet('layout', ['title' => $page->title(), 'cart' => $cart], slots: true);
 ?>
 <?php slot('content') ?>
     <a class="back-link" href="<?= esc($site->find('products')?->url(), 'attr') ?>">← All products</a>
-    <article class="product-detail">
+    <article class="product-detail" data-product-detail>
         <div class="product-media">
             <div class="product-visual <?= $page->requiresShipping()->toBool() ? 'physical' : 'digital' ?>">
                 <?php if ($image = $images->first()): ?>

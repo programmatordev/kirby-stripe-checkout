@@ -16,8 +16,11 @@ $checkoutBootstrap = null;
 $embeddedCheckoutPage = null;
 $shippingQuote = $cart?->shippingQuote();
 $shippingCountryOptions = $cart?->shippingCountryOptions() ?? [];
+$hasHostedCheckout = $cart !== null && $cart->isEmpty() === false && $settings->uiMode() === UiMode::Hosted;
+// The Cart endpoint cannot bind a hosted form to the page where the shopper is browsing.
+$needsCheckoutPage = $hasHostedCheckout && isset($context);
 
-if ($cart !== null && $cart->isEmpty() === false && $settings->uiMode() === UiMode::Hosted) {
+if ($hasHostedCheckout && $needsCheckoutPage === false) {
     try {
         $checkoutBootstrap = $stripeCheckout->checkout(CheckoutSource::Cart);
     } catch (ConfigurationException) {
@@ -27,15 +30,15 @@ if ($cart !== null && $cart->isEmpty() === false && $settings->uiMode() === UiMo
     $embeddedCheckoutPage = $site->find('checkout-embedded');
 }
 ?>
-<details class="cart-panel" data-cart-view data-cart-url="<?= esc($endpoint, 'attr') ?>" open>
+<details class="cart-panel" data-cart-view data-cart-url="<?= esc($endpoint, 'attr') ?>" <?= $needsCheckoutPage ? 'data-cart-needs-checkout-page' : '' ?> open>
     <summary>
         <span class="cart-title">Your cart</span>
         <span class="cart-count"><?= $cart?->totalQuantity() ?? '–' ?></span>
         <span class="cart-chevron" aria-hidden="true">⌄</span>
     </summary>
-    <div class="cart-content">
+    <div class="cart-content" data-cart-content>
         <?php if ($error !== null): ?>
-            <p class="notice error" role="alert"><?= esc($error->message()) ?></p>
+            <p class="notice error" role="alert" data-cart-operation-error><?= esc($error->message()) ?></p>
         <?php endif ?>
         <?php if ($cart === null): ?>
             <p class="notice">The cart is unavailable. Refresh the cart or check the store configuration.</p>
@@ -151,6 +154,8 @@ if ($cart !== null && $cart->isEmpty() === false && $settings->uiMode() === UiMo
                     <?php else: ?>
                         <a class="button cart-checkout" href="<?= esc($embeddedCheckoutPage->url(), 'attr') ?>">Open Embedded Checkout</a>
                     <?php endif ?>
+                <?php elseif ($needsCheckoutPage): ?>
+                    <p class="cart-note">Refresh the cart to make Checkout available.</p>
                 <?php elseif ($checkoutBootstrap === null): ?>
                     <p class="notice error" role="alert">Checkout is unavailable. Check the store configuration and Stripe credentials.</p>
                 <?php else: ?>
