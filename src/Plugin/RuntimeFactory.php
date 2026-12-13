@@ -48,6 +48,7 @@ use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingRunner;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingStateStore;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\OrderReferenceSelector;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\ShippingCountryOptions;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\WebhookRoutes;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderNumberFormatter;
@@ -106,6 +107,15 @@ final class RuntimeFactory
         return $this->configurationReport()
             ->configurationOrFail()
             ->settings();
+    }
+
+    /** @return array<string, string> */
+    public function shippingCountryOptions(): array
+    {
+        return (new ShippingCountryOptions($this->kirby))->forCheckout(
+            shippingZones: $this->settings()->shippingZones(),
+            customShippingResolver: $this->shipping()->resolver() !== null,
+        );
     }
 
     public function checkoutBootstrapFactory(): CheckoutBootstrapFactory
@@ -334,6 +344,7 @@ final class RuntimeFactory
             stripePriceResolverFactory: $this->stripePriceResolver(...),
             taxCodeValidator: $this->taxCodeValidator(),
             shippingQuotes: new ShippingQuotePipeline($this->kirby, $this->shippingResolver()),
+            shippingCountryOptions: new ShippingCountryOptions($this->kirby),
             customShippingResolver: $this->shipping()->resolver() !== null,
             reuseStripePrices: $reuseStripePrices,
         );
@@ -404,7 +415,7 @@ final class RuntimeFactory
         }
 
         $resolver = new ConfigurationResolver(
-            languageCode: $this->kirby->language()?->code(),
+            languageCode: $this->kirby->languageCode(),
         );
 
         try {
@@ -549,7 +560,7 @@ final class RuntimeFactory
         return new ProductResolutionContext(
             site: $this->kirby->site(),
             user: $this->kirby->user(),
-            languageCode: $this->kirby->language()?->code(),
+            languageCode: $this->kirby->languageCode(),
             locale: (new LocaleResolver($this->kirby))->resolve(),
             priceSource: $settings->priceSource(),
             settings: $settings,

@@ -67,7 +67,7 @@ final readonly class CheckoutSubmissionFactory
         $context = BrowserAttemptContext::capture(
             checkoutSource: $input->checkoutSource(),
             uiMode: $uiMode,
-            languageCode: $this->kirby->language()?->code(),
+            languageCode: $this->kirby->languageCode(),
             userUuid: $this->kirby->user()?->uuid()->toString(),
             csrf: (string) $this->kirby->csrf(),
             cart: $cart,

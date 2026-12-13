@@ -151,7 +151,7 @@ final readonly class CheckoutFailureMapper
         } catch (Throwable) {
         }
 
-        $candidates = array_unique(array_filter([$this->kirby->language()?->code(), $locale, explode('_', $locale)[0], 'en']));
+        $candidates = array_unique(array_filter([$this->kirby->languageCode(), $locale, explode('_', $locale)[0], 'en']));
 
         foreach ($candidates as $candidate) {
             $message = $this->kirby->translation($candidate)->get($key);

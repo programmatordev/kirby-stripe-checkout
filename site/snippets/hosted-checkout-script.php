@@ -27,8 +27,6 @@
         checkoutFieldset.disabled = true;
         checkoutForm.setAttribute('aria-busy', 'true');
 
-        let checkoutErrorMessage;
-
         try {
             const response = await fetch(checkoutForm.action, {
                 method: 'POST',
@@ -49,17 +47,13 @@
                 return;
             }
 
-            checkoutErrorMessage = typeof responsePayload.error?.message === 'string'
-                ? responsePayload.error.message
-                : 'Checkout is unavailable. Refresh this page before trying again.';
+            await showCheckoutError(checkoutForm, responsePayload.error);
         } catch {
             // A network failure may follow an accepted mutation, so never repeat the submission automatically.
-            checkoutErrorMessage = 'Could not confirm whether Checkout started. Refresh this page before trying again.';
+            await showCheckoutError(checkoutForm, {
+                message: 'Could not confirm whether Checkout started. Refresh this page before trying again.',
+            });
         }
-
-        checkoutError.textContent = checkoutErrorMessage;
-        checkoutError.hidden = false;
-        checkoutError.focus();
 
         checkoutFieldset.disabled = false;
         checkoutForm.removeAttribute('aria-busy');

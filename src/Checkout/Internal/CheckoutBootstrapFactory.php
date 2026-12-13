@@ -43,7 +43,7 @@ final class CheckoutBootstrapFactory
         }
 
         $uiMode = $this->configuration->settings()->uiMode();
-        $languageCode = $this->kirby->language()?->code();
+        $languageCode = $this->kirby->languageCode();
         // Only a GET URL is a safe browser return target; do not read body or Referer destinations.
         $requestUrl = $this->kirby->request()->method() === 'GET'
             ? $this->kirby->request()->url()->toString()

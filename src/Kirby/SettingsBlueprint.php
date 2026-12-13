@@ -30,6 +30,7 @@ final class SettingsBlueprint
         $blueprint = Data::read(
             dirname(__DIR__, 2) . '/blueprints/pages/stripe-checkout.yml',
         );
+        $panelLanguage = $kirby->user()?->language() ?? $kirby->panelLanguage();
         // Runtime properties follow field handles so native layout changes do not alter Settings behavior.
         // Currency and country options depend on runtime registries and the active Panel locale;
         // YAML contains only their static field configuration.
@@ -41,7 +42,7 @@ final class SettingsBlueprint
         $blueprint = self::applyFieldProperties(
             blueprint: $blueprint,
             fieldName: 'shippingZones',
-            properties: ['countryOptions' => (new ShippingCountryOptions())->all()],
+            properties: ['countryOptions' => (new ShippingCountryOptions($kirby, $panelLanguage))->all()],
         );
 
         // Use the same defaults for native Page creation and runtime fallbacks.
@@ -95,7 +96,7 @@ final class SettingsBlueprint
         /** @var array<string, mixed> $options */
         $options = $kirby->options();
         $resolver = new ConfigurationResolver(
-            languageCode: $kirby->language()?->code(),
+            languageCode: $kirby->languageCode(),
         );
         $report = $resolver->resolve($options);
 

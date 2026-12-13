@@ -13,6 +13,7 @@ use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Configuration\Settings;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
+use ProgrammatorDev\StripeCheckout\Kirby\ShippingCountryOptions;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Product\Internal\GuardedProductResolver;
 use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
@@ -24,7 +25,6 @@ use ProgrammatorDev\StripeCheckout\Shipping\Internal\ShippingQuotePipeline;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
-use ProgrammatorDev\StripeCheckout\Shipping\ShippingZoneScope;
 use ProgrammatorDev\StripeCheckout\Shipping\StripeShippingCountryRegistry;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\PriceResolver;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
@@ -54,6 +54,7 @@ final class CheckoutResolver
         private readonly Closure $stripePriceResolverFactory,
         private readonly TaxCodeValidator $taxCodeValidator,
         private readonly ShippingQuotePipeline $shippingQuotes,
+        private readonly ShippingCountryOptions $shippingCountryOptions,
         private readonly bool $customShippingResolver,
         bool $reuseStripePrices = false,
     ) {
@@ -191,27 +192,13 @@ final class CheckoutResolver
         );
     }
 
-    /** @return list<string> */
-    public function shippingCountryCodes(): array
+    /** @return array<string, string> */
+    public function shippingCountryOptions(): array
     {
-        if ($this->customShippingResolver) {
-            // A replacement resolver owns shipping-country eligibility, so the built-in zones cannot narrow its possible input countries.
-            return (new StripeShippingCountryRegistry())->codes();
-        }
-
-        $countries = [];
-
-        foreach ($this->settings->shippingZones() as $zone) {
-            if ($zone->scope() === ShippingZoneScope::Fallback) {
-                return (new StripeShippingCountryRegistry())->codes();
-            }
-
-            foreach ($zone->countries() as $country) {
-                $countries[$country] = true;
-            }
-        }
-
-        return array_keys($countries);
+        return $this->shippingCountryOptions->forCheckout(
+            shippingZones: $this->settings->shippingZones(),
+            customShippingResolver: $this->customShippingResolver,
+        );
     }
 
     public function validateTaxCode(TaxCode $taxCode): void

@@ -533,7 +533,7 @@ return [
     'programmatordev.stripe-checkout.cart.item_not_found' => 'This item is no longer in your cart.',
     'programmatordev.stripe-checkout.cart.unavailable' => 'The cart could not be updated. Please try again.',
     'programmatordev.stripe-checkout.shipping.country_invalid' => 'Choose a supported shipping country and try again.',
-    'programmatordev.stripe-checkout.shipping.unavailable' => 'Shipping is not available for this cart. Review the shipping country or try again.',
+    'programmatordev.stripe-checkout.shipping.unavailable' => 'Shipping is unavailable. Check the shipping country or try again.',
     'programmatordev.stripe-checkout.area.label' => 'Stripe Checkout',
     'programmatordev.stripe-checkout.overview.stats.title' => 'Last 30 days vs. previous 30 days',
     'programmatordev.stripe-checkout.overview.stats.successfulOrders' => 'Successful orders',

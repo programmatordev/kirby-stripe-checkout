@@ -16,6 +16,7 @@ $initialVariant = null;
 $optionsAvailable = true;
 $directCheckoutBootstrap = null;
 $directCheckoutUnavailableMessage = null;
+$shippingCountryOptions = [];
 $images = $page->productImages()->toFiles();
 
 try {
@@ -60,6 +61,7 @@ foreach ($variants as $variant) {
 if ($optionsAvailable) {
     try {
         $directCheckoutBootstrap = $stripeCheckout->checkout(CheckoutSource::Direct);
+        $shippingCountryOptions = $mayRequireShipping ? $stripeCheckout->shippingCountryOptions() : [];
     } catch (CheckoutInputException|ConfigurationException) {
         $directCheckoutUnavailableMessage = 'Direct Checkout is unavailable. Review the product and store configuration.';
     }
@@ -141,7 +143,7 @@ snippet('layout', ['title' => $page->title(), 'cart' => $cart], slots: true);
                         'options' => $options,
                         'variants' => $variants,
                         'requiresShipping' => $requiresShipping,
-                        'mayRequireShipping' => $mayRequireShipping,
+                        'shippingCountryOptions' => $shippingCountryOptions,
                     ]) ?>
                 <?php endif ?>
             <?php endif ?>

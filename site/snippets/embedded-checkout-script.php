@@ -9,22 +9,17 @@
 
         const checkoutError = checkoutForm.querySelector('[data-checkout-error]');
         const checkoutFieldset = checkoutForm.querySelector('fieldset');
-        const checkoutButton = checkoutForm.querySelector('[data-embedded-checkout-start]');
-        let initializing = false;
 
-        const showError = message => {
-            checkoutError.textContent = message;
-            checkoutError.hidden = false;
-            checkoutError.focus();
+        const showError = async error => {
+            await showCheckoutError(checkoutForm, error);
             checkoutMount.hidden = true;
             checkoutMount.removeAttribute('aria-busy');
-            checkoutButton?.removeAttribute('disabled');
+            // Release the form lock while preserving the variant's own disabled state.
+            checkoutFieldset.disabled = false;
             checkoutForm.removeAttribute('aria-busy');
-            initializing = false;
         };
 
-        const fetchClientSecret = async () => {
-            const formData = new FormData(checkoutForm);
+        const fetchClientSecret = async formData => {
             let responsePayload;
 
             try {
@@ -38,7 +33,7 @@
                 responsePayload = await response.json();
             } catch (error) {
                 // A network failure may follow an accepted mutation, so never repeat the submission automatically.
-                showError('Could not confirm whether Checkout started. Refresh this page before trying again.');
+                await showError({ message: 'Could not confirm whether Checkout started. Refresh this page before trying again.' });
 
                 throw error;
             }
@@ -51,44 +46,41 @@
                 return responsePayload.data.clientSecret;
             }
 
-            const errorMessage = typeof responsePayload.error?.message === 'string'
-                ? responsePayload.error.message
-                : 'Checkout is unavailable. Refresh this page before trying again.';
-
-            showError(errorMessage);
+            await showError(responsePayload.error);
             throw new Error('Embedded Checkout could not be initialized.');
         };
 
         const initialize = async event => {
             event?.preventDefault();
 
-            if (initializing) {
+            if (checkoutFieldset.disabled) {
                 return;
             }
 
-            initializing = true;
+            // FormData excludes the fields once the fieldset is disabled.
+            const formData = new FormData(checkoutForm);
             checkoutError.hidden = true;
             checkoutError.textContent = '';
-            checkoutButton?.setAttribute('disabled', '');
+            checkoutFieldset.disabled = true;
             checkoutForm.setAttribute('aria-busy', 'true');
             checkoutMount.setAttribute('aria-busy', 'true');
 
             try {
                 // Resolve plugin validation before Stripe creates any embedded visual state.
-                const clientSecret = await fetchClientSecret();
+                const clientSecret = await fetchClientSecret(formData);
                 const stripe = Stripe(checkoutForm.dataset.publishableKey);
                 const checkout = await stripe.createEmbeddedCheckoutPage({
                     fetchClientSecret: async () => clientSecret,
                 });
 
-                checkoutFieldset.hidden = true;
                 checkoutMount.hidden = false;
                 checkout.mount('#embedded-checkout');
+                checkoutFieldset.hidden = true;
                 checkoutMount.removeAttribute('aria-busy');
                 checkoutForm.removeAttribute('aria-busy');
             } catch {
                 if (checkoutError.hidden) {
-                    showError('Embedded Checkout is unavailable. Refresh this page before trying again.');
+                    await showError({ message: 'Embedded Checkout is unavailable. Refresh this page before trying again.' });
                 }
             }
         };

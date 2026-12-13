@@ -52,6 +52,12 @@ final class StripeCheckout
         return (new RuntimeFactory($this->kirby))->cart();
     }
 
+    /** @return array<string, string> */
+    public function shippingCountryOptions(): array
+    {
+        return (new RuntimeFactory($this->kirby))->shippingCountryOptions();
+    }
+
     public function checkout(CheckoutSource $checkoutSource = CheckoutSource::Cart): CheckoutBootstrap
     {
         $checkoutResult = $this->checkoutResult();

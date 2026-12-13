@@ -19,7 +19,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Exception\MoneyException;
-use ProgrammatorDev\StripeCheckout\Kirby\ShippingCountryOptions;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductException;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
@@ -137,9 +136,7 @@ final class CartViewFactory
                 $shippingQuote = ShippingQuote::unavailable();
             } else {
                 if ($checkoutContext->shippableItems() !== []) {
-                    $shippingCountryOptions = (new ShippingCountryOptions())->forCodes(
-                        $checkoutResolver->shippingCountryCodes(),
-                    );
+                    $shippingCountryOptions = $checkoutResolver->shippingCountryOptions();
                 }
 
                 try {
@@ -211,10 +208,10 @@ final class CartViewFactory
         } catch (Throwable) {
         }
 
-        $language = $this->kirby->language()?->code();
+        $languageCode = $this->kirby->languageCode();
         $message = null;
 
-        foreach (array_unique(array_filter([$language, $locale, explode('_', $locale)[0], 'en'])) as $candidate) {
+        foreach (array_unique(array_filter([$languageCode, $locale, explode('_', $locale)[0], 'en'])) as $candidate) {
             $message = $this->kirby->translation($candidate)->get($key);
 
             if ($message !== null) {

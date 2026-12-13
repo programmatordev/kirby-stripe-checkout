@@ -58,7 +58,7 @@ $cart->updateShippingCountry(null);
 
 This country is bounded quote input, not a saved address. Stripe Checkout still collects the authoritative shipping address. Updating the shipping country uses the same revision protection as item updates; setting the current value again is a no-op and keeps the revision unchanged.
 
-`shippingCountryOptions()` returns localized `code => name` choices for the current Cart. It is empty for an empty or digital-only Cart. With built-in shipping, explicit zones limit the list to their configured countries, while a rest-of-world fallback exposes every Stripe-supported shipping country. With a custom resolver, the list also contains every Stripe-supported shipping country because only the resolver can decide whether the customer's selected country is eligible.
+`shippingCountryOptions()` returns localized `code => name` choices for the current Cart. It is empty for an empty or digital-only Cart. See [shipping country choices](shipping.md#shipping-country-choices) for how the default list is built and how to supply your own.
 
 ```php
 <select name="shippingCountry">

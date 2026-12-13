@@ -261,6 +261,8 @@ Failures contain `ok: false` and `error.code`, translated `error.message` and in
 | `202` | Session creation is uncertain. Preserve this same action and original submission. |
 | `500` | Unexpected local failure. Contact the store before trying again. |
 
+After `shipping.country_required` or `shipping.unavailable`, show the current country choices and let the shopper correct the destination. For Direct checkout, get a fresh bootstrap before submitting the corrected country because the original action is bound to the submitted selection.
+
 An uncertain JSON mutation receives `checkout.session_uncertain`. Offer an explicit retry of the **same** original submission only when `error.retryable` is true. Hosted forms receive the same error through `CheckoutBootstrap::error()` and retain the exact action/input when creator state requires it. Do not issue another action yourself, change the purchase or infer failure/payment from the error. The existing saved request, idempotency key and retry deadline govern retries; repeating a request never extends that deadline. `checkout.attempt_retry_expired` retains the unresolved Order and requires store guidance.
 
 A temporarily unavailable duplicate presentation read receives `503` with `checkout.session_unavailable`, rather than `202`; it does not create another Session. A correlated Session that Stripe has already completed or expired receives `409` even if its webhook has not updated the local Order yet. This read does not change payment state.

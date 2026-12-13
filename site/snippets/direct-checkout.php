@@ -4,7 +4,6 @@ use Kirby\Cms\Page;
 use Kirby\Data\Json;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutBootstrap;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
-use ProgrammatorDev\StripeCheckout\Kirby\ShippingCountryOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductOption;
 
 /** @var CheckoutBootstrap $checkoutBootstrap */
@@ -12,13 +11,13 @@ use ProgrammatorDev\StripeCheckout\Product\ProductOption;
 /** @var list<ProductOption> $options */
 /** @var list<array{options: array<string, string>, enabled: bool, price: ?string, requiresShipping: bool, sku: ?string}> $variants */
 /** @var bool $requiresShipping */
-/** @var bool $mayRequireShipping */
+/** @var array<string, string> $shippingCountryOptions */
 
 $checkoutError = $checkoutBootstrap->error();
 $submissionData = $checkoutBootstrap->submissionData();
 $retainsAcceptedSubmission = isset($submissionData['items']);
 $embeddedCheckout = $checkoutBootstrap->uiMode() === UiMode::Embedded;
-$shippingCountryOptions = $mayRequireShipping ? (new ShippingCountryOptions())->all() : [];
+$showShippingCountry = $requiresShipping && $shippingCountryOptions !== [];
 ?>
 <section class="direct-checkout" aria-labelledby="direct-checkout-title">
     <h2 id="direct-checkout-title">Direct Checkout</h2>
@@ -40,7 +39,9 @@ $shippingCountryOptions = $mayRequireShipping ? (new ShippingCountryOptions())->
     >
         <p class="notice error" data-checkout-error role="alert" tabindex="-1" <?= $checkoutError === null ? 'hidden' : '' ?>><?= $checkoutError === null ? '' : esc($checkoutError->message()) ?></p>
         <fieldset>
-            <?php snippet('stripe-checkout/submission-fields', ['checkoutBootstrap' => $checkoutBootstrap]) ?>
+            <div hidden <?= $retainsAcceptedSubmission ? '' : 'data-direct-checkout-submission-fields' ?>>
+                <?php snippet('stripe-checkout/submission-fields', ['checkoutBootstrap' => $checkoutBootstrap]) ?>
+            </div>
             <?php if ($retainsAcceptedSubmission): ?>
                 <p class="checkout-note">This action keeps the product selection accepted by the previous Checkout attempt.</p>
             <?php else: ?>
@@ -62,21 +63,19 @@ $shippingCountryOptions = $mayRequireShipping ? (new ShippingCountryOptions())->
                 <?php endif ?>
                 <div class="direct-checkout-inputs">
                     <label>Quantity <input type="number" name="items[0][quantity]" min="1" step="1" value="1" required></label>
-                    <?php if ($shippingCountryOptions !== []): ?>
-                        <label data-direct-shipping <?= $requiresShipping ? '' : 'hidden' ?>>
-                            Shipping country
-                            <select name="shippingCountry" <?= $requiresShipping ? 'required' : 'disabled' ?>>
-                                <option value="">Choose a country</option>
-                                <?php foreach ($shippingCountryOptions as $country => $name): ?>
-                                    <option value="<?= esc($country, 'attr') ?>"><?= esc($name) ?></option>
-                                <?php endforeach ?>
-                            </select>
-                        </label>
-                    <?php endif ?>
+                    <label data-direct-shipping="<?= $requiresShipping ? 'true' : 'false' ?>" <?= $showShippingCountry ? '' : 'hidden' ?>>
+                        Shipping country
+                        <select name="shippingCountry" <?= $showShippingCountry ? 'required' : 'disabled' ?>>
+                            <option value="">Choose a country</option>
+                            <?php foreach ($shippingCountryOptions as $country => $name): ?>
+                                <option value="<?= esc($country, 'attr') ?>"><?= esc($name) ?></option>
+                            <?php endforeach ?>
+                        </select>
+                    </label>
                 </div>
             <?php endif ?>
             <?php if ($embeddedCheckout): ?>
-                <button type="submit" data-embedded-checkout-start data-product-submit>Open Embedded Checkout</button>
+                <button type="submit" data-product-submit>Open Embedded Checkout</button>
             <?php else: ?>
                 <div class="checkout-actions">
                     <button type="submit" data-checkout-transport="json" data-product-submit>Checkout with JavaScript</button>

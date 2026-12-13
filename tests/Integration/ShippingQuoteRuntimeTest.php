@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Brick\Money\Money;
+use Kirby\Cms\App;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -18,6 +19,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingOption;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
+use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
 use RuntimeException;
@@ -30,6 +32,7 @@ final class ShippingQuoteRuntimeTest extends KirbyTestCase
     {
         $this->restart([
             self::PREFIX => [
+                'cart' => ['enabled' => false],
                 'settings' => [
                     'currency' => 'EUR',
                     'shippingZones' => [[
@@ -46,6 +49,10 @@ final class ShippingQuoteRuntimeTest extends KirbyTestCase
             ],
         ]);
 
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $this->assertNull($stripeCheckout->cart());
+        $this->assertSame(['PT' => 'Portugal'], $stripeCheckout->shippingCountryOptions());
+
         $quote = (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveShippingQuote(
             self::checkout(),
             self::shipping(),
@@ -54,6 +61,40 @@ final class ShippingQuoteRuntimeTest extends KirbyTestCase
         $this->assertNotNull($quote);
         $this->assertSame('standard', $quote->options()[0]->key());
         $this->assertSame('4.90', (string) $quote->options()[0]->amount()->getAmount());
+    }
+
+    public function testShippingCountryLabelsFollowTheOwningSiteLanguage(): void
+    {
+        $options = self::zoneConfiguration(countries: ['DE', 'AC']);
+        $languages = [
+            ['code' => 'en', 'default' => true, 'locale' => 'en_US'],
+            ['code' => 'pt', 'locale' => 'pt_PT'],
+        ];
+
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start($options, languages: $languages);
+        $this->kirby = $this->environment->app();
+        $this->kirby->setCurrentLanguage('pt');
+        $this->kirby->setCurrentTranslation('pt');
+        $portugueseCheckout = new StripeCheckout($this->kirby);
+
+        $english = KirbyTestEnvironment::start($options, languages: $languages);
+
+        try {
+            $englishCheckout = new StripeCheckout($english->app());
+
+            $this->assertSame([
+                'AC' => 'Ascension Island',
+                'DE' => 'Germany',
+            ], $englishCheckout->shippingCountryOptions());
+            $this->assertSame([
+                'DE' => 'Alemanha',
+                'AC' => 'Ilha de Ascensão',
+            ], $portugueseCheckout->shippingCountryOptions());
+        } finally {
+            $english->close();
+            App::instance($this->kirby);
+        }
     }
 
     public function testConfiguredResolverReplacesTheBuiltInZones(): void
@@ -248,17 +289,20 @@ final class ShippingQuoteRuntimeTest extends KirbyTestCase
         );
     }
 
-    /** @return array<string, mixed> */
-    private static function zoneConfiguration(): array
+    /**
+     * @param list<string> $countries
+     * @return array<string, mixed>
+     */
+    private static function zoneConfiguration(array $countries = ['PT']): array
     {
         return [
             self::PREFIX => [
                 'settings' => [
                     'currency' => 'EUR',
                     'shippingZones' => [[
-                        'name' => 'Portugal',
+                        'name' => 'Delivery zone',
                         'scope' => 'selected_countries',
-                        'countries' => ['PT'],
+                        'countries' => $countries,
                         'options' => [[
                             'key' => 'standard',
                             'label' => 'Standard delivery',

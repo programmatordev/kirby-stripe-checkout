@@ -16,7 +16,13 @@ Options from different zones are never combined. Before a shipping country is kn
 
 Digital-only orders do not produce a shipping quote and never call a custom resolver. Mixed orders provide every line to the resolver and identify the subset that requires shipping.
 
-For a shippable Cart, `shippingCountryOptions()` exposes localized country choices for the storefront. Explicit built-in zones narrow the choices to their configured countries. A rest-of-world fallback, or a custom resolver whose eligibility cannot be inferred from settings, exposes every Stripe-supported shipping country and leaves the final availability decision to quote resolution.
+## Shipping country choices
+
+For Direct checkout, use `$site->stripeCheckout()->shippingCountryOptions()` to get localized `code => name` choices when the product requires shipping. It also works when the Cart is disabled. A shippable Cart exposes the same choices through `$cart->shippingCountryOptions()`.
+
+With the built-in resolver, the default choices come from the configured zones. A rest-of-world fallback includes every Stripe-supported shipping country. With a custom resolver, the default dropdown also includes the full list. The resolver evaluates one purchase and destination at a time, so eligibility can depend on the items or subtotal.
+
+A storefront can supply its own list of Stripe-supported country codes and submit the selected code as `shippingCountry`. Checkout resolves the final quote for that country. The default choices still follow the configured zones when a `shipping.quote` hook is registered with the built-in resolver. If the hook makes destinations outside those zones eligible, include them in your storefront's own list.
 
 ## Replacing the resolver
 

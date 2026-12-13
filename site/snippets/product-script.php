@@ -33,12 +33,7 @@
             const shippingField = form.querySelector('[data-direct-shipping]');
 
             if (shippingField) {
-                const shippingSelect = shippingField.querySelector('select');
-                const requiresShipping = Boolean(variant?.requiresShipping);
-
-                shippingField.hidden = !requiresShipping;
-                shippingSelect.disabled = !requiresShipping;
-                shippingSelect.required = requiresShipping;
+                updateDirectShippingField(shippingField, Boolean(variant?.requiresShipping));
             }
         };
 

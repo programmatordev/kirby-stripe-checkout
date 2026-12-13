@@ -5,15 +5,26 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Collator;
-use InvalidArgumentException;
-use Kirby\Toolkit\I18n;
+use Kirby\Cms\App;
+use ProgrammatorDev\StripeCheckout\Shipping\ShippingZone;
+use ProgrammatorDev\StripeCheckout\Shipping\ShippingZoneScope;
 use ProgrammatorDev\StripeCheckout\Shipping\StripeShippingCountryRegistry;
+use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 use Symfony\Component\Intl\Countries;
 use Throwable;
 
-/** @internal Localizes and sorts Stripe-compatible shipping countries. */
+/** @internal Lists localized shipping countries for Checkout and the Panel. */
 final readonly class ShippingCountryOptions
 {
+    private string $languageCode;
+
+    public function __construct(
+        private App $kirby,
+        ?string $languageCode = null,
+    ) {
+        $this->languageCode = $languageCode ?? $kirby->languageCode() ?? 'en';
+    }
+
     /** @return array<string, string> */
     public function all(): array
     {
@@ -21,47 +32,70 @@ final readonly class ShippingCountryOptions
     }
 
     /**
-     * @param array<mixed> $countryCodes
+     * @param list<ShippingZone> $shippingZones
      * @return array<string, string>
      */
-    public function forCodes(array $countryCodes): array
+    public function forCheckout(array $shippingZones, bool $customShippingResolver): array
     {
-        if (array_is_list($countryCodes) === false) {
-            throw new InvalidArgumentException('Shipping countries must be a list.');
+        if ($customShippingResolver) {
+            // A replacement resolver decides eligibility for the actual purchase.
+            return $this->all();
         }
 
-        $registry = new StripeShippingCountryRegistry();
+        $countries = [];
+
+        foreach ($shippingZones as $zone) {
+            if ($zone->scope() === ShippingZoneScope::Fallback) {
+                return $this->all();
+            }
+
+            foreach ($zone->countries() as $country) {
+                $countries[$country] = true;
+            }
+        }
+
+        return $this->forCodes(array_keys($countries));
+    }
+
+    /**
+     * The registry and validated shipping zones provide the supported codes.
+     *
+     * @param list<string> $countryCodes
+     * @return array<string, string>
+     */
+    private function forCodes(array $countryCodes): array
+    {
         $options = [];
 
         foreach ($countryCodes as $countryCode) {
-            if (
-                is_string($countryCode) === false
-                || $registry->supports($countryCode) === false
-                || isset($options[$countryCode])
-            ) {
-                throw new InvalidArgumentException('Shipping countries must be unique supported country codes.');
-            }
-
             try {
-                $name = Countries::getName($countryCode, I18n::locale());
+                $name = Countries::getName($countryCode, $this->languageCode);
             } catch (Throwable) {
                 $name = $countryCode;
             }
 
             if ($name === $countryCode) {
                 // Symfony Intl does not label every special country code that Stripe accepts, so bundled translations cover those gaps.
-                $translatedName = I18n::translate(
-                    'programmatordev.stripe-checkout.settings.shippingZones.countries.' . strtolower($countryCode),
-                    $countryCode,
-                );
-                $name = is_string($translatedName) ? $translatedName : $countryCode;
+                $name = $this->fallbackCountryName($countryCode);
             }
 
             $options[$countryCode] = $name;
         }
 
-        (new Collator(I18n::locale()))->asort($options, Collator::SORT_STRING);
+        (new Collator($this->languageCode))->asort($options, Collator::SORT_STRING);
 
         return $options;
+    }
+
+    private function fallbackCountryName(string $countryCode): string
+    {
+        $key = Catalogue::PREFIX . 'settings.shippingZones.countries.' . strtolower($countryCode);
+        $translation = $this->kirby->translation($this->languageCode);
+
+        // A site language such as pt can use the region-specific bundled translation.
+        return $translation->get($key)
+            ?? $this->kirby->translation($translation->locale())->get($key)
+            ?? $this->kirby->translation('en')->get($key)
+            ?? $countryCode;
     }
 }

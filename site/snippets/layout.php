@@ -10,7 +10,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 /** @var ProgrammatorDev\StripeCheckout\Cart\Cart|null $cart */
 
 $documentTitle = isset($title) ? $title . ' — Test store' : 'Test store';
-$languageCode = $kirby->language()?->code() ?? 'en';
+$languageCode = $kirby->languageCode() ?? 'en';
 // Product templates pass their existing view to avoid resolving every line twice.
 $cart ??= $site->stripeCheckout()->cart();
 $settings = $site->stripeCheckout()->settings();
@@ -53,6 +53,7 @@ $settings = $site->stripeCheckout()->settings();
         <span><?= esc(ucfirst($settings->priceSource()->value)) ?> prices in <?= esc($settings->currency() ?? 'Currency not set') ?></span>
     </div>
     <div class="store-layout <?= $cart === null ? 'without-cart' : '' ?>">
+        <?php snippet('checkout-form-script') ?>
         <main id="content" tabindex="-1"><?= $slots->content() ?></main>
         <?php if ($cart !== null): ?>
             <aside id="cart" class="cart-sidebar" aria-label="Shopping cart" data-cart-sidebar>

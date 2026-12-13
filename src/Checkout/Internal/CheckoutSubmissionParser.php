@@ -93,7 +93,7 @@ final class CheckoutSubmissionParser
             return;
         }
 
-        if (is_string($value) === false || CheckoutUrlValidator::sameOrigin($value, $kirby->site()->url($kirby->language()?->code())) === false) {
+        if (is_string($value) === false || CheckoutUrlValidator::sameOrigin($value, $kirby->site()->url($kirby->languageCode())) === false) {
             throw new CheckoutInputException(RequestErrorCode::ORIGIN_INVALID);
         }
     }
