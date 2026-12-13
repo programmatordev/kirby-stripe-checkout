@@ -137,5 +137,10 @@
             request(form, event.submitter);
         });
         refresh.addEventListener('click', () => request());
+
+        // The product form can render while Stripe.js is still loading. Enable it once Cart submissions are handled here.
+        document.querySelectorAll('[data-cart-method="POST"] fieldset').forEach(fieldset => {
+            fieldset.disabled = false;
+        });
     })();
 </script>

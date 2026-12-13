@@ -107,7 +107,7 @@ snippet('layout', ['title' => $page->title(), 'cart' => $cart], slots: true);
                     <form class="product-form" data-product-selection data-variants="<?= esc(Json::encode($variants), 'attr') ?>"
                         action="<?= esc($site->url() . '/stripe-checkout/cart/items', 'attr') ?>"
                         method="post" data-cart-method="POST">
-                        <fieldset>
+                        <fieldset disabled>
                             <input type="hidden" name="csrf" value="<?= esc(csrf(), 'attr') ?>">
                             <input type="hidden" name="reference" value="<?= esc($page->id(), 'attr') ?>">
                             <?php if ($options !== []): ?>
