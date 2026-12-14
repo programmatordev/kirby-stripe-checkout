@@ -63,7 +63,8 @@ final class HousekeepingCommand extends Command
             return self::EXIT_FAILED;
         }
 
-        $cli->climate()->out($cli->json($outcome->toArray()));
+        // Write JSON directly so an interactive terminal cannot add ANSI escape sequences.
+        $cli->climate()->output->write($cli->json($outcome->toArray()));
 
         return match ($outcome->status()) {
             HousekeepingRunStatus::Success => self::EXIT_SUCCESS,
@@ -74,7 +75,7 @@ final class HousekeepingCommand extends Command
 
     private static function writeFailure(CLI $cli, string $errorCode): void
     {
-        $cli->climate()->out($cli->json([
+        $cli->climate()->output->write($cli->json([
             'status' => HousekeepingRunStatus::Failed->value,
             'errorCode' => $errorCode,
         ]));

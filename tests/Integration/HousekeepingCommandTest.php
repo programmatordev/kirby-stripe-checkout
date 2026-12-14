@@ -150,6 +150,7 @@ final class HousekeepingCommandTest extends KirbyTestCase
     private function cli(): array
     {
         $cli = new CLI();
+        $cli->climate()->forceAnsiOn();
         $output = new Buffer();
         $cli->climate()->output->add('test', $output);
         $cli->climate()->output->defaultTo('test');
