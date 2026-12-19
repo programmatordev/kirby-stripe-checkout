@@ -562,8 +562,16 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $fail = true;
         $observed = [];
         $this->restart([
+            // Replay must preserve timestamp-like strings and line breaks in the original custom fields.
+            'programmatordev.stripe-checkout.order.fields' => fn(): array => [
+                'pickup' => '2026-09-12T11:00:00Z',
+                'note' => "Collect at reception\nAsk for the tickets",
+            ],
             'programmatordev.stripe-checkout.order.created' => function (Page $order, LifecycleEvent $lifecycleEvent) use (&$fail, &$observed): void {
-                $observed[] = [$lifecycleEvent->toArray(), $order->content('default')->data()['checkoutstatus']];
+                $observed[] = [
+                    'event' => $lifecycleEvent,
+                    'checkoutStatus' => $order->content('default')->data()['checkoutstatus'],
+                ];
 
                 /** @var bool $fail Changed between delivery attempts. */
                 if ($fail) {
@@ -598,8 +606,13 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $this->assertTrue($dispatcher->retryFailed($first->uuid()->toString(), $deliveryId)->isDelivered());
         $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed($first->uuid()->toString(), $deliveryId)->errorCode());
         $this->assertCount(3, $observed);
-        $this->assertSame($observed[0][0], $observed[2][0]);
-        $this->assertSame('open', $observed[2][1]);
+        $retriedEvent = $observed[2]['event'];
+        $this->assertEquals($initial[0]['event'], $retriedEvent);
+        $this->assertSame('open', $observed[2]['checkoutStatus']);
+        $orderSnapshot = $retriedEvent->orderSnapshot();
+        $this->assertSame('2026-09-12T11:00:00Z', $orderSnapshot['pickup']);
+        $this->assertSame("Collect at reception\nAsk for the tickets", $orderSnapshot['note']);
+
         $retried = $this->entries($store->requirePage($first->id()))[0];
         $this->assertSame(2, $retried['attempts']);
         $this->assertSame('delivered', $retried['status']);

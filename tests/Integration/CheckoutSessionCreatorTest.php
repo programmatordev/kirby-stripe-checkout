@@ -677,6 +677,13 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
     public function testAnUncertainFailurePersistsTheExactAttemptBeforeItCanBeRetried(): void
     {
+        // A trailing newline added during YAML decoding would change the saved request fingerprint.
+        $customText = ['submit' => ['message' => "Workshop registration\nTwo tickets"]];
+        $this->requestFilter = static fn(array $parameters): array => [
+            ...$parameters,
+            'custom_text' => $customText,
+        ];
+
         $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
         $configuration = $this->configure(UiMode::Hosted);
         $checkout = $this->checkout();
@@ -715,6 +722,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
         $this->assertSame(CheckoutStatus::CreationUncertain->value, $data['checkoutStatus']);
         $this->assertSame('provider_uncertain', OrderData::map($checkoutAttempt['providerFailure'])['type']);
+        $this->assertSame('2026-09-12T11:00:00Z', $checkoutAttempt['retryUntil']);
         $this->assertSame($firstGateway->requests[0]->parameters(), $checkoutAttempt['sessionRequest']);
         $this->assertSame($firstGateway->idempotencyKeys[0], $checkoutAttempt['idempotencyKey']);
 
@@ -736,7 +744,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertSame(1, $this->requestCalls);
         $this->assertSame(1, $this->quoteCalls);
         $this->assertSame(1, $this->numberCalls);
-        $this->assertSame($checkoutAttempt['sessionRequest'], $retryGateway->requests[0]->parameters());
+        $retriedParameters = $retryGateway->requests[0]->parameters();
+        $this->assertSame($customText, $retriedParameters['custom_text'] ?? null);
+        $this->assertSame($checkoutAttempt['sessionRequest'], $retriedParameters);
         $this->assertSame([$checkoutAttempt['idempotencyKey']], $retryGateway->idempotencyKeys);
     }
 
