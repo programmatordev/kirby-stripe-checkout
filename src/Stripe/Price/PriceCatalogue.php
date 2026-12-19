@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Stripe\Price;
 
 use Kirby\Cache\Cache;
+use Kirby\Toolkit\A;
 use ProgrammatorDev\StripeCheckout\Money\MoneySnapshot;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Stripe\CataloguePage;
@@ -88,7 +89,8 @@ final class PriceCatalogue
                     }
                 }
 
-                $last = $records[array_key_last($records)] ?? null;
+                // Advance past the full page even when the selector omits its last price.
+                $last = A::last($records);
 
                 if ($page->hasMore() && $last === null) {
                     throw new \RuntimeException('Stripe returned an empty page with more data.');

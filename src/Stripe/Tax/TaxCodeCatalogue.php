@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Stripe\Tax;
 
 use Kirby\Cache\Cache;
+use Kirby\Toolkit\A;
 use ProgrammatorDev\StripeCheckout\Stripe\CataloguePage;
 use ProgrammatorDev\StripeCheckout\Stripe\CataloguePagination;
 use ProgrammatorDev\StripeCheckout\Stripe\CatalogueRefreshPolicy;
@@ -161,7 +162,7 @@ final class TaxCodeCatalogue
                     );
                 }
 
-                $last = $records[array_key_last($records)] ?? null;
+                $last = A::last($records);
 
                 if ($page->hasMore() && $last === null) {
                     throw new RuntimeException('Stripe returned an empty Tax Code page with more data.');

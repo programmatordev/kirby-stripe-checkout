@@ -46,6 +46,24 @@ final class PriceCatalogueTest extends TestCase
         $this->assertSame([null, 'price_first'], $provider->listCursors);
     }
 
+    public function testEmptyPriceListIsCachedAsACompletedRefresh(): void
+    {
+        $provider = new FakePriceProvider();
+        $catalogue = new PriceCatalogue(
+            cache: new MemoryCache(),
+            provider: $provider,
+            resolver: new PriceResolver($provider),
+            cacheKey: 'catalogue',
+        );
+
+        $catalogue->load('EUR');
+        $state = $catalogue->load('EUR');
+
+        $this->assertSame('ready', $state->status());
+        $this->assertSame([], $state->items());
+        $this->assertSame([null], $provider->listCursors);
+    }
+
     public function testSearchFiltersTheLocalCacheAndPaginatesWithoutStripe(): void
     {
         $records = [];
