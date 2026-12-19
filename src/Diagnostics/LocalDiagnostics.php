@@ -47,10 +47,11 @@ final class LocalDiagnostics
     public function report(): DiagnosticReport
     {
         $checks = [
-            $this->dependency('php', PHP_VERSION, version_compare(PHP_VERSION, '8.2.0', '>=')),
-            $this->dependency('kirby', App::version(), version_compare((string) App::version(), '5.6.0', '>=')),
-            $this->dependency('stripePhp', defined(Stripe::class . '::VERSION') ? Stripe::VERSION : null, class_exists(Stripe::class)),
-            $this->dependency('intl', defined('INTL_ICU_VERSION') ? INTL_ICU_VERSION : null, extension_loaded('intl')),
+            // Composer and Kirby enforce compatibility. Report the versions in use by this request.
+            $this->dependency('php', PHP_VERSION),
+            $this->dependency('kirby', App::version()),
+            $this->dependency('stripePhp', defined(Stripe::class . '::VERSION') ? Stripe::VERSION : null),
+            $this->dependency('intl', extension_loaded('intl') ? INTL_ICU_VERSION : null),
             $this->orderIdentity(),
             $this->webhookRoute(),
             $this->storageWriteAccess(),
@@ -262,9 +263,9 @@ final class LocalDiagnostics
             : $this->check('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.issue', $context);
     }
 
-    private function dependency(string $code, ?string $version, bool $available): DiagnosticCheck
+    private function dependency(string $code, ?string $version): DiagnosticCheck
     {
-        return $available === true && $version !== null
+        return $version !== null
             ? $this->check($code, DiagnosticStatus::Pass, 'dependency.ready', ['version' => $version])
             : $this->check($code, DiagnosticStatus::Fail, 'dependency.missing');
     }

@@ -332,7 +332,7 @@ try {
     $price = $product->price();
 
     if (
-        $product->request()->reference() !== $productPage->uuid()->toString()
+        $product->request()->reference() !== $productPage->uuid()?->toString()
         || $product->name() !== 'Consumer product'
         || $product->requiresShipping() !== false
         || $price instanceof Price === false

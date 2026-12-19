@@ -95,7 +95,9 @@ The area path is `stripe-checkout`. Its native blueprint tabs use `overview`, `o
 
 The Diagnostics tab leads with a compact summary for Checkout setup, the Stripe account, webhooks and operations. Warnings and failures appear first with a direct remediation action when the plugin can offer one. Remaining checks are grouped into Stripe, operations, system and environment sections. Healthy Settings values that only repeat configured choices are omitted.
 
-Local checks cover the PHP, Kirby and Stripe SDK versions; configuration and credential readiness; protected Page ownership; invalid order records; relevant cached Price or Tax Code catalogue health; the latest retained housekeeping outcome; and pending or failed Event processing and lifecycle hook deliveries. The lifecycle checks refer to the plugin's local hooks, not shipping or Stripe webhook deliveries. Opening the tab never makes a Stripe API request, refreshes a catalogue or executes cleanup.
+The Environment section shows the running PHP, Kirby and Stripe SDK versions and the ICU version used by PHP's `intl` extension. Composer and Kirby enforce version requirements.
+
+Local checks cover configuration and credential readiness, protected Page ownership, invalid order records, cached Price or Tax Code catalogue health, the latest housekeeping outcome and pending or failed events and lifecycle hook deliveries. Lifecycle checks refer to the plugin's local hooks. Opening the tab never makes a Stripe API request, refreshes a catalogue or executes cleanup.
 
 The authenticated remote diagnostic action is always explicit. A role with `diagnostics.read` can run it from the Diagnostics tab after confirming the read-only Stripe request. It checks the configured key and mode plus the exact canonical webhook endpoint, its enabled state, API version, and supported Events. Webhook endpoint discovery is paginated. Wildcard event configuration covers the supported event matrix; duplicate exact endpoint URLs warn. Restricted-key read limitations are reported as not verifiable.
 

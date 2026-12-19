@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use DateTimeImmutable;
+use Kirby\Cms\App;
 use Kirby\Panel\Panel;
 use Kirby\Uuid\Uuid;
 use Kirby\Uuid\Uuids;
@@ -31,6 +32,7 @@ use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
 use ProgrammatorDev\StripeCheckout\Test\Support\OrderFixture;
 use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
+use Stripe\Stripe;
 
 final class LocalDiagnosticsTest extends KirbyTestCase
 {
@@ -278,6 +280,10 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(DiagnosticStatus::Pass, $checks['kirby']->status());
         $this->assertSame(DiagnosticStatus::Pass, $checks['stripePhp']->status());
         $this->assertSame(DiagnosticStatus::Pass, $checks['intl']->status());
+        $this->assertSame(['version' => PHP_VERSION], $checks['php']->context());
+        $this->assertSame(['version' => App::version()], $checks['kirby']->context());
+        $this->assertSame(['version' => Stripe::VERSION], $checks['stripePhp']->context());
+        $this->assertSame(['version' => INTL_ICU_VERSION], $checks['intl']->context());
         $this->assertSame(DiagnosticStatus::Pass, $checks['orderIdentity']->status());
         $this->assertSame(DiagnosticStatus::Pass, $checks['webhookRoute']->status());
         $this->assertSame(DiagnosticStatus::Pass, $checks['storageWriteAccess']->status());

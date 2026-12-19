@@ -7,13 +7,13 @@
 Stripe Checkout integration for [Kirby CMS](https://getkirby.com).
 
 > [!CAUTION]
-> The plugin is under active development and is not ready for production use. The current package provides configuration, exact money formatting, Kirby and Stripe Price product resolution, variants, a session-backed PHP cart API and HTTP routes, private Checkout bootstrap data, hosted form and JSON Session creation, authoritative hosted success/cancel and embedded return navigation, embedded Session resume, revision-safe Cart clearing after browser returns or webhook-only completion, native order storage, signed webhook payment reconciliation, CLI housekeeping, the native Stripe Checkout Page, and local Panel diagnostics.
+> The Kirby 6 migration is in progress. This development version is not ready for production use. Use a disposable site while compatibility with existing orders and the Panel is being verified.
 
 ## Requirements
 
-- PHP 8.2 or later
-- PHP Zip extension
-- Kirby 5.6.0 or a later compatible Kirby 5 release
+- Kirby 6
+- PHP 8.3 or later, within the range supported by your Kirby release
+- PHP extension `intl` for currency formatting and `zip` for the Kirby CLI
 - Composer
 
 ## Installation
@@ -43,7 +43,7 @@ return [
 ];
 ```
 
-Credentials are optional until an implemented operation requires them. Keep secret values in environment or deployment configuration and never commit them. Composer installation also adds the **Stripe Checkout** Panel area automatically.
+Credentials are optional until an operation requires them. Keep secret values in environment or deployment configuration and never commit them.
 
 See [Configuration](docs/configuration.md) for environment-specific credentials, store settings, PHP locks, and `$site->stripeCheckout()->settings()`.
 

@@ -1,6 +1,6 @@
 # Contributing
 
-This repository is both the Composer plugin package and a small Kirby 5 development site. The root `index.php` is the canonical plugin bootstrap. The file under `site/plugins/kirby-stripe-checkout/` loads that bootstrap; it is not a second copy of the plugin.
+This repository contains the Composer plugin package and a small Kirby 6 development site. The loader under `site/plugins/kirby-stripe-checkout/` uses the canonical plugin bootstrap in the root `index.php`.
 
 The committed site content is deterministic development data. It provides neutral product and navigation fixtures for features as they are implemented; it does not imply that the corresponding plugin behavior already exists.
 
@@ -83,7 +83,9 @@ Keep exhaustive input-validation cases in the unit tests responsible for those r
 
 The JavaScript tests exercise plain component methods and computed properties without mounting Vue. Their shared component loader only makes those options importable in Node; these tests do not verify rendering or watcher scheduling. Use a real Panel browser check for those behaviors.
 
-CI keeps the committed lockfile matrix for PHP 8.2 through PHP 8.5 and adds two uncached dependency-range checks: Composer's lowest currently allowed resolution on PHP 8.2 and the latest allowed resolution on PHP 8.5. Composer's security-advisory blocking remains enabled. The package job also installs the built artifact as a mirrored Composer package in a disposable Kirby project and verifies Kirby discovers it from `site/plugins`. The files under `tests/Package` exist only for that package-install check and are not shipped with the plugin. Kirby's explicit plugin version is asserted once by the registration integration test; release validation compares it with the release tag.
+CI tests the committed lockfile on PHP 8.3 through 8.6. It also resolves the lowest allowed dependencies on PHP 8.3 and the latest allowed dependencies on PHP 8.6. Composer's security-advisory blocking remains enabled.
+
+The package job installs the built artifact as a mirrored Composer package in a disposable Kirby project and verifies that Kirby discovers it from `site/plugins`. The files under `tests/Package` exist only for that check and are excluded from the plugin. The registration integration test checks the plugin version declared in `index.php`. Release validation compares it with the release tag.
 
 PHPStan analyzes at its maximum rule level. Do not add baselines for new production or test code. PHP-CS-Fixer checks the canonical bootstrap, runtime configuration and source, and tests.
 

@@ -29,15 +29,21 @@ Credentials are optional until an implemented operation requires them. The gener
 
 ## Environment-specific credentials
 
-Keep secret and webhook keys in environment or deployment configuration and never commit them. Kirby 5 automatically loads `site/config/env.php` after regular and host-specific configuration, so it can map deployment variables without placing credentials in PHP files:
+Keep secret and webhook keys in environment or deployment configuration and never commit them. You can put the credential mapping in `site/config/env.php` instead of `site/config/config.php`. Kirby 6 gives values in `env.php` precedence over the main and host-specific configuration files.
+
+To override an option, use the same key format in both files. The plugin accepts nested and fully dotted keys, but treats the same option in both formats as a duplicate. Include only the keys you want to override, since a missing environment variable in this example sets the corresponding value to `null`.
 
 ```php
 <?php
 
 return [
-    'programmatordev.stripe-checkout.stripe.secretKey' => getenv('KIRBY_STRIPE_CHECKOUT_SECRET_KEY') ?: null,
-    'programmatordev.stripe-checkout.stripe.publishableKey' => getenv('KIRBY_STRIPE_CHECKOUT_PUBLISHABLE_KEY') ?: null,
-    'programmatordev.stripe-checkout.stripe.webhookSecret' => getenv('KIRBY_STRIPE_CHECKOUT_WEBHOOK_SECRET') ?: null,
+    'programmatordev.stripe-checkout' => [
+        'stripe' => [
+            'secretKey' => getenv('KIRBY_STRIPE_CHECKOUT_SECRET_KEY') ?: null,
+            'publishableKey' => getenv('KIRBY_STRIPE_CHECKOUT_PUBLISHABLE_KEY') ?: null,
+            'webhookSecret' => getenv('KIRBY_STRIPE_CHECKOUT_WEBHOOK_SECRET') ?: null,
+        ],
+    ],
 ];
 ```
 
@@ -139,8 +145,6 @@ Supported types are `text`, `numeric`, and `dropdown`. Dropdowns require between
 On multi-language sites, create, remove, and order fields and dropdown options in the default language. Other languages can translate only customer-facing labels. Stable internal row IDs connect those translations without appearing in the public Settings API. Missing translations use the default-language label, and removing a default-language row also removes it from the effective translated list. A secondary-language Page/API update cannot add fields, reorder them, or change their keys, types, bounds, defaults, requirements, or dropdown values.
 
 The effective collection and promotion settings are added to every Checkout Session request. Disabled values are omitted, while billing-address collection is always explicit. Optional and required names map to Stripe's corresponding name controls; phone collection is enabled only when requested; tax-ID collection maps to Stripe's optional or location-aware required mode; and consent settings map to Stripe's terms and promotional-email controls. Custom fields use their active-language labels and customer-entered promotion codes are enabled only when configured. Payment-method types remain managed by Stripe rather than being fixed by the plugin.
-
-Fully dotted Kirby option keys are accepted, but defining the same logical option in nested and dotted forms is an error.
 
 When PHP locks a setting, the Panel keeps the field visible, shows the effective value, and explains its configuration path. A previously stored Page value is preserved and becomes active again if the PHP value is removed. The same lock is enforced on the server.
 
