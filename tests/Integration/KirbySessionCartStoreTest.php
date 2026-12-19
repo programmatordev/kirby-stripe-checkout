@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Kirby\Http\Cookie;
-use Kirby\Session\AutoSession;
 use Kirby\Session\Sessions;
 use Kirby\Uuid\Uuid;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -24,13 +23,12 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
 {
     public function testIndependentRequestsReloadUnderTheLockAndDoNotLoseAdds(): void
     {
-        $session = $this->sessions()->create();
+        $session = $this->manualSessions()->create();
         $first = new KirbySessionCartStore($session, Uuid::generate(...));
         $initial = $first->read();
         $token = $session->token();
         $this->assertNotNull($token);
-        // Both requests initially see the same state; separate native stores ensure this isn't merely testing one object's in-memory cache.
-        $secondSession = $this->sessions()->get($token);
+        $secondSession = $this->manualSessions()->find($token);
         $second = new KirbySessionCartStore($secondSession, Uuid::generate(...));
         $this->assertSame($initial->revision(), $second->read()->revision());
         $requestNormalizer = $this->requestNormalizer();
@@ -88,7 +86,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
 
     public function testCallbackFailureReleasesTheLockWithoutWritingPartialState(): void
     {
-        $session = $this->sessions()->create();
+        $session = $this->manualSessions()->create();
         $store = new KirbySessionCartStore($session, Uuid::generate(...));
         $initial = $store->read();
 
@@ -100,7 +98,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
         } catch (RuntimeException) {
             $token = $session->token();
             $this->assertNotNull($token);
-            $other = new KirbySessionCartStore($this->sessions()->get($token), Uuid::generate(...));
+            $other = new KirbySessionCartStore($this->manualSessions()->find($token), Uuid::generate(...));
             $this->assertSame($initial->revision(), $other->read()->revision());
         }
 
@@ -125,8 +123,8 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
 
     public function testSeparateBrowserSessionsNeverShareCarts(): void
     {
-        $firstSession = $this->sessions()->create();
-        $secondSession = $this->sessions()->create();
+        $firstSession = $this->manualSessions()->create();
+        $secondSession = $this->manualSessions()->create();
         $first = new KirbySessionCartStore($firstSession, Uuid::generate(...));
         $second = new KirbySessionCartStore($secondSession, Uuid::generate(...));
         $this->mutator($first)->add(new ProductRequest('shirt'), $this->requestNormalizer());
@@ -138,7 +136,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
 
     public function testShippingCountryPersistsAcrossIndependentStoreInstances(): void
     {
-        $session = $this->sessions()->create();
+        $session = $this->manualSessions()->create();
         $store = new KirbySessionCartStore($session, Uuid::generate(...));
         $initial = $store->read();
         $updated = $this->mutator($store)->updateShippingCountry('PT', $initial->revision());
@@ -148,7 +146,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
         $token = $session->token();
         $this->assertNotNull($token);
 
-        $reloaded = new KirbySessionCartStore($this->sessions()->get($token), Uuid::generate(...));
+        $reloaded = new KirbySessionCartStore($this->manualSessions()->find($token), Uuid::generate(...));
         $this->assertSame('PT', $reloaded->read()->shippingCountry());
         $this->assertSame($updated->revision(), $reloaded->read()->revision());
         $session->destroy();
@@ -156,7 +154,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
 
     public function testOverlappingProcessesSerializeNativeSessionWrites(): void
     {
-        $session = $this->sessions()->create();
+        $session = $this->manualSessions()->create();
         $store = new KirbySessionCartStore($session, Uuid::generate(...));
         $store->read();
         $process = null;
@@ -212,7 +210,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
 
     public function testExpiredKirbySessionStartsAnEmptyCart(): void
     {
-        $session = $this->sessions()->create(['expiryTime' => time() + 2, 'renewable' => false]);
+        $session = $this->manualSessions()->create(['expiryTime' => time() + 2, 'renewable' => false]);
         $store = new KirbySessionCartStore($session, Uuid::generate(...));
         $old = $this->mutator($store)->add(new ProductRequest('shirt'), $this->requestNormalizer());
         $cookie = 'stripe_cart_expiry_test';
@@ -221,13 +219,22 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
         Cookie::set($cookie, $token);
 
         try {
-            $beforeExpiry = new AutoSession($this->environment->workspace()->roots()['sessions'], ['cookieName' => $cookie, 'durationNormal' => 1, 'gcInterval' => false]);
+            $root = $this->environment->workspace()->roots()['sessions'];
+            $beforeExpiry = Sessions::factory($root, [
+                'cookieName' => $cookie,
+                // Kirby extends a resumed session if the configured duration exceeds its original lifetime.
+                'durationNormal' => 1,
+                'gcInterval' => false,
+            ]);
             $resumed = new KirbySessionCartStore($beforeExpiry->get(), Uuid::generate(...));
             $this->assertSame($old->id(), $resumed->read()->id());
             // Exercise normal expiry without changing signed session files or mocking core internals.
             // Bounded to three seconds.
             sleep(3);
-            $automatic = new AutoSession($this->environment->workspace()->roots()['sessions'], ['cookieName' => $cookie, 'gcInterval' => false]);
+            $automatic = Sessions::factory($root, [
+                'cookieName' => $cookie,
+                'gcInterval' => false,
+            ]);
             $freshSession = $automatic->get();
             $fresh = (new KirbySessionCartStore($freshSession, Uuid::generate(...)))->read();
             $this->assertSame([], $fresh->entries());
@@ -236,11 +243,6 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
         } finally {
             unset($_COOKIE[$cookie]);
         }
-    }
-
-    private function sessions(): Sessions
-    {
-        return new Sessions($this->environment->workspace()->roots()['sessions'], ['mode' => 'manual', 'gcInterval' => false]);
     }
 
     private function mutator(KirbySessionCartStore $store): CartMutator

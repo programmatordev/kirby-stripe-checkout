@@ -16,7 +16,11 @@ require dirname(__DIR__, 3) . '/vendor/autoload.php';
 
 /** @var array{root: string, token: string} $input */
 $input = json_decode((string) fgets(STDIN), true, flags: JSON_THROW_ON_ERROR);
-$session = (new Sessions($input['root'], ['mode' => 'manual', 'gcInterval' => false]))->get($input['token']);
+$sessions = Sessions::factory($input['root'], [
+    'mode' => 'manual',
+    'gcInterval' => false,
+]);
+$session = $sessions->find($input['token']);
 $store = new KirbySessionCartStore($session, static fn(): string => bin2hex(random_bytes(8)));
 $mutator = new CartMutator($store, static fn(): string => bin2hex(random_bytes(8)));
 $requestNormalizer = new ProductRequestNormalizer(static fn(ProductRequest $request): Product => new Product(

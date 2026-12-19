@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use DateTimeImmutable;
-use Kirby\Session\Sessions;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
@@ -25,8 +24,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 {
     public function testEarlierStartedIssuancePreservesTheActionCommittedByALaterRequest(): void
     {
-        $sessions = new Sessions($this->environment->workspace()->roots()['sessions'], ['mode' => 'manual', 'gcInterval' => false]);
-        $session = $sessions->create();
+        $session = $this->manualSessions()->create();
         $store = new BrowserAttemptStore($session);
         $context = $this->context();
         $earlierIssuedAt = new DateTimeImmutable('2026-10-09T10:00:00Z');
@@ -34,7 +32,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         $laterAttempt = $store->issue($context, 'https://shop.test/later', $laterIssuedAt);
         $nativeToken = $session->token();
         $this->assertNotNull($nativeToken);
-        $earlierRequestSession = $sessions->get($nativeToken);
+        $earlierRequestSession = $this->manualSessions()->find($nativeToken);
         $earlierRequestStore = new BrowserAttemptStore($earlierRequestSession);
 
         try {
@@ -51,15 +49,14 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 
     public function testEarlierStartedBindingPreservesTheFirstAcceptanceCommittedByALaterRequest(): void
     {
-        $sessions = new Sessions($this->environment->workspace()->roots()['sessions'], ['mode' => 'manual', 'gcInterval' => false]);
-        $session = $sessions->create();
+        $session = $this->manualSessions()->create();
         $store = new BrowserAttemptStore($session);
         $context = $this->context();
         $issuedAt = new DateTimeImmutable('2026-10-09T10:00:00Z');
         $attempt = $store->issue($context, 'https://shop.test/product', $issuedAt);
         $nativeToken = $session->token();
         $this->assertNotNull($nativeToken);
-        $earlierRequestSession = $sessions->get($nativeToken);
+        $earlierRequestSession = $this->manualSessions()->find($nativeToken);
         $earlierRequestStore = new BrowserAttemptStore($earlierRequestSession);
         $earlierBoundAt = $issuedAt->modify('+1 second');
         $boundAt = $issuedAt->modify('+2 seconds');
@@ -81,15 +78,14 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 
     public function testIndependentRequestsPreserveBothActionsAndBindOnlyTheFirstPurchase(): void
     {
-        $sessions = new Sessions($this->environment->workspace()->roots()['sessions'], ['mode' => 'manual', 'gcInterval' => false]);
-        $session = $sessions->create();
+        $session = $this->manualSessions()->create();
         $first = new BrowserAttemptStore($session);
         $context = $this->context();
         $issuedAt = new DateTimeImmutable('2026-10-09T10:00:00Z');
         $attempt = $first->issue($context, 'https://shop.test/product', $issuedAt);
         $nativeToken = $session->token();
         $this->assertNotNull($nativeToken);
-        $secondSession = $sessions->get($nativeToken);
+        $secondSession = $this->manualSessions()->find($nativeToken);
         $second = new BrowserAttemptStore($secondSession);
         $second->load($attempt->token(), $context, $issuedAt);
         $other = $first->issue($context, 'https://shop.test/other', $issuedAt);
@@ -117,9 +113,8 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 
     public function testTheSameTokenAndContextInAnotherBrowserGrantNoAccess(): void
     {
-        $sessions = new Sessions($this->environment->workspace()->roots()['sessions'], ['mode' => 'manual', 'gcInterval' => false]);
-        $firstSession = $sessions->create();
-        $otherSession = $sessions->create();
+        $firstSession = $this->manualSessions()->create();
+        $otherSession = $this->manualSessions()->create();
         $context = $this->context();
         $issuedAt = new DateTimeImmutable();
         $attempt = (new BrowserAttemptStore($firstSession))->issue($context, 'https://shop.test', $issuedAt);

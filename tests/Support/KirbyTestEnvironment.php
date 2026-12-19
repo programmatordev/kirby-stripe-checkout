@@ -6,7 +6,6 @@ namespace ProgrammatorDev\StripeCheckout\Test\Support;
 
 use Closure;
 use Kirby\Cms\App;
-use Kirby\Cms\Blueprint;
 use Kirby\Data\Yaml;
 use Kirby\Filesystem\Dir;
 use Kirby\Filesystem\F;
@@ -58,9 +57,9 @@ final class KirbyTestEnvironment
 
         try {
             App::destroy();
-            // App::destroy() does not reset blueprint definitions shared across applications; each disposable site must load its own overrides.
-            Blueprint::$loaded = [];
-            App::$enableWhoops = false;
+            // Plugin boot hooks run during App construction, before a test can install its own Stripe fake.
+            ApiRequestor::setHttpClient(new BlockingStripeClient());
+            ApiRequestor::resetTelemetry();
 
             if ($roles !== null) {
                 $rolesRoot = $workspace->roots()['site'] . '/blueprints/users';
@@ -107,8 +106,6 @@ final class KirbyTestEnvironment
             $app = new App($appProperties);
 
             $app->impersonate($impersonate);
-            ApiRequestor::setHttpClient(new BlockingStripeClient());
-            ApiRequestor::resetTelemetry();
 
             return new self($workspace, $app, $previousStripeClient, $sessionCookie);
         } catch (Throwable $exception) {

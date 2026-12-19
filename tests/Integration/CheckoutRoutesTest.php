@@ -12,7 +12,7 @@ use Kirby\Cms\User;
 use Kirby\Http\Environment;
 use Kirby\Http\Request;
 use Kirby\Http\Response;
-use Kirby\Session\AutoSession;
+use Kirby\Session\Sessions;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
@@ -1388,9 +1388,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $parameters = $this->requests[0]['parameters'];
         $this->assertIsString($parameters['cancel_url']);
 
-        $cancelled = $this->withUnavailableSession(
-            fn() => $this->sendNavigation($parameters['cancel_url']),
-        );
+        $cancelled = $this->sendNavigation($parameters['cancel_url']);
         $this->assertSame(303, $cancelled->code());
         $this->assertSame('https://storefront.example/cancelled?from=checkout', $cancelled->headers()['Location'] ?? null);
         $this->assertNull($this->kirby->session()->data()->get(CheckoutResultStore::KEY));
@@ -1791,16 +1789,17 @@ final class CheckoutRoutesTest extends KirbyTestCase
      */
     private function withUnavailableSession(Closure $operation): mixed
     {
-        $sessionHandlerProperty = new ReflectionProperty(App::class, 'sessionHandler');
-        $sessionHandler = $this->kirby->sessionHandler();
-        $unavailableSessionHandler = $this->createMock(AutoSession::class);
-        $unavailableSessionHandler->method('get')->willThrowException(new RuntimeException('Session unavailable.'));
-        $sessionHandlerProperty->setValue($this->kirby, $unavailableSessionHandler);
+        // Checkout already initialized the handler. Replacing the session store component now would leave it cached.
+        $sessionsProperty = new ReflectionProperty(App::class, 'sessions');
+        $sessions = $this->kirby->sessions();
+        $unavailableSessions = $this->createStub(Sessions::class);
+        $unavailableSessions->method('get')->willThrowException(new RuntimeException('Session unavailable.'));
+        $sessionsProperty->setValue($this->kirby, $unavailableSessions);
 
         try {
             return $operation();
         } finally {
-            $sessionHandlerProperty->setValue($this->kirby, $sessionHandler);
+            $sessionsProperty->setValue($this->kirby, $sessions);
         }
     }
 

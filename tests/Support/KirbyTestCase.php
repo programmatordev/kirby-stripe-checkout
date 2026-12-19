@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Support;
 
 use Kirby\Cms\App;
+use Kirby\Session\Sessions;
 use PHPUnit\Framework\TestCase;
 
 abstract class KirbyTestCase extends TestCase
@@ -28,5 +29,14 @@ abstract class KirbyTestCase extends TestCase
         }
 
         parent::tearDown();
+    }
+
+    protected function manualSessions(): Sessions
+    {
+        // Kirby caches sessions by token. Give each simulated request its own handler over the same files.
+        return Sessions::factory($this->environment->workspace()->roots()['sessions'], [
+            'mode' => 'manual',
+            'gcInterval' => false,
+        ]);
     }
 }

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
+use Kirby\Blueprint\Blueprint;
 use Kirby\Cms\App;
-use Kirby\Cms\Blueprint;
 use Kirby\Plugin\Plugin;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -21,6 +21,7 @@ final class PluginRegistrationTest extends KirbyTestCase
         $this->assertInstanceOf(Plugin::class, $plugin);
         $this->assertSame(dirname(__DIR__, 2), $plugin->root());
 
+        // Plugin::version() prefers Composer's installed version over the fallback declared in index.php.
         $declaredVersion = new ReflectionProperty($plugin, 'version');
 
         $this->assertSame('0.7.0', $declaredVersion->getValue($plugin));
