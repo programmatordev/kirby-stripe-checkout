@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ["8.2", "8.3", "8.4", "8.5"]
+        php: ["8.3", "8.4", "8.5", "8.6"]
 
     steps:
       - name: Checkout code
@@ -64,33 +64,33 @@ jobs:
           tools: composer:v2
           extensions: intl
           ini-values: pcov.directory=${{ github.workspace }}
-          coverage: ${{ matrix.php == '8.2' && 'pcov' || 'none' }}
+          coverage: ${{ matrix.php == '8.3' && 'pcov' || 'none' }}
 
       - name: Validate Composer configuration
-        if: matrix.php == '8.2'
+        if: matrix.php == '8.3'
         run: composer validate --strict --no-interaction
 
       - name: Audit locked dependencies
-        if: matrix.php == '8.2'
+        if: matrix.php == '8.3'
         run: composer audit --locked --no-interaction
 
       - name: Install locked dependencies
         run: composer install --prefer-dist --no-interaction --no-progress
 
       - name: Run static analysis
-        if: matrix.php == '8.2'
+        if: matrix.php == '8.3'
         run: composer analyse
 
       - name: Check PHP code style
-        if: matrix.php == '8.2'
+        if: matrix.php == '8.3'
         run: composer format:check
 
       - name: Execute tests with coverage
-        if: matrix.php == '8.2'
+        if: matrix.php == '8.3'
         run: composer coverage
 
       - name: Upload coverage report
-        if: matrix.php == '8.2'
+        if: matrix.php == '8.3'
         uses: actions/upload-artifact@v7
         with:
           name: php-coverage
@@ -99,7 +99,7 @@ jobs:
           retention-days: 7
 
       - name: Execute tests
-        if: matrix.php != '8.2'
+        if: matrix.php != '8.3'
         run: vendor/bin/phpunit
 
   # The locked matrix proves reproducibility;
@@ -112,10 +112,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - php: "8.2"
+          - php: "8.3"
             dependencies: Lowest dependencies
             composer_arguments: --prefer-lowest --prefer-stable
-          - php: "8.5"
+          - php: "8.6"
             dependencies: Latest dependencies
             composer_arguments: --prefer-stable
 
@@ -150,7 +150,7 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: "8.2"
+          php-version: "8.3"
           tools: composer:v2
           extensions: intl
           coverage: none
