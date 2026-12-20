@@ -130,8 +130,11 @@ if ($cart !== null) {
 - `count()` counts lines; `totalQuantity()` adds their quantities.
 - `isEmpty()` tells you whether any selections remain.
 - `currency()` returns a Brick Money Currency, or `null` when setup is incomplete.
-- `$item->price()` returns the price of one unit, resolved from either Kirby or Stripe.
-- `$item->image()` returns the first mapped Kirby File, so you can use crops, thumbs, and file metadata. It returns `null` when there is no native file, including external URL-only images and unavailable products. `$item->product()?->imageUrls()` retains the resolved URLs.
+- `$item->product()` returns the whole catalogue product. `$item->variant()` returns the selected variant for a configurable product. Both can be `null` when unavailable.
+- `$item->sku()` and `$item->requiresShipping()` describe the selected item. `$item->request()` retains its reference, quantity and option IDs.
+- `$item->price()` returns the effective unit price after [purchase hooks](products.md#purchase-hooks), including any quantity discount.
+- `$item->image()` returns the first mapped Kirby File for crops, thumbnails and file metadata. It returns `null` for unavailable products and empty galleries.
+- `$item->imageUrls()` returns the same ordered list as the Cart JSON response, up to eight distinct HTTP(S) URLs. Use `$item->product()?->images()` for the [full Kirby gallery](products.md#product-images).
 - `$item->subtotal()` returns that price multiplied by the quantity. Both amounts are exact Brick Money values, or `null` when the item cannot resolve.
 - `$cart->subtotal()` adds the item subtotals. It covers merchandise only, before shipping, discounts, or tax adjustments. It is never a partial total: any unresolved line makes it `null`. An empty, configured cart has a zero subtotal.
 
@@ -144,7 +147,7 @@ For example, three shirts priced at `16.00 EUR` each have `price()` of `16.00 EU
 $thumbnailUrl = $item->image()?->crop(400, 400)->url();
 ```
 
-The File follows the configured image-field priority and ordering. External images are not downloaded or converted into Kirby Files. In Stripe price mode, local Kirby images remain available for your storefront; this does not replace Stripe's own Checkout image data.
+In Stripe Price mode, the storefront can use the local Kirby gallery while Stripe displays its own product images at Checkout.
 
 ### List an item's chosen options
 

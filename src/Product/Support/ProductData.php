@@ -17,6 +17,10 @@ use ProgrammatorDev\StripeCheckout\Support\TextValidator;
  */
 final class ProductData
 {
+    // Stripe accepts up to eight images per inline product. Keep the same limit on stored lines.
+    // https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-line_items-price_data-product_data-images
+    public const MAX_CHECKOUT_IMAGES = 8;
+
     public static function identifier(mixed $value): string
     {
         return self::requiredString($value, 128);
@@ -97,7 +101,7 @@ final class ProductData
      */
     public static function imageUrls(array $imageUrls): array
     {
-        if (count($imageUrls) > 8 || array_is_list($imageUrls) === false) {
+        if (count($imageUrls) > self::MAX_CHECKOUT_IMAGES || array_is_list($imageUrls) === false) {
             throw new InvalidProductException(ProductErrorCode::IMAGES_INVALID);
         }
 
@@ -123,10 +127,6 @@ final class ProductData
      */
     public static function metadata(array $metadata): array
     {
-        if (count($metadata) > 20) {
-            throw new InvalidProductException(ProductErrorCode::METADATA_INVALID);
-        }
-
         $normalized = [];
 
         foreach ($metadata as $key => $value) {

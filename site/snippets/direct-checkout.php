@@ -1,23 +1,32 @@
 <?php
 
-use Kirby\Cms\Page;
-use Kirby\Data\Json;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutBootstrap;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
+use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductOption;
 
 /** @var CheckoutBootstrap $checkoutBootstrap */
-/** @var Page $product */
+/** @var Product|null $product */
 /** @var list<ProductOption> $options */
-/** @var list<array{options: array<string, string>, enabled: bool, price: ?string, requiresShipping: bool, sku: ?string}> $variants */
+/** @var bool $mixedShipping */
 /** @var bool $requiresShipping */
 /** @var array<string, string> $shippingCountryOptions */
 
 $checkoutError = $checkoutBootstrap->error();
 $submissionData = $checkoutBootstrap->submissionData();
 $retainsAcceptedSubmission = isset($submissionData['items']);
+
+// An accepted retry already has its own items, even if the current product can no longer be resolved.
+if (!$retainsAcceptedSubmission && $product === null) {
+    return;
+}
+
 $embeddedCheckout = $checkoutBootstrap->uiMode() === UiMode::Embedded;
-$showShippingCountry = $requiresShipping && $shippingCountryOptions !== [];
+
+// Without JavaScript the country picker cannot follow variant changes.
+// Keep it optional for mixed products and let Checkout enforce the submitted variant's shipping requirement.
+$showShippingCountry = $shippingCountryOptions !== [];
+$requireShippingCountry = $showShippingCountry && !$mixedShipping;
 ?>
 <section class="direct-checkout" aria-labelledby="direct-checkout-title">
     <h2 id="direct-checkout-title">Direct Checkout</h2>
@@ -34,7 +43,6 @@ $showShippingCountry = $requiresShipping && $shippingCountryOptions !== [];
         <?php endif ?>
         <?php if (!$retainsAcceptedSubmission): ?>
             data-product-selection
-            data-variants="<?= esc(Json::encode($variants), 'attr') ?>"
         <?php endif ?>
     >
         <p class="notice error" data-checkout-error role="alert" tabindex="-1" <?= $checkoutError === null ? 'hidden' : '' ?>><?= $checkoutError === null ? '' : esc($checkoutError->message()) ?></p>
@@ -45,7 +53,7 @@ $showShippingCountry = $requiresShipping && $shippingCountryOptions !== [];
             <?php if ($retainsAcceptedSubmission): ?>
                 <p class="checkout-note">This action keeps the product selection accepted by the previous Checkout attempt.</p>
             <?php else: ?>
-                <input type="hidden" name="items[0][reference]" value="<?= esc($product->uuid()->toString(), 'attr') ?>">
+                <input type="hidden" name="items[0][reference]" value="<?= esc($product->reference(), 'attr') ?>">
                 <?php if ($options !== []): ?>
                     <div class="option-fields">
                         <?php foreach ($options as $option): ?>
@@ -65,7 +73,10 @@ $showShippingCountry = $requiresShipping && $shippingCountryOptions !== [];
                     <label>Quantity <input type="number" name="items[0][quantity]" min="1" step="1" value="1" required></label>
                     <label data-direct-shipping="<?= $requiresShipping ? 'true' : 'false' ?>" <?= $showShippingCountry ? '' : 'hidden' ?>>
                         Shipping country
-                        <select name="shippingCountry" <?= $showShippingCountry ? 'required' : 'disabled' ?>>
+                        <?php if ($mixedShipping): ?>
+                            <noscript>(only for products that need shipping)</noscript>
+                        <?php endif ?>
+                        <select name="shippingCountry" <?= $requireShippingCountry ? 'required' : '' ?> <?= $showShippingCountry ? '' : 'disabled' ?>>
                             <option value="">Choose a country</option>
                             <?php foreach ($shippingCountryOptions as $country => $name): ?>
                                 <option value="<?= esc($country, 'attr') ?>"><?= esc($name) ?></option>

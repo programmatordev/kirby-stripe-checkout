@@ -16,6 +16,7 @@ use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\ProductVariant;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
+use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use Throwable;
 
@@ -30,6 +31,7 @@ final readonly class PurchaseItem
     private const VALIDATE = 'programmatordev.stripe-checkout.purchase.validate';
     private const PRICE = 'programmatordev.stripe-checkout.purchase.price';
 
+    /** @param list<string> $imageUrls */
     private function __construct(
         public Product $product,
         public ProductRequest $request,
@@ -37,6 +39,7 @@ final readonly class PurchaseItem
         public Price|StripePriceReference $price,
         public bool $requiresShipping,
         public ?TaxCode $taxCode,
+        public array $imageUrls,
     ) {}
 
     public static function select(Product $product, ProductRequest $request): self
@@ -57,7 +60,40 @@ final readonly class PurchaseItem
             price: $selection->sourcePrice() ?? throw new InvalidProductException(ProductErrorCode::PRICE_MISSING),
             requiresShipping: $selection->requiresShipping() ?? throw new InvalidProductException(ProductErrorCode::SHIPPING_MISSING),
             taxCode: $selection->taxCode(),
+            imageUrls: self::eligibleImageUrls($product),
         );
+    }
+
+    /**
+     * Freeze the eligible URLs before purchase hooks run or a Cart mutation is saved.
+     *
+     * @return list<string>
+     */
+    private static function eligibleImageUrls(Product $product): array
+    {
+        try {
+            $imageUrls = [];
+
+            foreach ($product->images() as $image) {
+                $url = $image->url();
+
+                if (!str_starts_with($url, 'https://') && !str_starts_with($url, 'http://')) {
+                    continue;
+                }
+
+                $imageUrls[$url] = true;
+
+                if (count($imageUrls) === ProductData::MAX_CHECKOUT_IMAGES) {
+                    break;
+                }
+            }
+        } catch (ProductException $error) {
+            throw $error;
+        } catch (Throwable $error) {
+            throw new InvalidProductException(ProductErrorCode::RESOLVER_FAILED, $error);
+        }
+
+        return ProductData::imageUrls(array_keys($imageUrls));
     }
 
     /** @return list<SelectedOption> */
@@ -117,6 +153,7 @@ final readonly class PurchaseItem
             price: $purchasePrice,
             requiresShipping: $this->requiresShipping,
             taxCode: $this->taxCode,
+            imageUrls: $this->imageUrls,
         );
     }
 

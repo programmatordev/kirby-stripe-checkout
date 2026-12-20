@@ -79,7 +79,7 @@ The available mappings and defaults are:
 | `requiresShipping` | `requiresShipping` | `inherit`, `yes`, or `no`. |
 | `options` | `options` | Product options and generated variants. |
 
-The image fields are read in order and duplicate URLs are removed. The first eight usable HTTP(S) images are exposed in the resolved snapshot because that is Stripe Checkout's limit. Extra selected images remain in Kirby; `metadata()['imagesTruncated']` reports that the projection was shortened.
+Image fields are read in the configured order. For example, mapping `['thumbnail', 'gallery']` makes the first selected thumbnail the cover. Selecting the same Kirby file again in the gallery shows it only once. See [Product images](#product-images) for the difference between the storefront gallery and Checkout.
 
 ## Product Tax Codes
 
@@ -137,20 +137,20 @@ Presets are technical editor templates stored in the default language. Translate
 
 ## Rendering options
 
-Convert the configured options field with Kirby's normal field API. The result contains the localized names and effective variant data needed to render and match controls:
+Use the [resolved product](#resolving-a-product) for localized option names and effective variants. Match the shopper's choices by stable option and value IDs.
 
 ```php
 <?php
 
 /** @var Kirby\Cms\Page $page */
 
-$view = $page->options()->toProductOptions();
+$product = $page->toProduct();
 
-foreach ($view->options() as $option) {
+foreach ($product->options() as $option) {
     echo esc($option->name());
 }
 
-$variant = $view->matchVariant([
+$variant = $product->matchVariant([
     'colourOption0001' => 'blueValue000001',
     'sizeOption0000001' => 'largeValue00001',
 ]);
@@ -164,17 +164,15 @@ if ($variant !== null) {
 }
 ```
 
-`price()`, `stripePrice()`, and `requiresShipping()` contain the effective values after applying the product and store fallbacks. In Kirby price mode, `price()` returns an exact Brick `Money` and `stripePrice()` returns `null`. In Stripe price mode, `price()` returns `null` and `stripePrice()` returns the cached validated `StripePrice`. The variant SKU remains `null` when it is not configured because it does not inherit the simple-product SKU.
+`matchVariant()` returns `null` for incomplete, unknown or disabled combinations. A matching variant exposes the effective display price and shipping requirement. Its SKU remains `null` when absent. Use `$product->variants()` to list all combinations, including disabled ones.
 
 `taxCode()` returns the effective validated `TaxCode` when Automatic Tax and Kirby prices are enabled, or `null` when no code is configured or local classification is inactive. The built-in Kirby resolver applies the product code to empty variant codes. Stripe Prices retain their Stripe Product classification instead.
 
-Use the mapped field handle when it differs from the default:
+To convert a particular Kirby field directly, use its field handle. This also works for a translated field or a mapped handle such as `variants`.
 
 ```php
-$view = $page->variants()->toProductOptions();
+$view = $page->options()->toProductOptions();
 ```
-
-For programmatic code that starts with a Page reference instead of a field, use `$site->stripeCheckout()->productOptions($reference)`.
 
 `toArray()` provides a JSON-safe projection with option and value names, variant IDs, complete selected-option maps, active state, SKU, effective price, shipping behavior, and the nullable effective Tax Code ID. Browser values are presentation feedback only; submit the option/value IDs and let the server resolve them again.
 
@@ -192,7 +190,7 @@ use Kirby\Data\Json;
     <?php foreach ($view->options() as $option): ?>
         <label>
             <?= esc($option->name()) ?>
-            <select name="stripeCheckoutSelectedOptions[<?= esc($option->id(), 'attr') ?>]">
+            <select name="options[<?= esc($option->id(), 'attr') ?>]" data-option-id="<?= esc($option->id(), 'attr') ?>">
                 <?php foreach ($option->values() as $value): ?>
                     <option value="<?= esc($value->id(), 'attr') ?>">
                         <?= esc($value->name()) ?>
@@ -207,8 +205,8 @@ use Kirby\Data\Json;
 const form = document.querySelector('[data-product-options]');
 const { variants } = JSON.parse(form.dataset.productOptions);
 const selectedOptions = Object.fromEntries(
-    [...form.querySelectorAll('select')].map(select => [
-        select.name.match(/\[([^\]]+)\]/)[1],
+    [...form.querySelectorAll('[data-option-id]')].map(select => [
+        select.dataset.optionId,
         select.value,
     ]),
 );
@@ -220,46 +218,65 @@ const variant = variants.find(candidate =>
 );
 
 if (variant) {
-    const price = variant.price ?? variant.stripePrice.price;
-    console.log(price, variant.sku, variant.requiresShipping);
+    console.log(variant.price, variant.sku, variant.requiresShipping);
 }
 </script>
 ```
 
 ## Resolving a product
 
-Pass an untrusted page reference, quantity, and optional selected options through `ProductRequest`:
+Use the Page method when rendering a product. If you have a reference instead, use the Site API. Both call the configured product resolver without selecting a variant or running purchase hooks.
 
 ```php
 <?php
 
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
-
+/** @var Kirby\Cms\Page $page */
 /** @var Kirby\Cms\Site $site */
 
-$request = new ProductRequest(
-    reference: 'products/t-shirt',
-    quantity: 2,
-    selectedOptions: [
-        'colourOption0001' => 'blueValue000001',
-        'sizeOption0000001' => 'largeValue00001',
-    ],
-);
+$stripeCheckout = $site->stripeCheckout();
+$product = $page->toProduct();
+$book = $stripeCheckout->product('products/book');
 
-$product = $site->stripeCheckout()->resolveProduct($request);
+echo esc($product->name());
+
+if ($product->options() === [] && ($price = $product->price()) !== null) {
+    echo esc($stripeCheckout->formatMoney($price));
+}
 ```
 
-Quantity defaults to `1` and must be a positive integer. Zero does not mean removal. The plugin imposes no store-specific maximum; a custom resolver can reject quantities according to the store's rules.
+The built-in resolver accepts published Kirby Page locators and returns the canonical Page UUID through `$product->reference()`. Keep the Page for URLs and ordinary content. For example, the raw field can contain `inherit` while `$product->requiresShipping()` returns the store default.
 
-The default resolver accepts the same useful Page locator forms as Kirby, rejects drafts and missing pages, validates the complete request, and normalizes the result to the Page's canonical `page://...` UUID. The returned `Product` is an immutable snapshot containing the exact price, effective shipping boolean, localized option names, optional SKU and images, and matched variant ID.
+A configurable product has base values and a list of variants. The base price or shipping requirement can be `null` if variants supply those values. Display the selected combination's price and shipping together. Using the base values for an invalid selection can advertise the wrong purchase.
 
-In Kirby price mode, `Product::price()` returns a `Price` value; its `price()` method returns the exact Brick `Money`. In Stripe price mode, `Product::price()` returns a `StripePriceReference`, which still needs a Stripe lookup. A converted `StripePrice` exposes its exact Brick `Money` through `price()` as well.
+```php
+$variant = $product->matchVariant($selectedOptions);
 
-`$product->image()` returns the first mapped Kirby File for crops, thumbs, and file metadata; cart items expose the same File through `$item->image()`. It returns `null` for missing images or external URL-only sources. `$product->imageUrls()` retains the resolved URLs in their existing order for Stripe and serialization boundaries, and for external-image fallback. Native File objects are not stored in the cart session.
+if ($variant !== null && ($price = $variant->price()) !== null) {
+    echo esc($stripeCheckout->formatMoney($price));
+    $requiresShipping = $variant->requiresShipping();
+}
+```
 
-A custom resolver that already has a Kirby File can provide `image: $file` alongside `imageUrls`, whose first URL must match `$file->url()`. URL-only resolvers leave `image` unset; the plugin does not download external images or reconstruct Files from URLs.
+Both `price()` methods return exact Brick `Money` for Kirby and Stripe prices, or `null` for an absent price. An invalid amount or unavailable Stripe Price can raise a product exception when read. Reading shipping alone does not look up Stripe Prices. The built-in resolver uses the cached catalogue for display. Checkout retrieves the current Stripe Price and Product before creating a Session.
 
-Resolution is read-only. It does not change stock, create an order, create a Checkout Session, or contact Stripe. In Stripe price mode it returns a validated `StripePriceReference`; the internal charging path retrieves that Price and its Product freshly before the reference can become an effective line.
+### Product images
+
+Use `$page->productImages()->toFiles()` to read a single Kirby field directly. For the complete mapped gallery, use `$product->images()`. The built-in resolver loads the files once, on the first call to `image()` or `images()`. Reading prices, shipping requirements or metadata skips the lookup.
+
+`image()` returns the first image or `null`. `images()` returns a native `Kirby\Cms\Files` collection, including images selected from other pages. Both methods ignore files Kirby does not classify as images. If a translated field has no images, the built-in resolver uses the images from the same field in the default language. Reordering or removing files from the collection leaves the product unchanged.
+
+```php
+$cover = $product->image()?->resize(1000);
+$gallery = $product->images()->offset(1);
+
+foreach ($gallery as $image) {
+    echo $image->crop(240, 240);
+}
+```
+
+Custom resolvers can pass a Kirby `Files` collection with `images: $page->gallery()->toFiles()`. Omit `images` for a product without a gallery.
+
+Cart and Checkout use the first eight distinct HTTP(S) URLs in gallery order, following [Stripe's limit for inline products](https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-line_items-price_data-product_data-images). The storefront keeps the entire gallery. In Stripe Price mode, Stripe uses its own product images at Checkout.
 
 ## Stripe Price mode
 
@@ -300,7 +317,7 @@ Use the mapped field handle when it differs from `stripePrice`. An empty field r
 Generated variants are already converted storefront values. In Stripe mode, `stripePrice()` returns the cached `StripePrice` directly:
 
 ```php
-$variant = $page->options()->toProductOptions()->matchVariant($selectedOptions);
+$variant = $page->toProduct()->matchVariant($selectedOptions);
 $stripePrice = $variant?->stripePrice();
 
 if ($stripePrice !== null) {
@@ -308,7 +325,7 @@ if ($stripePrice !== null) {
 }
 ```
 
-In Kirby mode, the same variant instead exposes an exact Brick `Money` through `price()` and returns `null` from `stripePrice()`. Exactly one price-source accessor is populated. The Panel may preserve inactive-source values, but they are not exposed as effective storefront data.
+Use `price()` for the display amount in either mode. Use `stripePrice()` for Stripe-specific details. It returns `null` for Kirby prices.
 
 This converter uses the same automatically refreshed catalogue as the Panel picker, so it is suitable for storefront display without contacting Stripe on every request. It is not charging authority: Checkout retrieves and validates the Price and Product freshly before creating the Session.
 
@@ -336,46 +353,78 @@ Stripe supplies the authoritative Product name, description, images, amount, cur
 
 Most Kirby stores do not need a custom resolver. If products are normal Kirby pages with different field names, keep the built-in resolver and configure the `products.fields` mapping instead.
 
-Replace the resolver when finding or assembling a product requires a genuinely different data source or business rule, for example:
+Use a custom resolver for an external catalogue or a project-specific lookup such as an ERP SKU. Supply a `ProductResolverInterface` implementation or a closure. Both take a reference and a `ProductResolutionContext` and return a complete catalogue `Product`.
 
-- products stored in an ERP, external API, or database;
-- lookup by SKU or another project-specific identifier instead of a Kirby Page reference;
-- authoritative prices or availability supplied by an external catalogue;
-- configurable products that cannot be represented by the standard variant model;
-- store-specific product rules that require a complete custom resolution step.
-
-Configure either a `ProductResolverInterface` object or a typed PHP closure:
+This example sells one Kirby-priced product in euros. The resolver accepts the Page ID used by `toProduct()` and the canonical reference used for subsequent Cart and Checkout lookups.
 
 ```php
 <?php
 
 use Brick\Money\Money;
+use ProgrammatorDev\StripeCheckout\Product\Exception\ProductNotFoundException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 
 return [
     'programmatordev.stripe-checkout.products.resolver' => static function (
-        ProductRequest $request,
+        string $reference,
         ProductResolutionContext $context,
     ): Product {
-        $currency = $context->settings()->currency()
-            ?? throw new LogicException('The product context requires a store currency.');
+        if (!in_array($reference, ['products/book', 'book'], true)) {
+            throw new ProductNotFoundException();
+        }
 
         return new Product(
-            request: $request,
-            name: 'External product',
-            requiresShipping: false,
-            price: new Price(Money::of('9.50', $currency)),
+            reference: 'book',
+            name: 'Book',
+            requiresShipping: true,
+            price: new Price(Money::of('10.00', 'EUR')),
         );
     },
 ];
 ```
 
-A custom resolver replaces the Kirby Page resolver. The plugin still checks that it did not change the requested quantity or selected options and that its price source and currency match the store configuration. Expected lookup and validation failures use the public `Product\Exception` family with stable `errorCode()` values.
+For configurable products, pass a `ProductOptions` instance as `productOptions`. Each `ProductVariant` supplies its effective price, shipping requirement and tax classification. The plugin checks the price source and currency and selects the requested combination at purchase time. Use `StripePriceReference` for Stripe prices.
 
-Keep cart changes outside the product resolver. For example, add a promotional gift only after the original item has been added successfully.
+## Purchase hooks
+
+Use these optional Kirby hooks for purchase rules with either resolver. Both receive the catalogue `Product $product`, optional `?ProductVariant $variant`, canonical `ProductRequest $request` and `ProductResolutionContext $context`. Request only the named arguments you need.
+
+For example, limit the book above to five copies and charge €8 per copy for three or more.
+
+```php
+<?php
+
+use Brick\Money\Money;
+use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
+use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
+use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
+
+return [
+    'hooks' => [
+        'programmatordev.stripe-checkout.purchase.validate' => function (ProductRequest $request): void {
+            if ($request->reference() === 'book' && $request->quantity() > 5) {
+                throw new ProductUnavailableException();
+            }
+        },
+        'programmatordev.stripe-checkout.purchase.price' => function (
+            Money|StripePriceReference $price,
+            ProductRequest $request,
+        ): Money|StripePriceReference {
+            if ($request->reference() === 'book' && $request->quantity() >= 3 && $price instanceof Money) {
+                return Money::of('8.00', 'EUR');
+            }
+
+            return $price;
+        },
+    ],
+];
+```
+
+The plugin merges identical selections before running the hooks. A validation exception stops pricing and prevents the Cart write. Each pricing hook receives the previous price. Preserve the source and currency. For Stripe pricing, return a `StripePriceReference` for the alternative Price and let Stripe supply the amount.
+
+Cart reads, edits and Checkout can repeat these hooks. Keep them free of side effects. Add a promotional gift in your Cart action after the original addition succeeds. See the [PHP Cart API](cart.md) for accepted unit prices and subtotals.
 
 ## Current boundary
 

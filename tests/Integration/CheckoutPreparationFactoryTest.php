@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Brick\Money\Context\CustomContext;
 use Brick\Money\Money;
+use Kirby\Cms\Files;
 use Kirby\Uuid\Uuid;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
@@ -65,7 +66,10 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
                         taxCode: new TaxCode('txcd_99999999'),
                     ) : new ProductOptions([], []),
                     description: 'Local description',
-                    imageUrls: ['https://example.test/local.jpg'],
+                    images: Files::factory([[
+                        'filename' => 'local.jpg',
+                        'url' => 'https://example.test/local.jpg',
+                    ]], $context->site()),
                     sku: 'SHIRT-L',
                     metadata: ['shipping_class' => 'parcel'],
                     taxCode: new TaxCode('txcd_99999999'),
@@ -154,13 +158,16 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->restart([
             'settings' => ['priceSource' => 'stripe'],
             'stripe' => ['secretKey' => 'sk_test_preparation'],
-            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+            'products' => ['resolver' => static fn(string $reference, ProductResolutionContext $context): Product => new Product(
                 reference: $reference,
                 name: 'Local name',
                 requiresShipping: true,
                 price: new StripePriceReference('price_standard'),
                 description: 'Local description',
-                imageUrls: ['https://example.test/local.jpg'],
+                images: Files::factory([[
+                    'filename' => 'local.jpg',
+                    'url' => 'https://example.test/local.jpg',
+                ]], $context->site()),
             )],
         ]);
         $this->kirby->extend(['hooks' => [

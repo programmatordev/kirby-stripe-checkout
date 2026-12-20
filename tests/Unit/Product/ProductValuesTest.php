@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Unit\Product;
 
 use Brick\Money\Money;
-use Kirby\Cms\File;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
@@ -67,23 +66,6 @@ final class ProductValuesTest extends TestCase
         } catch (InvalidProductException $error) {
             $this->assertSame('product.request_invalid', $error->errorCode());
         }
-    }
-
-    public function testProductRejectsAFileThatDoesNotMatchItsFirstImageUrl(): void
-    {
-        $image = $this->createStub(File::class);
-        $image->method('url')->willReturn('https://example.test/other.jpg');
-        $this->expectException(InvalidProductException::class);
-        $this->expectExceptionMessage('product.images_invalid');
-
-        new Product(
-            reference: 'products/shirt',
-            name: 'Shirt',
-            requiresShipping: false,
-            price: new Price(Money::of('16.00', 'EUR')),
-            imageUrls: ['https://example.test/first.jpg'],
-            image: $image,
-        );
     }
 
     public function testProductOptionsExposeLocalizedNamesAndEffectiveVariantFacts(): void

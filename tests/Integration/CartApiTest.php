@@ -8,6 +8,7 @@ use Brick\Money\Context\CustomContext;
 use Brick\Money\Money;
 use DateTimeImmutable;
 use Kirby\Cms\File;
+use Kirby\Cms\Files;
 use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
 use Kirby\Filesystem\F;
@@ -445,34 +446,49 @@ final class CartApiTest extends KirbyTestCase
         // Kirby forwards image methods through File::__call().
         /** @phpstan-ignore-next-line method.notFound */
         $this->assertSame(1, $image->width());
-        $this->assertSame([$hero->url(), $gallery->url()], $item->product()?->imageUrls());
+        $product = $item->product();
+        $this->assertNotNull($product);
+        $this->assertSame([$hero->url(), $gallery->url()], $item->imageUrls());
+        $this->assertCount(2, $product->images());
+        $this->assertSame($gallery->root(), $product->images()->nth(1)?->root());
 
         $page->update(['hero' => '', 'gallery' => '']);
         $this->assertNull($this->cart()->items()[0]->image());
     }
 
-    public function testExternalImageUrlsDoNotProduceKirbyFiles(): void
+    public function testCartUsesUniquePublicImageUrlsWithoutFilteringTheProductGallery(): void
     {
         $this->restart(['programmatordev.stripe-checkout' => [
-            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+            'products' => ['resolver' => static fn(string $reference, ProductResolutionContext $context): Product => new Product(
                 $reference,
                 'Shirt',
                 false,
                 new Price(Money::of('16.00', 'EUR')),
-                imageUrls: match ($reference) {
-                    'gallery' => ['https://example.test/hero.jpg', 'https://example.test/detail.jpg'],
-                    'single' => ['https://example.test/single.jpg'],
-                    default => [],
-                },
+                images: Files::factory([
+                    [
+                        'filename' => 'cover.jpg',
+                        'url' => '/media/cover.jpg',
+                    ],
+                    [
+                        'filename' => 'front.jpg',
+                        'url' => 'https://cdn.example.test/front.jpg',
+                    ],
+                    [
+                        'filename' => 'same.jpg',
+                        'url' => 'https://cdn.example.test/front.jpg',
+                    ],
+                    [
+                        'filename' => 'back.jpg',
+                        'url' => 'https://cdn.example.test/back.jpg',
+                    ],
+                ], $context->site()),
             )],
         ]]);
-        $cart = $this->cart()->add('gallery')->add('single')->add('no-image');
+        $item = $this->cart()->add('shirt')->items()[0];
 
-        $this->assertNull($cart->items()[0]->image());
-        $this->assertSame(['https://example.test/hero.jpg', 'https://example.test/detail.jpg'], $cart->items()[0]->product()?->imageUrls());
-        $this->assertNull($cart->items()[1]->image());
-        $this->assertSame(['https://example.test/single.jpg'], $cart->items()[1]->product()?->imageUrls());
-        $this->assertNull($cart->items()[2]->image());
+        $this->assertSame('cover.jpg', $item->image()?->filename());
+        $this->assertSame(['https://cdn.example.test/front.jpg', 'https://cdn.example.test/back.jpg'], $item->imageUrls());
+        $this->assertSame(['cover.jpg', 'front.jpg', 'same.jpg', 'back.jpg'], $item->product()?->images()->pluck('filename'));
     }
 
     public function testChosenOptionsExposeStableIdsAndCurrentLanguageLabels(): void

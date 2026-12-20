@@ -43,7 +43,7 @@ final class CartResponseMapper
                 'product' => $product === null ? null : [
                     'name' => $product->name(),
                     'description' => $product->description(),
-                    'images' => $product->imageUrls(),
+                    'images' => $item->imageUrls(),
                     'sku' => $item->sku(),
                     'requiresShipping' => $item->requiresShipping(),
                     'options' => $options,

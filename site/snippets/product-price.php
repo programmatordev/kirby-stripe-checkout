@@ -1,24 +1,15 @@
 <?php
 
-use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
+use ProgrammatorDev\StripeCheckout\Product\Exception\ProductException;
+use ProgrammatorDev\StripeCheckout\Product\Product;
 
-/** @var Kirby\Cms\Page $product */
+/** @var Product|null $product */
 /** @var Kirby\Cms\Site $site */
 
-$stripeCheckout = $site->stripeCheckout();
-$settings = $stripeCheckout->settings();
-$formattedPrice = null;
-
 try {
-    if ($settings->priceSource() === PriceSource::Stripe) {
-        $price = $product->stripePrice()->toProductStripePrice()?->price();
-        $formattedPrice = $price === null ? null : $stripeCheckout->formatMoney($price);
-    } elseif ($settings->currency() !== null && $product->price()->isNotEmpty()) {
-        $formattedPrice = $stripeCheckout->formatMoney($product->price()->value(), $settings->currency());
-    }
-} catch (Throwable) {
-    // A missing/invalid test price must not prevent browsing the other fixtures.
-    // Never expose provider messages or credentials in storefront HTML.
+    $price = $product?->price();
+} catch (ProductException) {
+    $price = null;
 }
 ?>
-<p class="product-price" data-product-price><?= esc($formattedPrice ?? 'Price unavailable') ?></p>
+<p class="product-price" data-product-price><?= $price === null ? 'Price unavailable' : esc($site->stripeCheckout()->formatMoney($price)) ?></p>

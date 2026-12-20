@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Brick\Money\Money;
+use Kirby\Cms\App;
+use Kirby\Cms\File;
 use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
 use Kirby\Filesystem\F;
+use Kirby\Toolkit\A;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
+use ProgrammatorDev\StripeCheckout\Cart\Internal\CartResponseMapper;
+use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductNotFoundException;
@@ -488,12 +493,92 @@ final class ProductResolverTest extends KirbyTestCase
 
         $this->assertSame('Mapped product', $product->name());
         $this->assertNull($product->description());
-        $this->assertSame([], $product->imageUrls());
+        $this->assertTrue($product->images()->isEmpty());
         $this->assertNull($product->image());
         $this->assertTrue($product->requiresShipping());
     }
 
-    public function testImageProjectionPreservesOrderAndReportsStripeOverflow(): void
+    public function testProductKeepsAnIndependentGalleryOfOnlyTheSuppliedImages(): void
+    {
+        $page = $this->publishedProduct('shirt', ['title' => 'Shirt']);
+        $this->createFile($page, 'manual.pdf');
+        $file = $this->createFile($page, 'shirt.jpg');
+        $images = $page->files();
+        $product = new Product('shirt', 'Shirt', images: $images);
+
+        $images->remove($file->id());
+
+        $this->assertSame($file->id(), $product->image()?->id());
+        $this->assertSame(['shirt.jpg'], $product->images()->pluck('filename'));
+    }
+
+    public function testNonImageFilesCannotBecomeTheCoverOrPreventTranslatedGalleryFallback(): void
+    {
+        $page = $this->createMultilingualShirt('Pequeno');
+        $manual = $this->createFile($page, 'manual.pdf');
+        $shirt = $this->createFile($page, 'shirt.jpg');
+        $page = $page->update(['productImages' => Yaml::encode([self::uuidString($manual), self::uuidString($shirt)])], 'en');
+        $page = $page->update(['productImages' => Yaml::encode([self::uuidString($manual)])], 'pt');
+        $this->kirby->setCurrentLanguage('pt');
+
+        $product = $this->stripeCheckout()->product($page->id());
+        $this->assertSame('shirt.jpg', $product->image()?->filename());
+        $this->assertSame(['shirt.jpg'], $product->images()->pluck('filename'));
+
+        $cart = $this->stripeCheckout()->cart();
+        $this->assertNotNull($cart);
+        $cart->add($page->id(), options: ['sizeOption000001' => 'largeValue00001']);
+        $this->assertSame([$shirt->url()], $cart->items()[0]->imageUrls());
+    }
+
+    public function testPageImagesAreResolvedOnceOnFirstUse(): void
+    {
+        $page = $this->publishedProduct('lazy-images', [
+            'title' => 'Shirt',
+            'price' => '16',
+            'productImages' => Yaml::encode(['shirt.jpg']),
+        ]);
+        $product = $this->stripeCheckout()->product($page->id());
+        $this->assertSame('Shirt', $product->name());
+        $this->assertFalse($product->requiresShipping());
+        $this->assertSame([], $product->metadata());
+
+        // The referenced file only becomes available after the product was read.
+        $file = $this->createFile($page, 'shirt.jpg');
+        $this->assertSame($file->url(), $product->image()?->url());
+
+        $page->files()->remove($file->id());
+        $this->assertNull($this->stripeCheckout()->product($page->id())->image());
+        $this->assertSame([$file->url()], $product->images()->pluck('url'));
+    }
+
+    public function testFailedImageLookupCannotLeaveAnUnavailableItemInTheCart(): void
+    {
+        $page = $this->publishedProduct('broken-image', [
+            'title' => 'Shirt',
+            'price' => '16',
+            'productImages' => Yaml::encode(['shirt.jpg']),
+        ]);
+        $this->createFile($page, 'shirt.jpg');
+        $this->kirby->extend(['components' => [
+            'file::url' => static function (): never {
+                throw new \RuntimeException('Image host unavailable.');
+            },
+        ]]);
+        $this->assertSame('shirt.jpg', $this->stripeCheckout()->product($page->id())->image()?->filename());
+        $cart = $this->stripeCheckout()->cart();
+        $this->assertNotNull($cart);
+
+        try {
+            $cart->add($page->id());
+            $this->fail('The Cart accepted a product with an unresolved image.');
+        } catch (CartException $error) {
+            $this->assertSame('cart.product_unavailable', $error->errorCode());
+            $this->assertTrue($this->stripeCheckout()->cart()?->isEmpty());
+        }
+    }
+
+    public function testPurchaseStopsResolvingUrlsAfterEightImagesAndKeepsTheFullGallery(): void
     {
         $page = $this->publishedProduct('image-product', [
             'title' => 'Image product',
@@ -501,27 +586,59 @@ final class ProductResolverTest extends KirbyTestCase
             'requiresShipping' => 'no',
         ]);
         $references = [];
+        $filenames = [];
+        $expectedImageUrls = [];
 
         for ($index = 1; $index <= 9; $index++) {
-            $source = $this->environment->workspace()->root() . '/source-' . $index . '.jpg';
-            F::write($source, 'image-' . $index);
-            $file = $page->createFile([
-                'filename' => 'image-' . $index . '.jpg',
-                'source' => $source,
-            ]);
+            $file = $this->createFile($page, 'image-' . $index . '.jpg');
             $references[] = self::uuidString($file);
+            $filenames[] = $file->filename();
+
+            if ($index <= 8) {
+                $expectedImageUrls[] = $file->mediaUrl();
+            }
         }
 
         $page = $page->update(['productImages' => Yaml::encode($references)]);
+        $this->kirby->extend(['components' => [
+            'file::url' => static function (App $kirby, File $file): string {
+                if ($file->filename() === 'image-9.jpg') {
+                    throw new \RuntimeException('The ninth image is unavailable.');
+                }
+
+                return $file->mediaUrl();
+            },
+        ]]);
         $product = $this->stripeCheckout()->product($page->id());
 
-        $this->assertCount(8, $product->imageUrls());
-        $this->assertStringEndsWith('/image-1.jpg', $product->imageUrls()[0]);
-        $this->assertStringEndsWith('/image-8.jpg', $product->imageUrls()[7]);
-        $this->assertTrue($product->metadata()['imagesTruncated'] ?? false);
+        $images = $product->images();
+        $this->assertSame($filenames, $images->pluck('filename'));
+        $this->assertSame([], $product->metadata());
         $this->assertNotNull($product->image());
         $this->assertSame($references[0], self::uuidString($product->image()));
-        $this->assertSame($product->imageUrls()[0], $product->image()->url());
+        $this->assertSame($product->image(), $images->first());
+
+        $images->remove($product->image()->id());
+        $this->assertSame($filenames, $product->images()->pluck('filename'));
+
+        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
+            ['reference' => $page->id()],
+        ]);
+        $line = $checkout->items()[0];
+        $this->assertSame($expectedImageUrls, $line->imageUrls());
+        $this->assertSame([], $line->metadata());
+
+        $cart = $this->stripeCheckout()->cart();
+        $this->assertNotNull($cart);
+        $cart->add($page->id());
+        $this->assertSame($expectedImageUrls, A::get(CartResponseMapper::cart($cart), 'items.0.product.images'));
+        $this->assertSame(9, $cart->items()[0]->product()?->images()->count());
+
+        $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem($line);
+        $page->update(['productImages' => '']);
+        $restored = OrderLineItemSnapshot::fromArray($snapshot->toArray());
+        $this->assertSame($expectedImageUrls, $restored->imageUrls());
+        $this->assertSame($line->metadata(), $restored->metadata());
     }
 
     public function testCustomClosureResolverReplacesTheBuiltInPageResolver(): void
@@ -626,6 +743,14 @@ final class ProductResolverTest extends KirbyTestCase
             $this->assertSame('product.resolver_failed', $error->errorCode());
             $this->assertInstanceOf(\RuntimeException::class, $error->getPrevious());
         }
+    }
+
+    private function createFile(Page $page, string $filename): File
+    {
+        $source = $this->environment->workspace()->root() . '/' . $filename;
+        F::write($source, $filename);
+
+        return $page->createFile(['source' => $source]);
     }
 
     private function createMultilingualShirt(string $smallLabel): Page

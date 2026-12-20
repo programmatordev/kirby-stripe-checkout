@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Product\Internal;
 
 use Kirby\Cms\File;
+use Kirby\Cms\Files;
 use Kirby\Cms\Language;
 use Kirby\Content\Content;
 use ProgrammatorDev\StripeCheckout\Configuration\ProductConfiguration;
@@ -40,15 +41,6 @@ final class KirbyPageProductResolver implements ProductResolverInterface
             $technicalContent,
             $displayContent->get($fields->options()),
         );
-        $imageFiles = $this->imageFiles(
-            $displayContent,
-            $technicalContent,
-            $fields->images(),
-        );
-        $imageUrls = array_map(
-            static fn(File $imageFile): string => $imageFile->url(),
-            array_slice($imageFiles, 0, 8),
-        );
         $description = $fields->description() === null
             ? null
             : $this->localizedString($displayContent, $technicalContent, $fields->description());
@@ -64,42 +56,36 @@ final class KirbyPageProductResolver implements ProductResolverInterface
             requiresShipping: $this->commerce->requiresShipping($technicalContent, $fields, $context),
             productOptions: $productOptions,
             description: $description,
-            imageUrls: $imageUrls,
             sku: $this->optionalString($technicalContent->get($fields->sku())->value()),
-            metadata: count($imageFiles) > 8 ? ['imagesTruncated' => true] : [],
-            image: $imageFiles[0] ?? null,
             taxCode: $this->commerce->taxCode($technicalContent, $fields, $context),
         );
 
-        return $product->withPagePrice($this->commerce->price($technicalContent, $fields, $context));
+        return $product
+            ->withPagePrice($this->commerce->price($technicalContent, $fields, $context))
+            ->withPageImages(fn(): Files => $this->images($displayContent, $technicalContent, $fields->images()));
     }
 
     /**
      * @param list<string> $fields
-     * @return list<File>
+     * @return Files<File>
      */
-    private function imageFiles(Content $display, Content $technical, array $fields): array
+    private function images(Content $display, Content $technical, array $fields): Files
     {
-        $imagesByUrl = [];
+        $images = new Files();
 
         foreach ($fields as $field) {
-            $files = $display->get($field)->toFiles();
+            // A translation containing only documents should still use the default language's images.
+            $files = $display->get($field)->toFiles()->filter('type', 'image');
 
             if ($files->isEmpty() && $display !== $technical) {
-                $files = $technical->get($field)->toFiles();
+                $files = $technical->get($field)->toFiles()->filter('type', 'image');
             }
 
-            foreach ($files as $file) {
-                $url = $file->url();
-
-                if (preg_match('#^https?://#', $url) === 1) {
-                    // Preserve the Kirby File so templates retain operations such as crop(); URLs are projected only by the caller.
-                    $imagesByUrl[$url] ??= $file;
-                }
-            }
+            // Kirby merges by file ID, so repeated selections keep their position without resolving URLs.
+            $images->add($files);
         }
 
-        return array_values($imagesByUrl);
+        return $images;
     }
 
     private function localizedString(Content $display, Content $technical, string $field): ?string

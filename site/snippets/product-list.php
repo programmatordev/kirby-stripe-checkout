@@ -9,8 +9,8 @@ $products = $catalogue?->children()->listed();
     <p class="notice">No products yet. Add a listed product in the Panel to start testing.</p>
 <?php else: ?>
     <div class="product-grid">
-        <?php foreach ($products as $product): ?>
-            <?php snippet('product-card', ['product' => $product, 'site' => $site]) ?>
+        <?php foreach ($products as $productPage): ?>
+            <?php snippet('product-card', ['productPage' => $productPage, 'site' => $site]) ?>
         <?php endforeach ?>
     </div>
 <?php endif ?>

@@ -64,10 +64,20 @@ final readonly class CartItem
         return $this->lineItem?->requiresShipping();
     }
 
-    /** Returns the original Kirby image for crops/thumbs, or null for external URLs. */
+    /** Returns the original Kirby image for crops and thumbnails. */
     public function image(): ?File
     {
         return $this->product?->image();
+    }
+
+    /**
+     * Checkout skips relative URLs, so the first URL can differ from the storefront cover.
+     *
+     * @return list<string>
+     */
+    public function imageUrls(): array
+    {
+        return $this->lineItem?->imageUrls() ?? [];
     }
 
     /** @return list<SelectedOption> Empty when there are no options or resolution failed. */

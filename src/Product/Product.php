@@ -6,12 +6,15 @@ namespace ProgrammatorDev\StripeCheckout\Product;
 
 use Closure;
 use Kirby\Cms\File;
+use Kirby\Cms\Files;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
+use ProgrammatorDev\StripeCheckout\Product\Exception\ProductException;
 use ProgrammatorDev\StripeCheckout\Product\Internal\HasProductPrice;
 use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
 use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
+use Throwable;
 
 /**
  * Contains trusted product facts and optional request-scoped Kirby image access.
@@ -29,8 +32,8 @@ final class Product
 
     private ?string $description;
 
-    /** @var list<string> */
-    private array $imageUrls;
+    /** @var Files<File>|(Closure(): Files<File>) */
+    private Files|Closure $images;
 
     private ?string $sku;
 
@@ -38,7 +41,7 @@ final class Product
     private array $metadata;
 
     /**
-     * @param array<mixed> $imageUrls
+     * @param Files<File>|null $images
      * @param array<mixed, mixed> $metadata
      */
     public function __construct(
@@ -48,10 +51,9 @@ final class Product
         Price|StripePriceReference|null $price = null,
         private ProductOptions $productOptions = new ProductOptions([], []),
         ?string $description = null,
-        array $imageUrls = [],
+        ?Files $images = null,
         ?string $sku = null,
         array $metadata = [],
-        private ?File $image = null,
         private ?TaxCode $taxCode = null,
     ) {
         $this->reference = ProductData::reference($reference);
@@ -59,13 +61,8 @@ final class Product
         $this->name = ProductData::name($name);
         $this->description = ProductData::optionalString($description, 5000);
         $this->sku = $productOptions->options() === [] ? ProductData::optionalString($sku, 500) : null;
-        $this->imageUrls = ProductData::imageUrls($imageUrls);
 
-        // Native presentation and URL-only consumers must agree on the first image.
-        if ($this->image !== null && $this->image->url() !== ($this->imageUrls[0] ?? null)) {
-            throw new InvalidProductException(ProductErrorCode::IMAGES_INVALID);
-        }
-
+        $this->images = $images?->filter('type', 'image') ?? new Files();
         $this->metadata = ProductData::metadata($metadata);
     }
 
@@ -148,16 +145,47 @@ final class Product
         return $this->description;
     }
 
-    /** The original first image for Kirby transforms; external URLs have no File. */
-    public function image(): ?File
+    /**
+     * @internal
+     * @param Closure(): Files<File> $images
+     */
+    public function withPageImages(Closure $images): self
     {
-        return $this->image;
+        $product = clone $this;
+        $product->images = $images;
+
+        return $product;
     }
 
-    /** @return list<string> */
-    public function imageUrls(): array
+    public function image(): ?File
     {
-        return $this->imageUrls;
+        return $this->resolveImages()->first();
+    }
+
+    /** @return Files<File> */
+    public function images(): Files
+    {
+        // Kirby collections are mutable. A template may reorder or remove images without changing the product.
+        return clone $this->resolveImages();
+    }
+
+    /** @return Files<File> */
+    private function resolveImages(): Files
+    {
+        if ($this->images instanceof Files) {
+            return $this->images;
+        }
+
+        // Lazy file lookups run after the guarded product resolver has returned.
+        try {
+            $this->images = ($this->images)();
+        } catch (ProductException $error) {
+            throw $error;
+        } catch (Throwable $error) {
+            throw new InvalidProductException(ProductErrorCode::RESOLVER_FAILED, $error);
+        }
+
+        return $this->images;
     }
 
     public function sku(): ?string

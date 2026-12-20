@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Brick\Money\Money;
 use DateTimeImmutable;
+use Kirby\Cms\Files;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
@@ -725,7 +726,10 @@ final class SessionRequestBuilderTest extends KirbyTestCase
             true,
             new Price($price),
             description: 'Heavy canvas.',
-            imageUrls: ['https://example.com/bag.jpg'],
+            images: Files::factory([[
+                'filename' => 'bag.jpg',
+                'url' => 'https://example.com/bag.jpg',
+            ]], $this->kirby->site()),
             taxCode: $taxCode,
         );
 

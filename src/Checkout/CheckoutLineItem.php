@@ -96,7 +96,7 @@ final readonly class CheckoutLineItem
         // Local descriptions remain local even when Stripe owns the amount.
         $this->name = $product->name();
         $this->description = $product->description();
-        $this->imageUrls = $product->imageUrls();
+        $this->imageUrls = $purchaseItem->imageUrls;
         $this->requiresShipping = $purchaseItem->requiresShipping;
         $this->options = $purchaseItem->options();
         $this->metadata = $product->metadata();

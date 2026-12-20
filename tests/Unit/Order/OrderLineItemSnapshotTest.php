@@ -133,6 +133,7 @@ final class OrderLineItemSnapshotTest extends TestCase
             'extra' => true,
         ]]];
         yield 'SDK object' => ['metadata', new stdClass()];
+        yield 'duplicate image URLs' => ['images', ['https://example.com/shirt.jpg', 'https://example.com/shirt.jpg']];
     }
 
     /** @param array<string, mixed> $changes */
@@ -157,6 +158,27 @@ final class OrderLineItemSnapshotTest extends TestCase
         yield 'local tax override' => [['taxCode' => 'txcd_33020002']];
     }
 
+    public function testMoreThanTwentyProductMetadataEntriesSurviveTheOrderRoundTrip(): void
+    {
+        $metadata = [];
+
+        for ($index = 1; $index <= 21; $index++) {
+            $metadata['field' . $index] = $index;
+        }
+
+        $product = new Product(
+            reference: 'page://shirt',
+            name: 'T-shirt',
+            requiresShipping: true,
+            price: new Price(Money::of('16', 'EUR')),
+            metadata: $metadata,
+        );
+        $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product));
+        $restored = OrderLineItemSnapshot::fromArray($snapshot->toArray());
+
+        $this->assertEquals($metadata, $restored->metadata());
+    }
+
     public function testFreezesProductDetailsAndSelectedOptions(): void
     {
         $product = new Product(
@@ -172,11 +194,11 @@ final class OrderLineItemSnapshotTest extends TestCase
                 sku: 'SHIRT-L',
                 taxCode: new TaxCode('txcd_33020002'),
             ),
-            imageUrls: ['https://example.com/shirt.jpg'],
         );
 
         $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: 2, selectedOptions: ['size' => 'large']));
         $expected = OrderFixture::lineItemData();
+        $expected['images'] = [];
         $expected['taxCode'] = 'txcd_33020002';
         ksort($expected);
 

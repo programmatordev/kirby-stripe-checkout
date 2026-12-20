@@ -1,4 +1,8 @@
 label: programmatordev.stripe-checkout.product.images.label
 help: programmatordev.stripe-checkout.product.images.help
 type: filepicker
+# Kirby gives the query precedence over parent. Override it with site.images to pick shared images.
+query: model.images
 multiple: true
+uploads:
+  accept: image/*
