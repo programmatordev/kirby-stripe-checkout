@@ -68,7 +68,7 @@ final readonly class CheckoutSubmissionFactory
             checkoutSource: $input->checkoutSource(),
             uiMode: $uiMode,
             languageCode: $this->kirby->languageCode(),
-            userUuid: $this->kirby->user()?->uuid()->toString(),
+            userUuid: $this->kirby->user()?->uuid()?->toString(),
             csrf: (string) $this->kirby->csrf(),
             cart: $cart,
         );

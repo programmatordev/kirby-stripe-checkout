@@ -14,8 +14,10 @@ use ProgrammatorDev\StripeCheckout\Collection\CustomFieldOption;
 use ProgrammatorDev\StripeCheckout\Collection\CustomFieldType;
 use ProgrammatorDev\StripeCheckout\Collection\NameCollectionMode;
 use ProgrammatorDev\StripeCheckout\Collection\TaxIdCollection;
+use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Configuration\Settings;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
@@ -432,11 +434,9 @@ final class SessionRequestBuilder
 
     private function integrationIdentifier(): string
     {
-        $pageUuid = (new StripeCheckoutPageStore($this->kirby))
-            ->initialize()
-            ->uuid()
-            ->toString();
-
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $pageUuid = $page->uuid()?->toString()
+            ?? throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'content.uuid');
         $hash = hash('sha256', $pageUuid, true);
         $suffix = '';
 

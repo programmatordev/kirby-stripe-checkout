@@ -9,6 +9,7 @@ use Kirby\Cms\App;
 use Kirby\Data\Yaml;
 use Kirby\Filesystem\Dir;
 use Kirby\Filesystem\F;
+use Kirby\Uuid\Uuids;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
 use Throwable;
@@ -24,6 +25,7 @@ final class KirbyTestEnvironment
         private readonly TestWorkspace $workspace,
         private readonly App $app,
         private readonly ClientInterface $previousStripeClient,
+        private readonly ?bool $previousUuidState,
         private readonly string $sessionCookie,
     ) {}
 
@@ -53,6 +55,8 @@ final class KirbyTestEnvironment
     ): self {
         $workspace = TestWorkspace::create();
         $previousStripeClient = ApiRequestor::httpClient();
+        // App::destroy() leaves the cached content.uuid setting in place for tests that run without a new App.
+        $previousUuidState = Uuids::$enabled;
         $sessionCookie = 'kirby_test_' . bin2hex(random_bytes(8));
 
         try {
@@ -107,11 +111,18 @@ final class KirbyTestEnvironment
 
             $app->impersonate($impersonate);
 
-            return new self($workspace, $app, $previousStripeClient, $sessionCookie);
+            return new self(
+                workspace: $workspace,
+                app: $app,
+                previousStripeClient: $previousStripeClient,
+                previousUuidState: $previousUuidState,
+                sessionCookie: $sessionCookie,
+            );
         } catch (Throwable $exception) {
             ApiRequestor::setHttpClient($previousStripeClient);
             ApiRequestor::resetTelemetry();
             App::destroy();
+            Uuids::$enabled = $previousUuidState;
             $workspace->remove();
 
             throw $exception;
@@ -141,6 +152,7 @@ final class KirbyTestEnvironment
             ApiRequestor::setHttpClient($this->previousStripeClient);
             ApiRequestor::resetTelemetry();
             App::destroy();
+            Uuids::$enabled = $this->previousUuidState;
             unset($_COOKIE[$this->sessionCookie]);
             $this->workspace->remove();
             $this->closed = true;

@@ -30,7 +30,7 @@ final readonly class BrowserAttemptContextResolver
         DateTimeImmutable $checkedAt,
     ): ?BrowserAttemptContext {
         $checkoutSource = CheckoutSource::from(OrderData::string($checkoutAttempt['source']));
-        $userUuid = $this->kirby->user()?->uuid()->toString();
+        $userUuid = $this->kirby->user()?->uuid()?->toString();
         $guestReference = BrowserAttemptContext::guestReferenceFor($userUuid, (string) $this->kirby->csrf());
         $browserContext = $this->attemptStore->findBoundContextForOrder(
             pageUuid: $pageUuid,

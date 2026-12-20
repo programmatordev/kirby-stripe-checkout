@@ -52,7 +52,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         $this->kirby->setCurrentLanguage('pt');
         $store->initialize()->update([
             'currency' => 'EUR',
-            'successDestination' => $destination->uuid()->toString(),
+            'successDestination' => self::uuidString($destination),
             'cancelDestination' => 'https://merchant.example/cancel?keep=1#section',
             'returnDestination' => '/account',
         ]);

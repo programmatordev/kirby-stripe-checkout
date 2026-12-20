@@ -146,7 +146,6 @@ final class CheckoutSessionCreator
         }
 
         return $this->createSession(
-            page: $page,
             requestContext: $requestContext,
             sessionRequest: $sessionRequest,
             idempotencyKey: $checkoutAttempt->idempotencyKey(),
@@ -228,7 +227,6 @@ final class CheckoutSessionCreator
         // This is recovery in a later PHP request after stripe-php has already exhausted its own retries.
         // Reusing the saved request and key is what prevents the recovery call from creating a second Session.
         return $this->createSession(
-            page: $page,
             requestContext: $requestContext,
             sessionRequest: $sessionRequest,
             idempotencyKey: OrderData::text($checkoutAttempt['idempotencyKey'], 255),
@@ -314,13 +312,14 @@ final class CheckoutSessionCreator
     }
 
     private function createSession(
-        OrderPage $page,
         SessionRequestContext $requestContext,
         SessionRequest $sessionRequest,
         string $idempotencyKey,
         bool $reused,
         DateTimeImmutable $now,
     ): CheckoutSessionPresentation {
+        $orderPageUuid = $requestContext->order()->pageUuid();
+
         try {
             $sessionRecord = $this->sessionGateway->create(
                 request: $sessionRequest,
@@ -328,7 +327,7 @@ final class CheckoutSessionCreator
             );
         } catch (CheckoutSessionGatewayException $error) {
             $page = $this->recordFailure(
-                page: $page,
+                orderPageUuid: $orderPageUuid,
                 failure: $error->failure(),
                 now: $now,
             );
@@ -355,7 +354,7 @@ final class CheckoutSessionCreator
             );
         } catch (CheckoutSessionException $error) {
             $page = $this->recordFailure(
-                page: $page,
+                orderPageUuid: $orderPageUuid,
                 failure: CheckoutSessionFailure::fromProvider(
                     type: CheckoutSessionFailureType::Incompatible,
                     retryable: false,
@@ -378,7 +377,7 @@ final class CheckoutSessionCreator
 
         try {
             $page = $this->associate(
-                page: $page,
+                orderPageUuid: $orderPageUuid,
                 session: $session,
                 now: $now,
             );
@@ -425,8 +424,7 @@ final class CheckoutSessionCreator
         }
 
         return $this->presentation(
-            uiMode: $requestContext->uiMode(),
-            page: $page,
+            requestContext: $requestContext,
             session: $session,
             reused: $reused,
         );
@@ -485,15 +483,14 @@ final class CheckoutSessionCreator
         }
 
         return $this->presentation(
-            uiMode: $requestContext->uiMode(),
-            page: $page,
+            requestContext: $requestContext,
             session: $session,
             reused: true,
         );
     }
 
     private function associate(
-        OrderPage $page,
+        string $orderPageUuid,
         CheckoutSession $session,
         DateTimeImmutable $now,
     ): OrderPage {
@@ -512,7 +509,7 @@ final class CheckoutSessionCreator
             ? [new LifecycleNotification(LifecycleEventType::SessionCreated)] : [];
 
         return $this->orderPageStore->update(
-            uuid: $page->uuid()->toString(),
+            uuid: $orderPageUuid,
             reduce: $reduceOrder,
             notifications: $selectNotifications,
             triggerType: 'checkout.session',
@@ -549,7 +546,7 @@ final class CheckoutSessionCreator
     }
 
     private function recordFailure(
-        OrderPage $page,
+        string $orderPageUuid,
         CheckoutSessionFailure $failure,
         DateTimeImmutable $now,
     ): OrderPage {
@@ -563,7 +560,7 @@ final class CheckoutSessionCreator
         };
 
         return $this->orderPageStore->update(
-            uuid: $page->uuid()->toString(),
+            uuid: $orderPageUuid,
             reduce: $reduceOrder,
         );
     }
@@ -646,14 +643,15 @@ final class CheckoutSessionCreator
     }
 
     private function presentation(
-        UiMode $uiMode,
-        OrderPage $page,
+        SessionRequestContext $requestContext,
         CheckoutSession $session,
         bool $reused,
     ): CheckoutSessionPresentation {
+        $uiMode = $requestContext->uiMode();
+
         return new CheckoutSessionPresentation(
             uiMode: $uiMode,
-            orderPageUuid: $page->uuid()->toString(),
+            orderPageUuid: $requestContext->order()->pageUuid(),
             reused: $reused,
             redirectUrl: $uiMode === UiMode::Hosted ? $session->url() : null,
             clientSecret: $uiMode === UiMode::Embedded ? $session->clientSecret() : null,

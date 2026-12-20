@@ -60,7 +60,7 @@ final class CheckoutBootstrapFactory
             checkoutSource: $checkoutSource,
             uiMode: $uiMode,
             languageCode: $languageCode,
-            userUuid: $this->kirby->user()?->uuid()->toString(),
+            userUuid: $this->kirby->user()?->uuid()?->toString(),
             csrf: $csrf,
             cart: $cart,
         );

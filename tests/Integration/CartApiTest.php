@@ -134,10 +134,11 @@ final class CartApiTest extends KirbyTestCase
     public function testPhpMutationsMergeReferencesAndRefreshTheSameObject(): void
     {
         $page = $this->product();
+        $pageUuid = self::uuidString($page);
         $cart = $this->cart();
         $this->assertSame($cart, $cart->add($page->id(), 2));
         $first = $cart->items()[0];
-        $cart->add($page->uuid()->toString());
+        $cart->add($pageUuid);
         $this->assertSame(1, $cart->count());
         $this->assertSame(3, $cart->totalQuantity());
         $this->assertSame($first->id(), $cart->items()[0]->id());
@@ -146,7 +147,7 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame('48.00', (string) $cart->items()[0]->subtotal()?->getAmount());
         $this->assertSame([], $cart->items()[0]->options());
         $this->assertSame(2, $first->quantity());
-        $this->assertSame($page->uuid()->toString(), $first->request()->reference());
+        $this->assertSame($pageUuid, $first->request()->reference());
         $cart->update($first->id(), 4);
         $revision = $cart->revision();
         $cart->update($first->id(), 4);
@@ -238,6 +239,37 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame(ShippingQuoteStatus::Available, $cart->shippingQuote()?->status());
     }
 
+    public function testDisabledUuidsDoNotQuoteShippingForASignedInCustomerAsAGuest(): void
+    {
+        $quoted = false;
+        $this->restart([
+            'content.uuid' => false,
+            'programmatordev.stripe-checkout' => [
+                'products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
+                    request: $request,
+                    name: 'Physical product',
+                    requiresShipping: true,
+                    price: new Price(Money::of('10.00', 'EUR')),
+                )],
+                'shipping' => ['resolver' => static function () use (&$quoted): ShippingQuote {
+                    $quoted = true;
+                    return ShippingQuote::unavailable();
+                }],
+            ],
+        ]);
+        $user = $this->kirby->users()->create([
+            'email' => 'shipping@example.test',
+            'role' => 'admin',
+            'password' => 'test-password-123',
+        ]);
+        $this->kirby->impersonate($user->id());
+
+        $cart = $this->cart()->add('physical')->updateShippingCountry('PT');
+
+        $this->assertFalse($quoted);
+        $this->assertSame('cart.configuration_invalid', $cart->errors()[0]->code());
+    }
+
     public function testCartBuildsCompleteTrustedShippingResolverContexts(): void
     {
         $receivedCheckout = null;
@@ -287,7 +319,7 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame(CheckoutSource::Cart, $receivedCheckout->checkoutSource());
         $this->assertSame('pt', $receivedCheckout->languageCode());
         $this->assertSame('pt_PT', $receivedCheckout->locale());
-        $this->assertSame($user->uuid()->toString(), $receivedCheckout->userUuid());
+        $this->assertSame(self::uuidString($user), $receivedCheckout->userUuid());
         $this->assertSame(UiMode::Embedded, $receivedCheckout->uiMode());
         $this->assertCount(2, $receivedCheckout->items());
         $this->assertCount(1, $receivedCheckout->shippableItems());
@@ -393,15 +425,16 @@ final class CartApiTest extends KirbyTestCase
         F::write($source, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=', true));
         $hero = $page->createFile(['filename' => 'hero.png', 'source' => $source, 'content' => ['alt' => 'Shirt image']]);
         $gallery = $page->createFile(['filename' => 'gallery.png', 'source' => $hero->root()]);
+        $heroUuid = self::uuidString($hero);
         $page = $page->update([
-            'hero' => Yaml::encode([$hero->uuid()->toString()]),
-            'gallery' => Yaml::encode([$gallery->uuid()->toString(), $hero->uuid()->toString()]),
+            'hero' => Yaml::encode([$heroUuid]),
+            'gallery' => Yaml::encode([self::uuidString($gallery), $heroUuid]),
         ]);
         $cart = $this->cart()->add($page->id());
         $item = $cart->items()[0];
         $image = $item->image();
         $this->assertInstanceOf(File::class, $image);
-        $this->assertSame($hero->uuid()->toString(), $image->uuid()->toString());
+        $this->assertSame($heroUuid, self::uuidString($image));
         $this->assertSame($hero->root(), $image->root());
         $this->assertSame('Shirt image', $image->content()->toArray()['alt']);
         // Kirby forwards image methods through File::__call().
@@ -766,7 +799,7 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame(1, $stripe->requests);
 
         $stripe->amount = 2500;
-        $cart->add($page->uuid()->toString());
+        $cart->add(self::uuidString($page));
         $this->assertSame('75.00', (string) $cart->subtotal()?->getAmount());
         $this->assertSame(2, $stripe->requests);
 

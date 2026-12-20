@@ -7,7 +7,6 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use Brick\Money\Money;
 use DateTimeImmutable;
 use Kirby\Uuid\Uuid;
-use Kirby\Uuid\Uuids;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
@@ -139,7 +138,6 @@ final class OrderIdentityTest extends TestCase
 
     public function testAttemptTokensRequireKirbyContentUuids(): void
     {
-        $previousUuidState = Uuids::$enabled;
         $environment = KirbyTestEnvironment::start(options: ['content.uuid' => false]);
 
         try {
@@ -152,7 +150,6 @@ final class OrderIdentityTest extends TestCase
             $this->assertSame('order.uuid_unavailable', $error->errorCode());
         } finally {
             $environment->close();
-            Uuids::$enabled = $previousUuidState;
         }
     }
 

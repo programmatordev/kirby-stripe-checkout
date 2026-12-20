@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use DateTimeImmutable;
 use Kirby\Cms\App;
+use Kirby\Uuid\Uuids;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResult;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -30,7 +31,8 @@ final readonly class CheckoutResultResolver
 
     public function resolve(): ?CheckoutResult
     {
-        if ($this->kirby->request()->method() !== 'GET') {
+        // A missing user UUID would make a signed-in customer look like a guest when consuming the one-time result.
+        if ($this->kirby->request()->method() !== 'GET' || Uuids::enabled() === false) {
             return null;
         }
 
@@ -48,7 +50,7 @@ final readonly class CheckoutResultResolver
             return null;
         }
 
-        $userUuid = $this->kirby->user()?->uuid()->toString();
+        $userUuid = $this->kirby->user()?->uuid()?->toString();
         $guestReference = BrowserAttemptContext::guestReferenceFor($userUuid, (string) $this->kirby->csrf());
         $state = $this->results->consume(
             reference: $reference,

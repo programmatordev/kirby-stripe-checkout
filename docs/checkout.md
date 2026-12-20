@@ -17,6 +17,8 @@ The default source is `CheckoutSource::Cart`. Cart bootstrap requires an enabled
 
 Configure the store currency, Stripe secret key and webhook signing secret before issuing a bootstrap. Embedded mode additionally requires a publishable key. Missing configuration throws `ConfigurationException` before opening a browser session. Disabled Cart bootstrap throws `CheckoutInputException` with `CheckoutErrorCode::CART_DISABLED`.
 
+Keep Kirby's content UUIDs enabled (the default). Cart and Direct Checkout use them to identify orders and signed-in customers. If `content.uuid` is `false`, `checkout()` throws a `ConfigurationException` for that option, even for guests. Diagnostics also reports the problem.
+
 ## Returned data
 
 `CheckoutBootstrap` is immutable and exposes:

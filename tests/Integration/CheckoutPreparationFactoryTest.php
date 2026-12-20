@@ -95,7 +95,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->assertSame($uuid, $order->uuid());
         $this->assertSame('WEB-' . $uuid, $order->orderNumber());
         $this->assertSame('pt', $order->languageCode());
-        $this->assertSame($user->uuid()->toString(), $order->userUuid());
+        $this->assertSame(self::uuidString($user), $order->userUuid());
         $this->assertSame('64.00', (string) $order->subtotal()->getAmount());
         $this->assertTrue($order->requiresShipping());
         $this->assertTrue($preparation->shipping()?->matches($order));

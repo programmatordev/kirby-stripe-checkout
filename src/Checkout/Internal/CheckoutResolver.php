@@ -134,11 +134,20 @@ final class CheckoutResolver
      */
     public function checkoutContext(array $lineItems, CheckoutSource $checkoutSource): CheckoutContext
     {
+        $productContext = $this->productContext();
+        $user = $productContext->user();
+        $userUuid = $user?->uuid()?->toString();
+
+        // Cart previews can request a shipping quote before Checkout checks its configuration.
+        if ($user !== null && $userUuid === null) {
+            throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'content.uuid');
+        }
+
         $context = new CheckoutContext(
             items: $lineItems,
-            languageCode: $this->productContext()->languageCode(),
-            locale: $this->productContext()->locale(),
-            userUuid: $this->productContext()->user()?->uuid()->toString(),
+            languageCode: $productContext->languageCode(),
+            locale: $productContext->locale(),
+            userUuid: $userUuid,
             checkoutSource: $checkoutSource,
             uiMode: $this->settings->uiMode(),
         );

@@ -62,7 +62,7 @@ final class StripeCheckout
     {
         $checkoutResult = $this->checkoutResult();
         $resumablePageUuid = $checkoutResult?->resumableCheckoutSource() !== null
-            ? $checkoutResult->order()?->uuid()->toString()
+            ? $checkoutResult->order()?->uuid()?->toString()
             : null;
 
         return (new RuntimeFactory($this->kirby))->checkoutBootstrapFactory()->create(

@@ -8,7 +8,6 @@ use DateTimeImmutable;
 use Kirby\Cms\App;
 use Kirby\Panel\Panel;
 use Kirby\Uuid\Uuid;
-use Kirby\Uuid\Uuids;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
@@ -519,21 +518,16 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
     public function testReportsDisabledContentUuids(): void
     {
-        $previousUuidState = Uuids::$enabled;
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(options: ['content.uuid' => false]);
         $this->kirby = $this->environment->app();
 
-        try {
-            $report = (new LocalDiagnostics($this->kirby))->report();
-            $checks = $this->checks($report);
+        $report = (new LocalDiagnostics($this->kirby))->report();
+        $checks = $this->checks($report);
 
-            $this->assertSame(DiagnosticStatus::Fail, $report->status());
-            $this->assertSame(DiagnosticStatus::Fail, $checks['orderIdentity']->status());
-            $this->assertSame('orderIdentity.disabled', $checks['orderIdentity']->messageKey());
-        } finally {
-            Uuids::$enabled = $previousUuidState;
-        }
+        $this->assertSame(DiagnosticStatus::Fail, $report->status());
+        $this->assertSame(DiagnosticStatus::Fail, $checks['orderIdentity']->status());
+        $this->assertSame('orderIdentity.disabled', $checks['orderIdentity']->messageKey());
     }
 
     public function testDoesNotInvokeACustomUuidGeneratorDuringDiagnostics(): void

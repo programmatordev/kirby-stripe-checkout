@@ -174,26 +174,59 @@ final class CheckoutBootstrapTest extends KirbyTestCase
         (new BrowserAttemptStore($this->kirby->session()))->load(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
     }
 
+    #[DataProvider('checkoutWithoutUuids')]
+    public function testCheckoutRequiresKirbyUuidsBeforeIssuingAnAttempt(CheckoutSource $checkoutSource, bool $signedIn): void
+    {
+        $this->restart(uuidsEnabled: false);
+
+        if ($signedIn) {
+            $this->login();
+        }
+
+        try {
+            (new StripeCheckout($this->kirby))->checkout($checkoutSource);
+            $this->fail('Expected Checkout to reject disabled UUIDs.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame(ConfigurationErrorCode::VALUE_INVALID, $error->errorCode());
+            $this->assertSame('content.uuid', $error->path());
+            $this->assertNull($this->kirby->session()->get(BrowserAttemptStore::KEY));
+        }
+    }
+
+    /** @return iterable<string, array{CheckoutSource, bool}> */
+    public static function checkoutWithoutUuids(): iterable
+    {
+        yield 'guest cart' => [CheckoutSource::Cart, false];
+        yield 'signed-in direct checkout' => [CheckoutSource::Direct, true];
+    }
+
     public function testNativeLoginBindsNewActionsToTheUserAndRejectsThePreviousGuestAction(): void
     {
         $this->restart();
+        $guestSubmission = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct)->submissionData();
+        $userUuid = self::uuidString($this->login());
+        $submissionData = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct)->submissionData();
+        $context = BrowserAttemptContext::capture(CheckoutSource::Direct, UiMode::Hosted, null, $userUuid, $submissionData['csrf'], null);
+        $store = new BrowserAttemptStore($this->kirby->session());
+        $attempt = $store->load(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
+        $this->assertSame($userUuid, $attempt->context()->userUuid());
+        $this->assertNull($attempt->context()->guestReference());
+        $this->expectException(CheckoutInputException::class);
+        $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_CONFLICT);
+        $store->load(new AttemptToken($guestSubmission['attemptToken']), $context, new DateTimeImmutable());
+    }
+
+    private function login(): User
+    {
         /** @var User $user */
         $user = $this->kirby->impersonate('kirby', fn() => $this->kirby->users()->create([
             'email' => 'checkout@example.test',
             'role' => 'admin',
             'password' => 'test-password-123',
         ]));
-        $guestSubmission = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct)->submissionData();
         $user->login('test-password-123');
-        $submissionData = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct)->submissionData();
-        $context = BrowserAttemptContext::capture(CheckoutSource::Direct, UiMode::Hosted, null, $user->uuid()->toString(), $submissionData['csrf'], null);
-        $store = new BrowserAttemptStore($this->kirby->session());
-        $attempt = $store->load(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
-        $this->assertSame($user->uuid()->toString(), $attempt->context()->userUuid());
-        $this->assertNull($attempt->context()->guestReference());
-        $this->expectException(CheckoutInputException::class);
-        $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_CONFLICT);
-        $store->load(new AttemptToken($guestSubmission['attemptToken']), $context, new DateTimeImmutable());
+
+        return $user;
     }
 
     /**
@@ -201,11 +234,16 @@ final class CheckoutBootstrapTest extends KirbyTestCase
      * @param list<array<string, mixed>>|null $languages
      * @param array<string, mixed>|null $request
      */
-    private function restart(array $options = [], ?array $languages = null, ?array $request = null): void
-    {
+    private function restart(
+        array $options = [],
+        ?array $languages = null,
+        ?array $request = null,
+        bool $uuidsEnabled = true,
+    ): void {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
             options: [
+                'content.uuid' => $uuidsEnabled,
                 'session' => ['durationNormal' => 900, 'timeout' => 300],
                 'programmatordev.stripe-checkout' => array_replace_recursive([
                     'settings' => ['currency' => 'EUR', 'defaultRequiresShipping' => false],

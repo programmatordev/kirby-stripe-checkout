@@ -39,7 +39,6 @@ final class SubmissionFieldsSnippetTest extends KirbyTestCase
             true,
         );
 
-        $this->assertIsString($html);
         $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5);
         $this->assertStringContainsString('name="csrf" value="csrf-token"', $html);
         $this->assertStringContainsString('name="source" value="direct"', $html);

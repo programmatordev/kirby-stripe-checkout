@@ -35,20 +35,21 @@ final class CartSelectionTest extends KirbyTestCase
             'template' => 'default',
             'content' => ['title' => 'Shirt', 'price' => '16.00'],
         ])->changeStatus('unlisted');
+        $pageUuid = self::uuidString($page);
         $plugin = new StripeCheckout($this->kirby);
         $requestNormalizer = new ProductRequestNormalizer($plugin->resolveProduct(...));
         $store = new InMemoryCartStore(new CartSnapshot(Uuid::generate(), 'initial-revision', [], 100, 100));
         $cart = new CartMutator($store, Uuid::generate(...));
         $first = $cart->add(new ProductRequest($page->id(), 2), $requestNormalizer);
-        $merged = $cart->add(new ProductRequest($page->uuid()->toString(), 3), $requestNormalizer);
+        $merged = $cart->add(new ProductRequest($pageUuid, 3), $requestNormalizer);
         $products = $requestNormalizer->normalizeDirectInput([
             ['reference' => $page->id(), 'quantity' => 2],
-            ['reference' => $page->uuid()->toString(), 'quantity' => 3],
+            ['reference' => $pageUuid, 'quantity' => 3],
         ]);
 
         $this->assertCount(1, $merged->entries());
         $this->assertSame($first->entries()[0]->id(), $merged->entries()[0]->id());
-        $this->assertSame($page->uuid()->toString(), $merged->entries()[0]->request()->reference());
+        $this->assertSame($pageUuid, $merged->entries()[0]->request()->reference());
         $this->assertSame(5, $merged->entries()[0]->request()->quantity());
         $this->assertMatchesRegularExpression($pattern, $merged->id());
         $this->assertMatchesRegularExpression($pattern, $merged->entries()[0]->id());

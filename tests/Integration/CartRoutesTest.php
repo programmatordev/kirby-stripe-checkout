@@ -60,7 +60,7 @@ final class CartRoutesTest extends KirbyTestCase
         $this->assertNull($this->data($added, 'data.cart.items.0.product.metadata'));
         $this->assertNull($this->data($added, 'data.cart.id'));
 
-        $cart = $this->cart()->add($product->uuid()->toString(), 2);
+        $cart = $this->cart()->add(self::uuidString($product), 2);
         $read = $this->send('GET');
         $this->assertSame(json_decode(json_encode(CartResponseMapper::cart($cart), JSON_THROW_ON_ERROR), true), $this->data($read, 'data.cart'));
         $updated = $this->send('PATCH', '/items/' . $itemId, ['quantity' => 4, 'revision' => $cart->revision()]);

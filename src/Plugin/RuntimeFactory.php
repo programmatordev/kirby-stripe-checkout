@@ -10,6 +10,7 @@ use Kirby\Cms\App;
 use Kirby\Cms\Page;
 use Kirby\Content\Field;
 use Kirby\Uuid\Uuid;
+use Kirby\Uuid\Uuids;
 use ProgrammatorDev\StripeCheckout\Cart\Cart;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutator;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartViewFactory;
@@ -34,6 +35,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\RefundRetriever;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestContextFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestCustomizer;
+use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationReport;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
@@ -120,7 +122,7 @@ final class RuntimeFactory
 
     public function checkoutBootstrapFactory(): CheckoutBootstrapFactory
     {
-        $configuration = $this->configurationReport()->configurationOrFail();
+        $configuration = $this->checkoutConfiguration();
         $session = $this->kirby->session();
         $cartStore = new KirbySessionCartStore($session, Uuid::generate(...));
         $attemptStore = new BrowserAttemptStore($session);
@@ -171,7 +173,7 @@ final class RuntimeFactory
 
     public function checkoutSubmissionFactory(): CheckoutSubmissionFactory
     {
-        $configuration = $this->configurationReport()->configurationOrFail();
+        $configuration = $this->checkoutConfiguration();
         $session = $this->kirby->session();
 
         return new CheckoutSubmissionFactory(
@@ -182,6 +184,17 @@ final class RuntimeFactory
             attemptStore: new BrowserAttemptStore($session),
             orderPageStore: $this->orderPageStore(),
         );
+    }
+
+    private function checkoutConfiguration(): Configuration
+    {
+        // UUIDs can be disabled between rendering and submitting a form.
+        // Both requests need stable Order identity and must distinguish signed-in customers from guests.
+        if (Uuids::enabled() === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'content.uuid');
+        }
+
+        return $this->configurationReport()->configurationOrFail();
     }
 
     /** HTTP writes may defer presentation; public cart() reads remain eager. */

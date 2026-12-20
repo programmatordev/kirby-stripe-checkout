@@ -245,7 +245,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $guestOrder = $this->orderData($guestBody);
         $userOrder = $this->orderData($userBody);
         $this->assertArrayNotHasKey('userUuid', $guestOrder);
-        $this->assertSame($user->uuid()->toString(), $userOrder['userUuid']);
+        $this->assertSame(self::uuidString($user), $userOrder['userUuid']);
         $this->assertSame('cs_test_browser', $guestOrder['stripeCheckoutSessionId']);
         $this->assertSame('cs_test_signed_in', $userOrder['stripeCheckoutSessionId']);
         $this->assertSame(['post', 'post'], array_column($this->requests, 'method'));
@@ -1426,6 +1426,16 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $this->restart(options: ['settings' => ['uiMode' => 'invalid']]);
         $this->assertError($this->send($body), 503, 'configuration.not_ready', false);
+    }
+
+    public function testDisablingUuidsAfterBootstrapBlocksSubmissionBeforeProductResolution(): void
+    {
+        $body = $this->submission();
+        $this->kirby = $this->kirby->clone(['options' => ['content.uuid' => false]]);
+
+        $this->assertError($this->send($body), 503, 'configuration.not_ready', false);
+        $this->assertSame(0, $this->resolutions);
+        $this->assertCount(0, $this->requests);
     }
 
     public function testUnavailableOrderStoreReturnsARetryableDependencyFailure(): void
