@@ -23,7 +23,6 @@ use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Shipping\DeliveryEstimate;
@@ -37,6 +36,7 @@ use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Test\Support\InitiatingShippingSnapshotFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 
 final class SessionRequestBuilderTest extends KirbyTestCase
 {
@@ -367,21 +367,25 @@ final class SessionRequestBuilderTest extends KirbyTestCase
     public function testInlineProductNameIdentifiesTheSelectedVariant(): void
     {
         $product = new Product(
-            request: new ProductRequest('poster', selectedOptions: [
-                'format' => 'printed',
-                'language' => 'portuguese',
-            ]),
+            reference: 'poster',
             name: 'Poster',
             requiresShipping: true,
             price: new Price(Money::of('22.00', 'EUR')),
-            selectedOptions: [
-                new SelectedOption('format', 'Format', 'printed', 'Printed'),
-                new SelectedOption('language', 'Language', 'portuguese', 'Portuguese'),
-            ],
-            variantId: 'printedPortuguese',
+            productOptions: ProductFixture::singleVariant(
+                options: [
+                    new SelectedOption('format', 'Format', 'printed', 'Printed'),
+                    new SelectedOption('language', 'Language', 'portuguese', 'Portuguese'),
+                ],
+                price: new Price(Money::of('22.00', 'EUR')),
+                requiresShipping: true,
+                id: 'printedPortuguese',
+            ),
         );
         $parameters = $this
-            ->build($this->checkout(new CheckoutLineItem($product)))
+            ->build($this->checkout(ProductFixture::lineItem($product, selectedOptions: [
+                'format' => 'printed',
+                'language' => 'portuguese',
+            ])))
             ->parameters();
         $lineItems = $parameters['line_items'] ?? null;
 
@@ -716,7 +720,7 @@ final class SessionRequestBuilderTest extends KirbyTestCase
     ): CheckoutContext {
         $price = Money::of($amount, 'EUR');
         $product = new Product(
-            new ProductRequest('canvas-bag', 2),
+            'canvas-bag',
             'Canvas bag',
             true,
             new Price($price),
@@ -726,7 +730,7 @@ final class SessionRequestBuilderTest extends KirbyTestCase
         );
 
         return $this->checkout(
-            new CheckoutLineItem($product),
+            ProductFixture::lineItem($product, quantity: 2),
             $languageCode,
             $uiMode,
         );
@@ -736,14 +740,14 @@ final class SessionRequestBuilderTest extends KirbyTestCase
     {
         $price = Money::of('25.00', 'EUR');
         $product = new Product(
-            new ProductRequest('stripe-shirt'),
+            'stripe-shirt',
             'Stripe shirt',
             false,
             new StripePriceReference('price_standard'),
         );
 
         return $this->checkout(
-            new CheckoutLineItem($product, new StripePrice(
+            ProductFixture::lineItem($product, stripePrice: new StripePrice(
                 priceId: 'price_standard',
                 productId: 'prod_standard',
                 name: 'Provider product',

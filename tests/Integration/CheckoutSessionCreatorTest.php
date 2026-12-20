@@ -24,6 +24,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutPreparationFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionCreator;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutUrlBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\InitiatingShippingSnapshot;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestContextFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestCustomizer;
@@ -64,6 +65,7 @@ use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Stripe\StripeApiClientFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\InitiatingShippingSnapshotFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use ProgrammatorDev\StripeCheckout\Test\Support\Stripe\FakeCheckoutSessionGateway;
 use RuntimeException;
 use Stripe\ApiRequestor;
@@ -1462,8 +1464,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             now: $now,
         );
         $changedCheckout = new CheckoutContext(
-            items: $change === 'currency' ? [new CheckoutLineItem(new Product(
-                request: new ProductRequest('page://product'),
+            items: $change === 'currency' ? [ProductFixture::lineItem(new Product(
+                reference: 'page://product',
                 name: 'Product',
                 requiresShipping: true,
                 price: new Price(Money::of('16', 'USD')),
@@ -1766,18 +1768,23 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             quantity: 2,
             selectedOptions: ['size' => $selectedOption],
         );
+        $sourcePrice = $stripePrice ? new StripePriceReference('price_checkouttest') : new Price($price);
         $product = new Product(
-            request: $request,
+            reference: $request->reference(),
             name: 'T-shirt',
             requiresShipping: $requiresShipping,
-            price: $stripePrice ? new StripePriceReference('price_checkouttest') : new Price($price),
-            selectedOptions: [new SelectedOption(
-                optionId: 'size',
-                optionName: 'Size',
-                valueId: $selectedOption,
-                valueName: ucfirst($selectedOption),
-            )],
-            variantId: 'variant-' . $selectedOption,
+            price: $sourcePrice,
+            productOptions: ProductFixture::singleVariant(
+                options: [new SelectedOption(
+                    optionId: 'size',
+                    optionName: 'Size',
+                    valueId: $selectedOption,
+                    valueName: ucfirst($selectedOption),
+                )],
+                price: $sourcePrice,
+                requiresShipping: $requiresShipping,
+                id: 'variant-' . $selectedOption,
+            ),
         );
         $resolvedStripePrice = $stripePrice ? new StripePrice(
             priceId: 'price_checkouttest',
@@ -1786,15 +1793,15 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             unitPrice: (new StripeCurrencyRegistry())->fromMoney($price),
             taxBehavior: \Stripe\Price::TAX_BEHAVIOR_UNSPECIFIED,
         ) : null;
-        $lineItems = [new CheckoutLineItem($product, $resolvedStripePrice)];
+        $lineItems = [new CheckoutLineItem(PurchaseItem::select($product, $request), $resolvedStripePrice)];
 
         if ($mixed) {
-            $lineItems[] = new CheckoutLineItem(new Product(
-                request: new ProductRequest('page://digital'),
+            $lineItems[] = ProductFixture::lineItem(new Product(
+                reference: 'page://digital',
                 name: 'Digital product',
                 requiresShipping: false,
-                price: $product->price(),
-            ), $resolvedStripePrice);
+                price: $sourcePrice,
+            ), stripePrice: $resolvedStripePrice);
         }
 
         return new CheckoutContext(

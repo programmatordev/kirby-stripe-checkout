@@ -80,7 +80,7 @@ final class LocalDiagnostics
             $stripe = $configuration->stripe();
             $settings = $configuration->settings();
 
-            if ($settings->automaticTax() && $settings->priceSource() === PriceSource::Kirby) {
+            if ($settings->usesLocalTaxCodes()) {
                 $checks[] = $this->taxCodes($runtime);
             }
 

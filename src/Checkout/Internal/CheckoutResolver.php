@@ -10,16 +10,13 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
-use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Configuration\Settings;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\ShippingCountryOptions;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
-use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Internal\GuardedProductResolver;
 use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
@@ -56,7 +53,7 @@ final class CheckoutResolver
         private readonly Closure $productContextFactory,
         private readonly GuardedProductResolver $productResolver,
         private readonly Closure $stripePriceResolverFactory,
-        private readonly TaxCodeValidator $taxCodeValidator,
+        private readonly ?TaxCodeValidator $taxCodeValidator,
         private readonly ShippingQuotePipeline $shippingQuotes,
         private readonly ShippingCountryOptions $shippingCountryOptions,
         private readonly bool $customShippingResolver,
@@ -72,17 +69,9 @@ final class CheckoutResolver
             ?? throw new ConfigurationException(ConfigurationErrorCode::REQUIRED_MISSING, 'settings.currency');
     }
 
-    public function resolveProduct(ProductRequest $request): Product
+    public function resolveProduct(string $reference): Product
     {
-        $context = $this->productContext();
-        $product = $this->productResolver->resolve(
-            $request,
-            $context,
-        );
-
-        $this->taxCodeValidator->validate($product->taxCode(), $context);
-
-        return $product;
+        return $this->productResolver->resolve($reference, $this->productContext());
     }
 
     /** Resolves untrusted cartless product input into the shared trusted context. */
@@ -94,12 +83,12 @@ final class CheckoutResolver
     /** @param non-empty-list<ProductRequest> $requests Parsed at the owning input boundary. */
     public function directCheckoutContextFromRequests(array $requests): CheckoutContext
     {
-        $products = (new ProductRequestNormalizer($this->resolveProduct(...)))
+        $purchaseItems = (new ProductRequestNormalizer($this->resolveProduct(...)))
             ->normalizeDirectRequests($requests);
         $lineItems = [];
 
-        foreach ($products as $product) {
-            $lineItems[] = $this->checkoutLineItem(PurchaseItem::resolve($product, $this->productContext()));
+        foreach ($purchaseItems as $purchaseItem) {
+            $lineItems[] = $this->checkoutLineItem($purchaseItem->applyHooks($this->productContext()));
         }
 
         return $this->checkoutContext($lineItems, CheckoutSource::Direct);
@@ -111,16 +100,12 @@ final class CheckoutResolver
             ? $this->resolveStripePrice($purchaseItem->price)
             : null;
 
-        return new CheckoutLineItem(
-            product: $purchaseItem->product,
-            stripePrice: $stripePrice,
-            purchasePrice: $purchaseItem->price,
-        );
+        return new CheckoutLineItem($purchaseItem, $stripePrice);
     }
 
-    public function acceptCartPurchase(Product $product): void
+    public function acceptCartPurchase(PurchaseItem $purchaseItem): void
     {
-        $purchaseItem = PurchaseItem::resolve($product, $this->productContext());
+        $purchaseItem = $purchaseItem->applyHooks($this->productContext());
 
         if ($purchaseItem->price instanceof StripePriceReference) {
             $this->resolveStripePrice($purchaseItem->price);
@@ -139,14 +124,9 @@ final class CheckoutResolver
             return $acceptedPurchaseItem;
         }
 
-        $product = $this->resolveProduct($request);
+        $product = $this->resolveProduct($request->reference());
 
-        // A stored Cart selection must never silently become another product.
-        if (ProductRequestData::sameItem($request, $product->request()) === false) {
-            throw new InvalidProductException(ProductErrorCode::RESOLVER_CHANGED_REQUEST);
-        }
-
-        return PurchaseItem::resolve($product, $this->productContext());
+        return PurchaseItem::select($product, $request)->applyHooks($this->productContext());
     }
 
     /**
@@ -234,12 +214,7 @@ final class CheckoutResolver
 
     public function validateTaxCode(TaxCode $taxCode): void
     {
-        // Inactive local classification must not require a current product context just to map an already frozen order into a Session request.
-        if ($this->settings->automaticTax() === false || $this->settings->priceSource() !== PriceSource::Kirby) {
-            return;
-        }
-
-        $this->taxCodeValidator->validate($taxCode, $this->productContext());
+        $this->taxCodeValidator?->validate($taxCode);
     }
 
     private function productContext(): ProductResolutionContext

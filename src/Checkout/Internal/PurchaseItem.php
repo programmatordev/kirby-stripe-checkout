@@ -14,7 +14,9 @@ use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\ProductVariant;
+use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
+use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use Throwable;
 
 /**
@@ -33,30 +35,61 @@ final readonly class PurchaseItem
         public ProductRequest $request,
         public ?ProductVariant $variant,
         public Price|StripePriceReference $price,
+        public bool $requiresShipping,
+        public ?TaxCode $taxCode,
     ) {}
 
-    public static function resolve(Product $product, ProductResolutionContext $context): self
+    public static function select(Product $product, ProductRequest $request): self
     {
-        $request = $product->request();
-        $sourcePrice = $product->price();
-        // The resolver has already rejected disabled combinations and applied the selected variant's overrides.
-        $variant = $product->variantId() === null ? null : new ProductVariant(
-            id: $product->variantId(),
-            selectedOptions: $request->selectedOptions(),
-            enabled: true,
-            sourcePrice: $sourcePrice,
-            requiresShipping: $product->requiresShipping(),
-            sku: $product->sku(),
-            taxCode: $product->taxCode(),
+        if ($product->reference() !== $request->reference()) {
+            throw new InvalidProductException(ProductErrorCode::RESOLVER_CHANGED_REQUEST);
+        }
+
+        $variant = $product->variantForPurchase($request->selectedOptions());
+
+        // Variant values already include inheritance. A missing effective value cannot fall back to the base again.
+        $selection = $variant ?? $product;
+
+        return new self(
+            product: $product,
+            request: $request,
+            variant: $variant,
+            price: $selection->sourcePrice() ?? throw new InvalidProductException(ProductErrorCode::PRICE_MISSING),
+            requiresShipping: $selection->requiresShipping() ?? throw new InvalidProductException(ProductErrorCode::SHIPPING_MISSING),
+            taxCode: $selection->taxCode(),
         );
+    }
+
+    /** @return list<SelectedOption> */
+    public function options(): array
+    {
+        $options = [];
+
+        // Requests sort IDs for matching. Preserve the catalogue's display order for Cart and Order labels.
+        foreach ($this->product->options() as $option) {
+            $valueId = $this->request->selectedOptions()[$option->id()];
+
+            foreach ($option->values() as $value) {
+                if ($value->id() === $valueId) {
+                    $options[] = new SelectedOption($option->id(), $option->name(), $valueId, $value->name());
+                    break;
+                }
+            }
+        }
+
+        return $options;
+    }
+
+    public function applyHooks(ProductResolutionContext $context): self
+    {
         $kirby = $context->site()->kirby();
         $arguments = [
-            'product' => $product,
-            'variant' => $variant,
-            'request' => $request,
+            'product' => $this->product,
+            'variant' => $this->variant,
+            'request' => $this->request,
             'context' => $context,
         ];
-        $price = $sourcePrice instanceof Price ? $sourcePrice->price() : $sourcePrice;
+        $price = $this->price instanceof Price ? $this->price->price() : $this->price;
 
         try {
             // A rejection stops later validation hooks and prevents pricing.
@@ -71,11 +104,19 @@ final readonly class PurchaseItem
             throw new InvalidProductException(ProductErrorCode::PURCHASE_HOOK_FAILED, $error);
         }
 
+        $purchasePrice = self::normalizePurchasePrice($this->price, $price);
+
+        if ($purchasePrice === $this->price) {
+            return $this;
+        }
+
         return new self(
-            product: $product,
-            request: $request,
-            variant: $variant,
-            price: self::normalizePurchasePrice($sourcePrice, $price),
+            product: $this->product,
+            request: $this->request,
+            variant: $this->variant,
+            price: $purchasePrice,
+            requiresShipping: $this->requiresShipping,
+            taxCode: $this->taxCode,
         );
     }
 

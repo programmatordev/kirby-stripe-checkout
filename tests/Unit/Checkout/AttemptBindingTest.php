@@ -13,7 +13,6 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptBinding;
@@ -24,6 +23,7 @@ use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 
 final class AttemptBindingTest extends TestCase
 {
@@ -246,8 +246,8 @@ final class AttemptBindingTest extends TestCase
     private function checkout(CheckoutSource $checkoutSource = CheckoutSource::Cart, ?string $userUuid = null): CheckoutContext
     {
         return new CheckoutContext(
-            items: [new CheckoutLineItem(new Product(
-                request: new ProductRequest('shirt'),
+            items: [ProductFixture::lineItem(new Product(
+                reference: 'shirt',
                 name: 'Shirt',
                 requiresShipping: false,
                 price: new Price(Money::of('16', 'EUR')),

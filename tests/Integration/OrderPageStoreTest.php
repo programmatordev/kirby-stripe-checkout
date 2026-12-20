@@ -25,7 +25,6 @@ use Kirby\Uuid\Uri;
 use Kirby\Uuid\Uuid;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutAttempt;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
@@ -52,13 +51,14 @@ use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
+use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
 use RuntimeException;
 use Stripe\Charge;
@@ -2032,15 +2032,19 @@ final class OrderPageStoreTest extends KirbyTestCase
         }
 
         $product = new Product(
-            request: new ProductRequest('product', 2, $requestedOptions),
+            reference: 'product',
             name: 'Product',
             requiresShipping: $requiresShipping,
             price: new Price($price),
-            selectedOptions: $selectedOptions,
-            variantId: $selectedOptions === [] ? null : 'selected-variant',
+            productOptions: $selectedOptions === [] ? new ProductOptions([], []) : ProductFixture::singleVariant(
+                options: $selectedOptions,
+                price: new Price($price),
+                requiresShipping: $requiresShipping,
+                id: 'selected-variant',
+            ),
         );
         $checkout = new CheckoutContext(
-            items: [new CheckoutLineItem($product)],
+            items: [ProductFixture::lineItem($product, quantity: 2, selectedOptions: $requestedOptions)],
             languageCode: $this->kirby->languageCode(),
             locale: 'en_US',
             userUuid: $userUuid,

@@ -4,15 +4,21 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Product;
 
-use Brick\Money\Money;
+use Closure;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
+use ProgrammatorDev\StripeCheckout\Product\Internal\HasProductPrice;
+use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
 use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 
 /** Exposes one variant with its effective commerce values. */
-final readonly class ProductVariant
+final class ProductVariant
 {
+    use HasProductPrice;
+
+    private ?TaxCodeValidator $taxCodeValidator = null;
+
     private string $id;
 
     /** @var array<string, string> */
@@ -20,16 +26,20 @@ final readonly class ProductVariant
 
     private ?string $sku;
 
-    /** @param array<mixed, mixed> $selectedOptions */
+    /**
+     * @param array<mixed, mixed> $selectedOptions
+     * @param ?TaxCode $taxCode The effective classification after inheritance. Null leaves the choice to Stripe.
+     */
     public function __construct(
         string $id,
         array $selectedOptions,
         private bool $enabled,
-        private Price|StripePrice|StripePriceReference $sourcePrice,
-        private bool $requiresShipping,
+        Price|StripePriceReference|null $price,
+        private ?bool $requiresShipping,
         ?string $sku = null,
         private ?TaxCode $taxCode = null,
     ) {
+        $this->sourcePrice = $price;
         $this->id = ProductData::identifier($id);
         $normalized = [];
 
@@ -71,28 +81,37 @@ final readonly class ProductVariant
         return $this->sku;
     }
 
-    public function price(): ?Money
+    /**
+     * @internal
+     * @param Closure(StripePriceReference): StripePrice $resolver
+     */
+    public function withStripePriceResolver(Closure $resolver): self
     {
-        return $this->sourcePrice instanceof Price
-            ? $this->sourcePrice->price()
-            : null;
-    }
+        $variant = clone $this;
+        $variant->stripePriceResolver = $resolver;
 
-    public function stripePrice(): ?StripePrice
-    {
-        return $this->sourcePrice instanceof StripePrice
-            ? $this->sourcePrice
-            : null;
+        return $variant;
     }
 
     public function requiresShipping(): bool
     {
-        return $this->requiresShipping;
+        return $this->requiresShipping ?? throw new InvalidProductException(ProductErrorCode::SHIPPING_MISSING);
     }
 
     public function taxCode(): ?TaxCode
     {
+        $this->taxCodeValidator?->validate($this->taxCode);
+
         return $this->taxCode;
+    }
+
+    /** @internal */
+    public function withTaxCodeValidator(TaxCodeValidator $validator): self
+    {
+        $variant = clone $this;
+        $variant->taxCodeValidator = $validator;
+
+        return $variant;
     }
 
     /**
@@ -135,8 +154,8 @@ final readonly class ProductVariant
                 'nickname' => $stripePrice->nickname(),
                 'taxCode' => $stripePrice->taxCode(),
             ],
-            'requiresShipping' => $this->requiresShipping,
-            'taxCode' => $this->taxCode?->id(),
+            'requiresShipping' => $this->requiresShipping(),
+            'taxCode' => $this->taxCode()?->id(),
         ];
     }
 }

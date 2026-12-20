@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Product\Internal;
 
-use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
-use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeCatalogue;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Tax\TaxErrorCode;
@@ -19,13 +17,9 @@ final class TaxCodeValidator
 
     public function __construct(private readonly TaxCodeCatalogue $catalogue) {}
 
-    public function validate(?TaxCode $code, ProductResolutionContext $context): void
+    public function validate(?TaxCode $code): void
     {
-        if (
-            $context->settings()->automaticTax() === false
-            || $context->priceSource() !== PriceSource::Kirby
-            || $code === null
-        ) {
+        if ($code === null) {
             return;
         }
 

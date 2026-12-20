@@ -312,7 +312,7 @@ final class SessionRequestBuilder
             'unit_amount' => $lineItem->providerPriceAmount(),
         ];
 
-        if ($this->settings->automaticTax() && $this->settings->priceSource() === PriceSource::Kirby) {
+        if ($this->settings->usesLocalTaxCodes()) {
             // Omission delegates to Stripe's presets; local policy applies only to inline prices, never to an existing Stripe Price or Product.
             // https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-line_items-price_data-tax_behavior
             if ($this->settings->taxBehavior() !== TaxBehavior::StripeDefault) {

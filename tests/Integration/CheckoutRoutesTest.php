@@ -572,13 +572,13 @@ final class CheckoutRoutesTest extends KirbyTestCase
                     'amount' => '4.90',
                 ]],
             ]]],
-            'products' => ['resolver' => function (ProductRequest $request): Product {
-                if ($request->reference() === 'unavailable') {
+            'products' => ['resolver' => function (string $reference): Product {
+                if ($reference === 'unavailable') {
                     throw new ProductUnavailableException();
                 }
 
                 return new Product(
-                    request: $request,
+                    reference: $reference,
                     name: 'Product',
                     requiresShipping: true,
                     price: new Price(Money::of('16.00', 'EUR')),
@@ -1560,9 +1560,9 @@ final class CheckoutRoutesTest extends KirbyTestCase
             options: ['programmatordev.stripe-checkout' => array_replace_recursive([
                 'settings' => ['currency' => 'EUR', 'defaultRequiresShipping' => false, 'uiMode' => $uiMode->value],
                 'stripe' => ['secretKey' => 'sk_test_server', 'webhookSecret' => 'whsec_test_hook', 'publishableKey' => 'pk_test_browser'],
-                'products' => ['resolver' => function (ProductRequest $request): Product {
+                'products' => ['resolver' => function (string $reference): Product {
                     $this->resolutions++;
-                    return new Product(request: $request, name: 'Product', requiresShipping: $request->reference() === 'physical', price: new Price(Money::of($this->price, 'EUR')));
+                    return new Product(reference: $reference, name: 'Product', requiresShipping: $reference === 'physical', price: new Price(Money::of($this->price, 'EUR')));
                 }],
             ], $options)],
             languages: [

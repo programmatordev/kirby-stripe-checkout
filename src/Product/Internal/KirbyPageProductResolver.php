@@ -9,13 +9,10 @@ use Kirby\Cms\Language;
 use Kirby\Content\Content;
 use ProgrammatorDev\StripeCheckout\Configuration\ProductConfiguration;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
-use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolverInterface;
-use Throwable;
 
 /**
  * Resolves published Kirby Pages through the configured content-field map.
@@ -27,42 +24,22 @@ final class KirbyPageProductResolver implements ProductResolverInterface
     public function __construct(
         private readonly ProductConfiguration $configuration,
         private readonly KirbyPageLocator $locator = new KirbyPageLocator(),
-        private readonly ProductOptionsSchema $schema = new ProductOptionsSchema(),
         private readonly ProductCommerceResolver $commerce = new ProductCommerceResolver(),
     ) {}
 
     public function resolve(
-        ProductRequest $request,
+        string $reference,
         ProductResolutionContext $context,
     ): Product {
-        $page = $this->locator->find($context->site(), $request->reference());
+        $page = $this->locator->find($context->site(), $reference);
         $fields = $this->configuration->fields();
         $language = Language::ensure($context->languageCode());
         $technicalContent = $page->content('default');
-        $canonical = $this->optionsDefinition($technicalContent->get($fields->options())->value());
-
-        if ($language->isDefault()) {
-            $displayContent = $technicalContent;
-            $localized = $canonical;
-        } else {
-            $displayContent = $page->content($language->code());
-            $localized = $this->localizedOptions($canonical, $displayContent->get($fields->options())->value());
-        }
-
-        $variant = $this->matchedVariant($canonical, $request->selectedOptions());
-        $resolvedRequest = new ProductRequest(
-            $this->locator->canonicalReference($page),
-            $request->quantity(),
-            $request->selectedOptions(),
+        $displayContent = $language->isDefault() ? $technicalContent : $page->content($language->code());
+        $productOptions = (new ProductOptionsFactory($this->configuration, $context, commerce: $this->commerce))->fromField(
+            $technicalContent,
+            $displayContent->get($fields->options()),
         );
-        $price = $this->commerce->price($technicalContent, $fields, $variant, $context);
-        $shipping = $this->commerce->requiresShipping($technicalContent, $fields, $variant, $context);
-        $selectedOptions = $localized->selectedOptions($request->selectedOptions());
-
-        if ($selectedOptions === null) {
-            throw new InvalidProductException(ProductErrorCode::SELECTED_OPTIONS_INVALID);
-        }
-
         $imageFiles = $this->imageFiles(
             $displayContent,
             $technicalContent,
@@ -77,76 +54,24 @@ final class KirbyPageProductResolver implements ProductResolverInterface
             : $this->localizedString($displayContent, $technicalContent, $fields->description());
         $name = $this->localizedString($displayContent, $technicalContent, $fields->name());
 
-        if ($canonical->options() === []) {
-            $sku = $this->optionalString($technicalContent->get($fields->sku())->value());
-        } elseif ($variant !== null) {
-            $sku = $variant->sku();
-        } else {
-            throw new InvalidProductException(ProductErrorCode::VARIANT_INVALID);
-        }
-
         if ($name === null) {
             throw new InvalidProductException(ProductErrorCode::NAME_MISSING);
         }
 
-        return new Product(
-            request: $resolvedRequest,
+        $product = new Product(
+            reference: $this->locator->canonicalReference($page),
             name: $name,
-            requiresShipping: $shipping,
-            price: $price,
-            selectedOptions: $selectedOptions,
+            requiresShipping: $this->commerce->requiresShipping($technicalContent, $fields, $context),
+            productOptions: $productOptions,
             description: $description,
             imageUrls: $imageUrls,
-            sku: $sku,
+            sku: $this->optionalString($technicalContent->get($fields->sku())->value()),
             metadata: count($imageFiles) > 8 ? ['imagesTruncated' => true] : [],
-            variantId: $variant?->id(),
             image: $imageFiles[0] ?? null,
-            taxCode: $this->commerce->taxCode($technicalContent, $fields, $variant, $context),
+            taxCode: $this->commerce->taxCode($technicalContent, $fields, $context),
         );
-    }
 
-    private function optionsDefinition(mixed $value): ProductOptionsDefinition
-    {
-        try {
-            return $this->schema->canonical($value);
-        } catch (Throwable $error) {
-            throw new InvalidProductException(ProductErrorCode::OPTIONS_INVALID, $error);
-        }
-    }
-
-    private function localizedOptions(ProductOptionsDefinition $canonical, mixed $overlay): ProductOptionsDefinition
-    {
-        try {
-            return $this->schema->localized($canonical, $overlay);
-        } catch (Throwable $error) {
-            throw new InvalidProductException(ProductErrorCode::OPTIONS_INVALID, $error);
-        }
-    }
-
-    /** @param array<string, string> $selectedOptions */
-    private function matchedVariant(
-        ProductOptionsDefinition $canonical,
-        array $selectedOptions,
-    ): ?VariantDefinition {
-        if ($canonical->options() === []) {
-            if ($selectedOptions !== []) {
-                throw new InvalidProductException(ProductErrorCode::SELECTED_OPTIONS_INVALID);
-            }
-
-            return null;
-        }
-
-        $variant = $canonical->variantFor($selectedOptions);
-
-        if ($variant === null) {
-            throw new InvalidProductException(ProductErrorCode::SELECTED_OPTIONS_INVALID);
-        }
-
-        if ($variant->enabled() === false) {
-            throw new ProductUnavailableException(ProductErrorCode::VARIANT_UNAVAILABLE);
-        }
-
-        return $variant;
+        return $product->withPagePrice($this->commerce->price($technicalContent, $fields, $context));
     }
 
     /**

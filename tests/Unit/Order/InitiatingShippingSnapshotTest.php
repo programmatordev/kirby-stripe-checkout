@@ -8,7 +8,6 @@ use Brick\Money\Money;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\InitiatingShippingSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
@@ -18,7 +17,6 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Shipping\DeliveryEstimate;
 use ProgrammatorDev\StripeCheckout\Shipping\DeliveryEstimateUnit;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
@@ -26,6 +24,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingOption;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\Shipping\StripeShippingCountryRegistry;
 use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 
 final class InitiatingShippingSnapshotTest extends TestCase
 {
@@ -170,8 +169,8 @@ final class InitiatingShippingSnapshotTest extends TestCase
         $price = Money::of('16', 'EUR');
 
         return new CheckoutContext(
-            items: [new CheckoutLineItem(new Product(
-                request: new ProductRequest('product', 1, []),
+            items: [ProductFixture::lineItem(new Product(
+                reference: 'product',
                 name: 'Product',
                 requiresShipping: $requiresShipping,
                 price: new Price($price),
@@ -206,13 +205,13 @@ final class InitiatingShippingSnapshotTest extends TestCase
     ): OrderLineItemSnapshot {
         $price = Money::of('16', 'EUR');
         $product = new Product(
-            request: new ProductRequest('product', $quantity),
+            reference: 'product',
             name: 'Product',
             requiresShipping: $requiresShipping,
             price: new Price($price),
         );
 
-        return OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product));
+        return OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: $quantity));
     }
 
     /**

@@ -8,6 +8,9 @@ use Brick\Money\Money;
 use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
 use Kirby\Filesystem\F;
+use PHPUnit\Framework\Attributes\DataProvider;
+use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
+use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductNotFoundException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductPriceSourceMismatchException;
@@ -18,7 +21,6 @@ use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\ProductVariant;
-use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
@@ -54,16 +56,15 @@ final class ProductResolverTest extends KirbyTestCase
         $plugin = $this->stripeCheckout();
 
         foreach ($references as $reference) {
-            $product = $plugin->resolveProduct(new ProductRequest($reference, 2));
+            $product = $plugin->product($reference);
 
-            $this->assertSame($pageUuid, $product->request()->reference());
-            $this->assertSame(2, $product->request()->quantity());
+            $this->assertSame($pageUuid, $product->reference());
             $this->assertSame('Simple product', $product->name());
             $this->assertTrue($product->requiresShipping());
             $this->assertSame('SIMPLE-1', $product->sku());
             $price = $product->price();
-            $this->assertInstanceOf(Price::class, $price);
-            $this->assertSame('16.00', $price->price()->getAmount()->toString());
+            $this->assertInstanceOf(Money::class, $price);
+            $this->assertSame('16.00', $price->getAmount()->toString());
         }
 
         $unlisted = $this->kirby->site()->createChild([
@@ -78,10 +79,161 @@ final class ProductResolverTest extends KirbyTestCase
 
         $this->assertSame(
             self::uuidString($unlisted),
-            $plugin->resolveProduct(new ProductRequest($unlisted->id()))
-                ->request()
+            $plugin->product($unlisted->id())
                 ->reference(),
         );
+    }
+
+    public function testPageAndSiteReadsUseTheSameCatalogueWithoutRunningPurchaseHooks(): void
+    {
+        $this->restart([self::PREFIX => [
+            'settings' => ['currency' => 'EUR'],
+            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                reference: 'catalogue:' . $reference,
+                name: 'External product',
+                requiresShipping: true,
+                price: new Price(Money::of('12', 'EUR')),
+            )],
+        ]]);
+        $page = $this->publishedProduct('external', ['title' => 'Local title']);
+        $this->kirby->extend(['hooks' => [
+            self::PREFIX . '.purchase.validate' => function (): never {
+                throw new ProductUnavailableException();
+            },
+            self::PREFIX . '.purchase.price' => function (): never {
+                throw new ProductUnavailableException();
+            },
+        ]]);
+
+        /** @phpstan-ignore-next-line method.notFound */
+        $product = $page->toProduct();
+        $this->assertInstanceOf(Product::class, $product);
+        $this->assertSame('catalogue:external', $product->reference());
+        $this->assertEquals($product, $this->stripeCheckout()->product($page->id()));
+
+        $this->expectException(ProductUnavailableException::class);
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([['reference' => $page->id()]]);
+    }
+
+    public function testVariantCanSupplyMissingBaseValuesWithoutInheritingTheProductSku(): void
+    {
+        $this->restart([self::PREFIX => ['settings' => ['currency' => 'EUR']]]);
+        $page = $this->publishedProduct('shirt', [
+            'title' => 'Shirt',
+            'sku' => 'BASE',
+            'stripePrice' => 'inactive',
+            'options' => self::variantFixture(largeSku: null),
+        ]);
+
+        /** @phpstan-ignore-next-line method.notFound */
+        $product = $page->toProduct();
+        $this->assertInstanceOf(Product::class, $product);
+        $this->assertNull($product->price());
+        $this->assertNull($product->requiresShipping());
+        $this->assertNull($product->sku());
+        $resolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
+        $lineItem = $resolver->directCheckoutContext([[
+            'reference' => $page->id(),
+            'selectedOptions' => ['sizeOption000001' => 'largeValue00001'],
+        ]])->items()[0];
+
+        $this->assertTrue($lineItem->requiresShipping());
+        $this->assertSame('24.00', (string) $lineItem->price()->getAmount());
+        $this->assertNull($lineItem->sku());
+        $this->expectException(InvalidProductException::class);
+        $this->expectExceptionMessage('product.selected_options_invalid');
+        $resolver->directCheckoutContext([['reference' => $page->id()]]);
+    }
+
+    #[DataProvider('unusedKirbyPrices')]
+    public function testVariantPurchaseIgnoresInvalidUnusedPrices(string $basePrice, ?string $smallPrice): void
+    {
+        $page = $this->publishedProduct('shirt', [
+            'title' => 'Shirt',
+            'price' => $basePrice,
+            'options' => self::variantFixture(smallPrice: $smallPrice),
+        ]);
+        $selectedOptions = ['sizeOption000001' => 'largeValue00001'];
+        $product = $this->stripeCheckout()->product($page->id());
+        $this->assertSame('24.00', (string) $product->matchVariant($selectedOptions)?->price()?->getAmount());
+
+        $lineItem = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([[
+            'reference' => $page->id(),
+            'selectedOptions' => $selectedOptions,
+        ]])->items()[0];
+        $this->assertSame('24.00', (string) $lineItem->price()->getAmount());
+    }
+
+    /** @return iterable<string, array{string, ?string}> */
+    public static function unusedKirbyPrices(): iterable
+    {
+        yield 'disabled sibling' => ['20', '10.001'];
+        yield 'overridden base' => ['10.001', '20'];
+    }
+
+    public function testInvalidInheritedPriceFailsWhenTheVariantPriceIsRead(): void
+    {
+        $page = $this->publishedProduct('shirt', [
+            'title' => 'Shirt',
+            'price' => '20.001',
+            'options' => self::variantFixture(largePrice: null),
+        ]);
+        $product = $this->stripeCheckout()->product($page->id());
+        $variant = $product->matchVariant(['sizeOption000001' => 'largeValue00001']);
+        $this->assertNotNull($variant);
+        $this->assertTrue($variant->requiresShipping());
+
+        $this->expectException(InvalidProductException::class);
+        $this->expectExceptionMessage('product.price_invalid');
+        $variant->price();
+    }
+
+    public function testInvalidVariantPriceCannotFallBackToTheBasePriceForPurchase(): void
+    {
+        $page = $this->publishedProduct('shirt', [
+            'title' => 'Shirt',
+            'price' => '20',
+            'options' => self::variantFixture(largePrice: '24.001'),
+        ]);
+        $selectedOptions = ['sizeOption000001' => 'largeValue00001'];
+        $cart = $this->stripeCheckout()->cart();
+        $this->assertNotNull($cart);
+
+        try {
+            $cart->add($page->id(), options: $selectedOptions);
+            $this->fail('The Cart accepted a fractional cent.');
+        } catch (CartException $error) {
+            $this->assertSame('cart.product_unavailable', $error->errorCode());
+            $this->assertTrue($this->stripeCheckout()->cart()?->isEmpty());
+        }
+
+        $this->expectException(InvalidProductException::class);
+        $this->expectExceptionMessage('product.price_invalid');
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([[
+            'reference' => $page->id(),
+            'selectedOptions' => $selectedOptions,
+        ]]);
+    }
+
+    /** @param array<string, string> $content */
+    #[DataProvider('missingPurchaseFacts')]
+    public function testIncompleteCatalogueValuesAreRejectedAtPurchase(array $content, string $errorCode): void
+    {
+        $this->restart([self::PREFIX => ['settings' => ['currency' => 'EUR']]]);
+        $page = $this->publishedProduct('incomplete', ['title' => 'Incomplete', ...$content]);
+        $product = $this->stripeCheckout()->product($page->id());
+        $this->assertSame('Incomplete', $product->name());
+
+        $this->expectException(InvalidProductException::class);
+        $this->expectExceptionMessage($errorCode);
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([['reference' => $product->reference()]]);
+    }
+
+    /** @return iterable<string, array{array<string, string>, string}> */
+    public static function missingPurchaseFacts(): iterable
+    {
+        yield 'price' => [['requiresShipping' => 'no'], 'product.price_missing'];
+        yield 'shipping' => [['price' => '12'], 'product.shipping_missing'];
     }
 
     public function testProductResolutionRequiresACanonicalPageUuid(): void
@@ -101,54 +253,47 @@ final class ProductResolverTest extends KirbyTestCase
         ]);
 
         $this->expectException(ProductNotFoundException::class);
-        $this->stripeCheckout()->resolveProduct(new ProductRequest($page->id()));
+        $this->stripeCheckout()->product($page->id());
     }
 
     public function testVariantResolutionUsesTechnicalFactsAndLocalizedLabels(): void
     {
         $page = $this->createMultilingualShirt(smallLabel: 'Pequeno');
         $this->kirby->setCurrentLanguage('pt');
-        $request = new ProductRequest(
-            $page->id(),
-            selectedOptions: ['sizeOption000001' => 'largeValue00001'],
-        );
-        $product = $this->stripeCheckout()->resolveProduct($request);
+        $product = $this->stripeCheckout()->product($page->id());
 
         $this->assertSame('Camisola', $product->name());
-        $this->assertSame('largeVariant001', $product->variantId());
-        $this->assertSame('SHIRT-L', $product->sku());
-        $this->assertTrue($product->requiresShipping());
-        $price = $product->price();
-        $this->assertInstanceOf(Price::class, $price);
-        $this->assertSame('24.00', $price->price()->getAmount()->toString());
-        $this->assertSame('Tamanho', $product->selectedOptions()[0]->optionName());
-        $this->assertSame('Grande', $product->selectedOptions()[0]->valueName());
+        $this->assertNull($product->sku());
+        $this->assertSame('20.00', (string) $product->price()?->getAmount());
+        $this->assertNull($product->matchVariant([]));
+        $this->assertNull($product->matchVariant(['sizeOption000001' => 'smallValue00001']));
+        $this->assertNull($product->matchVariant(['sizeOption000001' => 'unknownValue0001']));
 
-        $view = $this->stripeCheckout()->productOptions($page);
         /** @phpstan-ignore-next-line method.notFound */
         $fieldView = $page->options()->toProductOptions();
 
         $this->assertInstanceOf(ProductOptions::class, $fieldView);
-        $this->assertSame('Tamanho', $view->options()[0]->name());
-        $this->assertSame($view->toArray(), $fieldView->toArray());
-        $smallVariant = $view->variants()[0];
-        $largeVariant = $view->variants()[1];
+        $this->assertSame('Tamanho', $product->options()[0]->name());
+        $this->assertEquals($product->options(), $fieldView->options());
+        $this->assertEquals($product->variants(), $fieldView->variants());
+        $smallVariant = $product->variants()[0];
+        $largeVariant = $product->variants()[1];
 
         $smallPrice = $smallVariant->price();
-        $this->assertInstanceOf(\Brick\Money\Money::class, $smallPrice);
+        $this->assertInstanceOf(Money::class, $smallPrice);
         $this->assertSame('20.00', $smallPrice->getAmount()->toString());
         $this->assertNull($smallVariant->stripePrice());
         $this->assertFalse($smallVariant->requiresShipping());
 
         $this->assertSame('SHIRT-L', $largeVariant->sku());
         $variantPrice = $largeVariant->price();
-        $this->assertInstanceOf(\Brick\Money\Money::class, $variantPrice);
+        $this->assertInstanceOf(Money::class, $variantPrice);
         $this->assertSame('24.00', $variantPrice->getAmount()->toString());
         $this->assertNull($largeVariant->stripePrice());
         $this->assertTrue($largeVariant->requiresShipping());
         $this->assertSame(
             'largeVariant001',
-            $view->matchVariant(['sizeOption000001' => 'largeValue00001'])?->id(),
+            $product->matchVariant(['sizeOption000001' => 'largeValue00001'])?->id(),
         );
     }
 
@@ -224,10 +369,10 @@ final class ProductResolverTest extends KirbyTestCase
 
         /** @phpstan-ignore-next-line method.notFound */
         $fieldView = $page->variants()->toProductOptions();
-        $configuredView = $this->stripeCheckout()->productOptions($page);
+        $configuredView = $this->stripeCheckout()->product($page->id());
 
         $this->assertInstanceOf(ProductOptions::class, $fieldView);
-        $this->assertSame($configuredView->toArray(), $fieldView->toArray());
+        $this->assertEquals($configuredView->variants(), $fieldView->variants());
         $this->assertSame('Size', $fieldView->options()[0]->name());
 
         /** @phpstan-ignore-next-line method.notFound */
@@ -255,20 +400,20 @@ final class ProductResolverTest extends KirbyTestCase
         ]);
 
         try {
-            $this->stripeCheckout()->resolveProduct(new ProductRequest(
+            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContextFromRequests([new ProductRequest(
                 $page->id(),
                 selectedOptions: ['sizeOption000001' => 'smallValue00001'],
-            ));
+            )]);
             $this->fail('Expected the disabled variant to be rejected.');
         } catch (ProductUnavailableException $error) {
             $this->assertSame('product.variant_unavailable', $error->errorCode());
         }
 
         try {
-            $this->stripeCheckout()->resolveProduct(new ProductRequest(
+            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContextFromRequests([new ProductRequest(
                 $page->id(),
                 selectedOptions: ['sizeOption000001' => 'unknownValue0001'],
-            ));
+            )]);
             $this->fail('Expected a stale option selection to be rejected.');
         } catch (InvalidProductException $error) {
             $this->assertSame('product.selected_options_invalid', $error->errorCode());
@@ -285,10 +430,10 @@ final class ProductResolverTest extends KirbyTestCase
         ]);
 
         $this->expectException(ProductNotFoundException::class);
-        $this->stripeCheckout()->resolveProduct(new ProductRequest($draft->id()));
+        $this->stripeCheckout()->product($draft->id());
     }
 
-    public function testStripeSourceReturnsAReferenceForFreshAuthoritativeResolution(): void
+    public function testShippingAndVariantLookupDoNotRequireStripePrices(): void
     {
         $this->restart([
             self::PREFIX => [
@@ -302,13 +447,16 @@ final class ProductResolverTest extends KirbyTestCase
         $page = $this->publishedProduct('stripe-product', [
             'title' => 'Stripe product',
             'stripePrice' => 'price_fixture',
+            'options' => self::variantFixture(largeStripePriceId: 'another_price'),
             'requiresShipping' => 'no',
         ]);
-        $product = $this->stripeCheckout()->resolveProduct(new ProductRequest($page->id()));
+        $product = $this->stripeCheckout()->product($page->id());
 
-        $price = $product->price();
-        $this->assertInstanceOf(StripePriceReference::class, $price);
-        $this->assertSame('price_fixture', $price->priceId());
+        $this->assertFalse($product->requiresShipping());
+        $this->assertTrue($product->matchVariant(['sizeOption000001' => 'largeValue00001'])?->requiresShipping());
+
+        $this->expectException(InvalidProductException::class);
+        $product->price();
     }
 
     public function testExistingProductSchemasCanUseStrictFieldMappings(): void
@@ -336,7 +484,7 @@ final class ProductResolverTest extends KirbyTestCase
             'unitPrice' => '7.50',
             'shippingOverride' => 'inherit',
         ]);
-        $product = $this->stripeCheckout()->resolveProduct(new ProductRequest($page->id()));
+        $product = $this->stripeCheckout()->product($page->id());
 
         $this->assertSame('Mapped product', $product->name());
         $this->assertNull($product->description());
@@ -365,7 +513,7 @@ final class ProductResolverTest extends KirbyTestCase
         }
 
         $page = $page->update(['productImages' => Yaml::encode($references)]);
-        $product = $this->stripeCheckout()->resolveProduct(new ProductRequest($page->id()));
+        $product = $this->stripeCheckout()->product($page->id());
 
         $this->assertCount(8, $product->imageUrls());
         $this->assertStringEndsWith('/image-1.jpg', $product->imageUrls()[0]);
@@ -386,90 +534,23 @@ final class ProductResolverTest extends KirbyTestCase
                 ],
                 'products' => [
                     'resolver' => static function (
-                        ProductRequest $request,
+                        string $reference,
                         ProductResolutionContext $context,
                     ): Product {
                         return new Product(
-                            request: $request,
+                            reference: $reference,
                             name: 'External catalogue product',
                             requiresShipping: $context->settings()->defaultRequiresShipping() ?? false,
-                            price: new Price(\Brick\Money\Money::of('9.50', 'EUR')),
+                            price: new Price(Money::of('9.50', 'EUR')),
                         );
                     },
                 ],
             ],
         ]);
-        $product = $this->stripeCheckout()->resolveProduct(new ProductRequest('catalogue:42'));
+        $product = $this->stripeCheckout()->product('catalogue:42');
 
         $this->assertSame('External catalogue product', $product->name());
-        $this->assertSame('catalogue:42', $product->request()->reference());
-    }
-
-    public function testCustomResolverCannotChangeTheRequestedQuantity(): void
-    {
-        $this->restart([
-            self::PREFIX => [
-                'settings' => [
-                    'currency' => 'EUR',
-                    'defaultRequiresShipping' => false,
-                ],
-                'products' => [
-                    'resolver' => static fn(ProductRequest $request): Product => new Product(
-                        request: new ProductRequest($request->reference(), 2),
-                        name: 'Invalid product',
-                        requiresShipping: false,
-                        price: new Price(\Brick\Money\Money::of('9.50', 'EUR')),
-                    ),
-                ],
-            ],
-        ]);
-
-        try {
-            $this->stripeCheckout()->resolveProduct(new ProductRequest('catalogue:42'));
-            $this->fail('Expected a resolver-mutated request to be rejected.');
-        } catch (InvalidProductException $error) {
-            $this->assertSame('product.resolver_changed_request', $error->errorCode());
-        }
-    }
-
-    public function testCustomResolverCannotChangeTheSelectedOptions(): void
-    {
-        $this->restart([
-            self::PREFIX => [
-                'settings' => [
-                    'currency' => 'EUR',
-                    'defaultRequiresShipping' => false,
-                ],
-                'products' => [
-                    'resolver' => static fn(ProductRequest $request): Product => new Product(
-                        request: new ProductRequest(
-                            $request->reference(),
-                            selectedOptions: ['sizeOption' => 'largeValue'],
-                        ),
-                        name: 'Invalid product',
-                        requiresShipping: false,
-                        price: new Price(\Brick\Money\Money::of('9.50', 'EUR')),
-                        selectedOptions: [new SelectedOption(
-                            'sizeOption',
-                            'Size',
-                            'largeValue',
-                            'Large',
-                        )],
-                        variantId: 'largeVariant',
-                    ),
-                ],
-            ],
-        ]);
-
-        try {
-            $this->stripeCheckout()->resolveProduct(new ProductRequest(
-                'catalogue:42',
-                selectedOptions: ['sizeOption' => 'smallValue'],
-            ));
-            $this->fail('Expected resolver-mutated options to be rejected.');
-        } catch (InvalidProductException $error) {
-            $this->assertSame('product.resolver_changed_request', $error->errorCode());
-        }
+        $this->assertSame('catalogue:42', $product->reference());
     }
 
     public function testCustomResolverMustMatchTheConfiguredPriceSource(): void
@@ -481,8 +562,8 @@ final class ProductResolverTest extends KirbyTestCase
                     'defaultRequiresShipping' => false,
                 ],
                 'products' => [
-                    'resolver' => static fn(ProductRequest $request): Product => new Product(
-                        request: $request,
+                    'resolver' => static fn(string $reference): Product => new Product(
+                        reference: $reference,
                         name: 'Invalid product',
                         requiresShipping: false,
                         price: new StripePriceReference('price_fixture'),
@@ -492,7 +573,7 @@ final class ProductResolverTest extends KirbyTestCase
         ]);
 
         $this->expectException(ProductPriceSourceMismatchException::class);
-        $this->stripeCheckout()->resolveProduct(new ProductRequest('catalogue:42'));
+        $this->stripeCheckout()->product('catalogue:42');
     }
 
     public function testCustomResolverMustUseTheConfiguredCurrency(): void
@@ -504,18 +585,18 @@ final class ProductResolverTest extends KirbyTestCase
                     'defaultRequiresShipping' => false,
                 ],
                 'products' => [
-                    'resolver' => static fn(ProductRequest $request): Product => new Product(
-                        request: $request,
+                    'resolver' => static fn(string $reference): Product => new Product(
+                        reference: $reference,
                         name: 'Invalid product',
                         requiresShipping: false,
-                        price: new Price(\Brick\Money\Money::of('9.50', 'USD')),
+                        price: new Price(Money::of('9.50', 'USD')),
                     ),
                 ],
             ],
         ]);
 
         try {
-            $this->stripeCheckout()->resolveProduct(new ProductRequest('catalogue:42'));
+            $this->stripeCheckout()->product('catalogue:42');
             $this->fail('Expected a mismatched resolver currency to be rejected.');
         } catch (InvalidProductException $error) {
             $this->assertSame('product.currency_mismatch', $error->errorCode());
@@ -539,7 +620,7 @@ final class ProductResolverTest extends KirbyTestCase
         ]);
 
         try {
-            $this->stripeCheckout()->resolveProduct(new ProductRequest('catalogue:42'));
+            $this->stripeCheckout()->product('catalogue:42');
             $this->fail('Expected the resolver failure to be normalized.');
         } catch (InvalidProductException $error) {
             $this->assertSame('product.resolver_failed', $error->errorCode());
@@ -628,8 +709,12 @@ final class ProductResolverTest extends KirbyTestCase
     }
 
     /** @return array<string, mixed> */
-    private static function variantFixture(): array
-    {
+    private static function variantFixture(
+        ?string $largeSku = 'SHIRT-L',
+        ?string $largeStripePriceId = null,
+        ?string $smallPrice = null,
+        ?string $largePrice = '24',
+    ): array {
         return [
             'options' => [[
                 'id' => 'sizeOption000001',
@@ -645,7 +730,7 @@ final class ProductResolverTest extends KirbyTestCase
                     'selectedOptions' => ['sizeOption000001' => 'smallValue00001'],
                     'enabled' => false,
                     'sku' => 'SHIRT-S',
-                    'price' => null,
+                    'price' => $smallPrice,
                     'stripePriceId' => null,
                     'requiresShipping' => 'inherit',
                 ],
@@ -653,9 +738,9 @@ final class ProductResolverTest extends KirbyTestCase
                     'id' => 'largeVariant001',
                     'selectedOptions' => ['sizeOption000001' => 'largeValue00001'],
                     'enabled' => true,
-                    'sku' => 'SHIRT-L',
-                    'price' => '24',
-                    'stripePriceId' => null,
+                    'sku' => $largeSku,
+                    'price' => $largePrice,
+                    'stripePriceId' => $largeStripePriceId,
                     'requiresShipping' => 'yes',
                 ],
             ],

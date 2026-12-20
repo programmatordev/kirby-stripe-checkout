@@ -6,10 +6,10 @@ namespace ProgrammatorDev\StripeCheckout\Checkout;
 
 use Brick\Money\Money;
 use InvalidArgumentException;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Product\Price;
-use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
@@ -61,16 +61,12 @@ final readonly class CheckoutLineItem
     private Money $subtotal;
 
     public function __construct(
-        Product $product,
+        PurchaseItem $purchaseItem,
         ?StripePrice $stripePrice = null,
-        Price|StripePriceReference|null $purchasePrice = null,
     ) {
-        $this->productRequest = $product->request();
-        $purchasePrice ??= $product->price();
-
-        if (($purchasePrice instanceof Price) !== ($product->priceSource() === PriceSource::Kirby)) {
-            throw new InvalidArgumentException('A purchase must retain the product price source.');
-        }
+        $product = $purchaseItem->product;
+        $this->productRequest = $purchaseItem->request;
+        $purchasePrice = $purchaseItem->price;
 
         if (
             $purchasePrice instanceof StripePriceReference
@@ -83,7 +79,7 @@ final readonly class CheckoutLineItem
         $this->price = $purchasePrice instanceof Price
             ? $purchasePrice->price()
             : $stripePrice->price();
-        $this->quantity = $product->request()->quantity();
+        $this->quantity = $this->productRequest->quantity();
         $this->subtotal = $this->price->multipliedBy($this->quantity);
 
         try {
@@ -94,20 +90,20 @@ final readonly class CheckoutLineItem
             throw new InvalidArgumentException('A checkout line item requires exact non-negative money.', previous: $error);
         }
 
-        $this->productReference = $product->request()->reference();
-        $this->variantId = $product->variantId();
-        $this->sku = $product->sku();
+        $this->productReference = $this->productRequest->reference();
+        $this->variantId = $purchaseItem->variant?->id();
+        $this->sku = ($purchaseItem->variant ?? $product)->sku();
         // Local descriptions remain local even when Stripe owns the amount.
         $this->name = $product->name();
         $this->description = $product->description();
         $this->imageUrls = $product->imageUrls();
-        $this->requiresShipping = $product->requiresShipping();
-        $this->options = $product->selectedOptions();
+        $this->requiresShipping = $purchaseItem->requiresShipping;
+        $this->options = $purchaseItem->options();
         $this->metadata = $product->metadata();
-        $this->priceSource = $product->priceSource();
+        $this->priceSource = $purchasePrice instanceof Price ? PriceSource::Kirby : PriceSource::Stripe;
         $this->stripePriceId = $stripePrice?->priceId();
         $this->stripeProductId = $stripePrice?->productId();
-        $this->taxCode = $purchasePrice instanceof Price ? $product->taxCode() : null;
+        $this->taxCode = $purchasePrice instanceof Price ? $purchaseItem->taxCode : null;
     }
 
     public function productReference(): string

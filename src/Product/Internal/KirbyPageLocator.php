@@ -16,10 +16,10 @@ use Throwable;
  */
 final class KirbyPageLocator
 {
-    public function find(Site $site, Page|string $reference): Page
+    public function find(Site $site, string $reference): Page
     {
         try {
-            $page = $reference instanceof Page ? $reference : $site->find($reference);
+            $page = $site->find($reference);
         } catch (Throwable $error) {
             throw new ProductNotFoundException($error);
         }

@@ -15,8 +15,8 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\CartViewFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResolver;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use Throwable;
 
@@ -184,9 +184,9 @@ final class Cart
             return $checkoutResolver ??= $this->views->createCheckoutResolver();
         };
         $requestNormalizer = new ProductRequestNormalizer(
-            resolveProduct: static fn(ProductRequest $request): Product => $resolver()->resolveProduct($request),
-            acceptCartPurchase: static function (Product $product) use ($resolver): void {
-                $resolver()->acceptCartPurchase($product);
+            resolveProduct: static fn(string $reference): Product => $resolver()->resolveProduct($reference),
+            acceptCartPurchase: static function (PurchaseItem $purchaseItem) use ($resolver): void {
+                $resolver()->acceptCartPurchase($purchaseItem);
             },
         );
 

@@ -65,7 +65,7 @@ final class OptionsField extends InputField
             ? PriceSource::from($this->priceSource)
             : ($settings?->priceSource() ?? PriceSource::Kirby);
 
-        // The Panel looks up saved Tax Codes from cache, so refresh only when this field shows the picker.
+        // A blueprint can override the store's price source. Refresh only when this field shows the Tax Code picker.
         if ($taxCodesReadable && $automaticTax && $priceSource === PriceSource::Kirby) {
             $runtime->taxCodeCatalogue()->load();
         }

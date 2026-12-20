@@ -217,6 +217,7 @@ $settings->promotionsConsent(); // boolean
 $settings->customFields(); // list of CustomField values
 $settings->allowPromotionCodes(); // boolean
 $settings->automaticTax(); // boolean
+$settings->usesLocalTaxCodes(); // true when Automatic Tax is enabled with Kirby prices
 $settings->taxBehavior(); // TaxBehavior enum
 $settings->shippingZones(); // ordered list of ShippingZone values, each containing its options
 $settings->shippingTaxBehavior(); // TaxBehavior enum

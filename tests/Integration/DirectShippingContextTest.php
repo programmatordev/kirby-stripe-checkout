@@ -79,16 +79,19 @@ final class DirectShippingContextTest extends KirbyTestCase
     {
         $requests = [];
         $this->restart(['programmatordev.stripe-checkout' => [
-            'products' => ['resolver' => static function (ProductRequest $request) use (&$requests): Product {
+            'products' => ['resolver' => static fn(): Product => new Product(
+                reference: 'canonical-product',
+                name: 'Product',
+                requiresShipping: false,
+                price: new Price(Money::of('10', 'EUR')),
+            )],
+        ]]);
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => function (Money $price, ProductRequest $request) use (&$requests): Money {
                 $requests[] = $request;
 
-                return new Product(
-                    request: new ProductRequest('canonical-product', $request->quantity()),
-                    name: 'Product for quantity ' . $request->quantity(),
-                    requiresShipping: false,
-                    price: new Price(Money::of($request->quantity() >= 3 ? '8' : '10', 'EUR')),
-                );
-            }],
+                return $request->quantity() >= 3 ? Money::of('8', 'EUR') : $price;
+            },
         ]]);
         $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
             ['reference' => 'product-alias'],
@@ -96,15 +99,12 @@ final class DirectShippingContextTest extends KirbyTestCase
         ]);
 
         $this->assertEquals([
-            new ProductRequest('product-alias'),
-            new ProductRequest('canonical-product', 2),
             new ProductRequest('canonical-product', 3),
         ], $requests);
         $this->assertCount(1, $checkout->items());
         $lineItem = $checkout->items()[0];
         $this->assertSame('canonical-product', $lineItem->productReference());
         $this->assertSame(3, $lineItem->quantity());
-        $this->assertSame('Product for quantity 3', $lineItem->name());
         $this->assertSame('8.00', (string) $lineItem->price()->getAmount());
         $this->assertSame('24.00', (string) $checkout->subtotal()->getAmount());
     }
@@ -112,18 +112,19 @@ final class DirectShippingContextTest extends KirbyTestCase
     public function testDirectCheckoutRejectsAStoreLimitExceededByMerging(): void
     {
         $this->restart(['programmatordev.stripe-checkout' => [
-            'products' => ['resolver' => static function (ProductRequest $request): Product {
+            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                reference: $reference,
+                name: 'Limited product',
+                requiresShipping: false,
+                price: new Price(Money::of('10', 'EUR')),
+            )],
+        ]]);
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => function (ProductRequest $request): void {
                 if ($request->quantity() > 2) {
                     throw new ProductUnavailableException();
                 }
-
-                return new Product(
-                    request: $request,
-                    name: 'Limited product',
-                    requiresShipping: false,
-                    price: new Price(Money::of('10', 'EUR')),
-                );
-            }],
+            },
         ]]);
 
         $this->expectException(ProductUnavailableException::class);
@@ -227,8 +228,8 @@ final class DirectShippingContextTest extends KirbyTestCase
         $this->restart(['programmatordev.stripe-checkout' => [
             'settings' => ['priceSource' => 'stripe'],
             'stripe' => ['secretKey' => 'sk_test_direct_fixture'],
-            'products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-                request: $request,
+            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                reference: $reference,
                 name: 'Stripe product',
                 requiresShipping: true,
                 price: new StripePriceReference('price_direct'),
@@ -277,8 +278,8 @@ final class DirectShippingContextTest extends KirbyTestCase
     public function testCartAndDirectContextsRejectAnAggregateAmountOutsideProviderUnits(): void
     {
         $this->restart(['programmatordev.stripe-checkout' => [
-            'products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-                request: $request,
+            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                reference: $reference,
                 name: 'Large product',
                 requiresShipping: false,
                 price: new Price(Money::of('50000000000000000.00', 'EUR')),
@@ -335,12 +336,12 @@ final class DirectShippingContextTest extends KirbyTestCase
                     ]],
                 ],
                 'products' => [
-                    'resolver' => static fn(ProductRequest $request): Product => new Product(
-                        request: $request,
-                        name: ucfirst($request->reference()),
-                        requiresShipping: $request->reference() === 'physical',
+                    'resolver' => static fn(string $reference): Product => new Product(
+                        reference: $reference,
+                        name: ucfirst($reference),
+                        requiresShipping: $reference === 'physical',
                         price: new Price(Money::of(
-                            $request->reference() === 'physical' ? '10.00' : '7.00',
+                            $reference === 'physical' ? '10.00' : '7.00',
                             'EUR',
                         )),
                     ),

@@ -20,13 +20,13 @@ use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use ReflectionProperty;
 use RuntimeException;
 use Stripe\ApiRequestor;
@@ -274,31 +274,31 @@ final class CartRoutesTest extends KirbyTestCase
             /** @var list<string> */
             public array $calls = [];
         };
-        $this->restart(['products' => ['resolver' => static function (ProductRequest $request) use ($state): Product {
-            $state->calls[] = $request->reference() . ':' . $request->quantity();
+        $this->restart(['products' => ['resolver' => static function (string $reference) use ($state): Product {
+            $state->calls[] = $reference;
 
-            return new Product($request, 'Product', false, new Price(Money::of('10', 'EUR')));
+            return new Product($reference, 'Product', false, new Price(Money::of('10', 'EUR')));
         }]]);
         $response = $this->send('POST', '/items', ['reference' => 'a']);
         $this->assertSame(200, $response->code());
-        $this->assertSame(['a:1'], $state->calls);
+        $this->assertSame(['a'], $state->calls);
 
         $state->calls = [];
         $response = $this->send('POST', '/items', ['reference' => 'a']);
-        // Resolve the alias and the merged quantity once. The response reuses the accepted line.
-        $this->assertSame(['a:1', 'a:2'], $state->calls);
+        // Merging quantities and rendering the response both reuse the same catalogue lookup.
+        $this->assertSame(['a'], $state->calls);
         $this->assertSame(2, $this->data($response, 'data.cart.totalQuantity'));
         $itemId = $this->data($response, 'data.cart.items.0.id');
         $this->assertIsString($itemId);
 
         $state->calls = [];
         $response = $this->send('POST', '/items', ['reference' => 'b']);
-        $this->assertSame(['b:1', 'a:2'], $state->calls);
+        $this->assertSame(['b', 'a'], $state->calls);
         $revision = $this->data($response, 'data.cart.revision');
         $state->calls = [];
         $response = $this->send('DELETE', '/items/' . $itemId, ['revision' => $revision]);
         $this->assertSame(200, $response->code());
-        $this->assertSame(['b:1'], $state->calls);
+        $this->assertSame(['b'], $state->calls);
 
         $revision = $this->data($response, 'data.cart.revision');
         $state->calls = [];
@@ -576,13 +576,17 @@ final class CartRoutesTest extends KirbyTestCase
 
     public function testOptionsUseTheCartVocabularyInJsonAndForms(): void
     {
-        $this->restart(['products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-            $request,
+        $this->restart(['products' => ['resolver' => static fn(string $reference): Product => new Product(
+            $reference,
             'Shirt',
             false,
             new Price(Money::of('16', 'EUR')),
-            selectedOptions: [new SelectedOption('size', 'Size', 'large', 'Large')],
-            variantId: 'large-variant',
+            productOptions: ProductFixture::singleVariant(
+                options: [new SelectedOption('size', 'Size', 'large', 'Large')],
+                price: new Price(Money::of('16', 'EUR')),
+                requiresShipping: false,
+                id: 'large-variant',
+            ),
         )]]);
         $selection = ['reference' => 'external', 'options' => ['size' => 'large']];
         $response = $this->send('POST', '/items', $selection);
@@ -675,8 +679,8 @@ final class CartRoutesTest extends KirbyTestCase
 
     public function testMultilingualRoutesResolveCurrentLanguageWithoutChangingRevision(): void
     {
-        $this->restart(['products' => ['resolver' => static fn(ProductRequest $request, ProductResolutionContext $context): Product => new Product(
-            $request,
+        $this->restart(['products' => ['resolver' => static fn(string $reference, ProductResolutionContext $context): Product => new Product(
+            $reference,
             $context->languageCode() === 'pt' ? 'Camisola' : 'Shirt',
             false,
             new Price(Money::of('16', 'EUR')),
@@ -724,12 +728,12 @@ final class CartRoutesTest extends KirbyTestCase
         $state = new class {
             public bool $available = true;
         };
-        $this->restart(['products' => ['resolver' => static function (ProductRequest $request) use ($state): Product {
+        $this->restart(['products' => ['resolver' => static function (string $reference) use ($state): Product {
             if ($state->available === false) {
                 throw new InvalidProductException('PRIVATE CUSTOMER DATA');
             }
 
-            return new Product($request, $request->reference(), false, new Price(Money::of('1', 'EUR')));
+            return new Product($reference, $reference, false, new Price(Money::of('1', 'EUR')));
         }]]);
         $cart = $this->cart();
 
@@ -755,8 +759,8 @@ final class CartRoutesTest extends KirbyTestCase
         $this->restart([
             'settings' => ['priceSource' => 'stripe'],
             'stripe' => ['secretKey' => 'sk_test_fixture'],
-            'products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-                $request,
+            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                $reference,
                 'Shirt',
                 false,
                 new StripePriceReference('price_fixture'),

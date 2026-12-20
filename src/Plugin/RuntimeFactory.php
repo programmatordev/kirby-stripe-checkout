@@ -39,6 +39,7 @@ use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationReport;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
+use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Configuration\ProductConfiguration;
 use ProgrammatorDev\StripeCheckout\Configuration\Settings;
 use ProgrammatorDev\StripeCheckout\Configuration\ShippingConfiguration;
@@ -58,15 +59,16 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Internal\ClosureProductResolver;
 use ProgrammatorDev\StripeCheckout\Product\Internal\GuardedProductResolver;
-use ProgrammatorDev\StripeCheckout\Product\Internal\KirbyPageLocator;
 use ProgrammatorDev\StripeCheckout\Product\Internal\KirbyPageProductResolver;
 use ProgrammatorDev\StripeCheckout\Product\Internal\ProductOptionsFactory;
 use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
+use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolverInterface;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
+use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Shipping\Internal\ClosureShippingResolver;
 use ProgrammatorDev\StripeCheckout\Shipping\Internal\ShippingQuotePipeline;
 use ProgrammatorDev\StripeCheckout\Shipping\Internal\ShippingZoneResolver;
@@ -84,7 +86,6 @@ use ProgrammatorDev\StripeCheckout\Stripe\Refund\StripeApiRefundGateway;
 use ProgrammatorDev\StripeCheckout\Stripe\StripeApiClientFactory;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\StripeApiTaxProvider;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeCatalogue;
-use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Translation\LocaleResolver;
 use Stripe\StripeClient;
 use Stripe\Util\ApiVersion;
@@ -241,21 +242,34 @@ final class RuntimeFactory
         );
     }
 
-    private function taxCodeValidator(): TaxCodeValidator
+    private function taxCodeValidator(): ?TaxCodeValidator
     {
+        if ($this->settings()->usesLocalTaxCodes() === false) {
+            return null;
+        }
+
         return new TaxCodeValidator($this->taxCodeCatalogue());
     }
 
-    public function productOptions(Page|string $reference): ProductOptions
+    public function product(string $reference): Product
     {
-        $page = (new KirbyPageLocator())->find($this->kirby->site(), $reference);
+        $resolver = $this->productResolver($this->taxCodeValidator());
 
-        return $this->productOptionsFactory()->forPage($page);
+        return $resolver->resolve(ProductData::reference($reference), $this->productContext());
     }
 
     public function productOptionsFromField(Page $page, Field $field): ProductOptions
     {
-        return $this->productOptionsFactory()->forPage($page, $field);
+        $context = $this->productContext();
+        $productOptions = (new ProductOptionsFactory($this->products(), $context))->fromField($page->content('default'), $field);
+
+        if ($context->priceSource() === PriceSource::Stripe) {
+            return $productOptions->withStripePriceResolver($this->displayPriceResolver());
+        }
+
+        $taxCodeValidator = $this->taxCodeValidator();
+
+        return $taxCodeValidator === null ? $productOptions : $productOptions->withTaxCodeValidator($taxCodeValidator);
     }
 
     public function productStripePriceFromField(Field $field): ?StripePrice
@@ -347,12 +361,14 @@ final class RuntimeFactory
 
     public function checkoutResolver(bool $reuseStripePrices = false): CheckoutResolver
     {
+        $taxCodeValidator = $this->taxCodeValidator();
+
         return new CheckoutResolver(
             settings: $this->settings(),
             productContextFactory: $this->productContext(...),
-            productResolver: new GuardedProductResolver($this->productResolver()),
+            productResolver: $this->productResolver($taxCodeValidator),
             stripePriceResolverFactory: $this->stripePriceResolver(...),
-            taxCodeValidator: $this->taxCodeValidator(),
+            taxCodeValidator: $taxCodeValidator,
             shippingQuotes: new ShippingQuotePipeline($this->kirby, $this->shippingResolver()),
             shippingCountryOptions: new ShippingCountryOptions($this->kirby),
             customShippingResolver: $this->shipping()->resolver() !== null,
@@ -541,15 +557,21 @@ final class RuntimeFactory
             ->shipping();
     }
 
-    private function productResolver(): ProductResolverInterface
+    private function productResolver(?TaxCodeValidator $taxCodeValidator): GuardedProductResolver
     {
         $configured = $this->products()->resolver();
 
-        return match (true) {
+        $resolver = match (true) {
             $configured instanceof ProductResolverInterface => $configured,
             $configured instanceof Closure => new ClosureProductResolver($configured),
             default => new KirbyPageProductResolver($this->products()),
         };
+
+        return new GuardedProductResolver(
+            resolver: $resolver,
+            stripePriceResolver: $this->displayPriceResolver(),
+            taxCodeValidator: $taxCodeValidator,
+        );
     }
 
     private function shippingResolver(): ShippingResolverInterface
@@ -577,21 +599,15 @@ final class RuntimeFactory
         );
     }
 
-    private function productOptionsFactory(): ProductOptionsFactory
+    /** @return Closure(StripePriceReference): StripePrice */
+    private function displayPriceResolver(): Closure
     {
-        $context = $this->productContext();
-        $taxCodeValidator = null;
+        // Several variants can inherit the same Stripe Price. Share display lookups only within this catalogue read.
+        $prices = [];
 
-        return new ProductOptionsFactory(
-            configuration: $this->products(),
-            context: $context,
-            stripePriceResolver: fn(StripePriceReference $reference): StripePrice => $this->productStripePrice($reference),
-            taxCodeValidator: function (TaxCode $code) use (&$taxCodeValidator, $context): void {
-                // One projection shares a snapshot; later projections read anew.
-                // Leave omitted/inactive classification independent of credentials.
-                ($taxCodeValidator ??= $this->taxCodeValidator())->validate($code, $context);
-            },
-        );
+        return function (StripePriceReference $reference) use (&$prices): StripePrice {
+            return $prices[$reference->priceId()] ??= $this->productStripePrice($reference);
+        };
     }
 
     private function configuredStripePriceProvider(): ?PriceProviderInterface

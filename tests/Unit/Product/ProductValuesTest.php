@@ -8,8 +8,6 @@ use Brick\Money\Money;
 use Kirby\Cms\File;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
-use ProgrammatorDev\StripeCheckout\Money\MoneySnapshot;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
@@ -19,8 +17,6 @@ use ProgrammatorDev\StripeCheckout\Product\ProductOptionValue;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductVariant;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
-use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
-use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 
 final class ProductValuesTest extends TestCase
 {
@@ -28,7 +24,7 @@ final class ProductValuesTest extends TestCase
     public function testProductNamesRejectTextThatCannotEnterAnOrderSnapshot(string $text): void
     {
         $this->expectException(InvalidProductException::class);
-        new Product(new ProductRequest('product'), $text, false, new Price(Money::of('16', 'EUR')));
+        new Product('product', $text, false, new Price(Money::of('16', 'EUR')));
     }
 
     #[DataProvider('invalidSnapshotText')]
@@ -73,67 +69,6 @@ final class ProductValuesTest extends TestCase
         }
     }
 
-    public function testProductCarriesAnExactTrustedSnapshot(): void
-    {
-        $request = new ProductRequest(
-            'page://shirt000000001',
-            2,
-            ['sizeOption' => 'largeValue'],
-        );
-        $product = new Product(
-            request: $request,
-            name: 'T-shirt',
-            requiresShipping: true,
-            price: new Price(Money::of('16.00', 'EUR')),
-            selectedOptions: [new SelectedOption('sizeOption', 'Size', 'largeValue', 'Large')],
-            description: 'Heavy cotton.',
-            imageUrls: ['https://example.test/shirt.jpg'],
-            sku: 'SHIRT-L',
-            metadata: ['imagesTruncated' => false],
-            variantId: 'largeVariant0001',
-        );
-
-        $this->assertSame(PriceSource::Kirby, $product->priceSource());
-        $price = $product->price();
-        $this->assertInstanceOf(Price::class, $price);
-        $this->assertSame('16.00', $price->price()->getAmount()->toString());
-        $this->assertSame('largeVariant0001', $product->variantId());
-        $this->assertSame('SHIRT-L', $product->sku());
-        $this->assertSame(['https://example.test/shirt.jpg'], $product->imageUrls());
-        $this->assertNull($product->image());
-    }
-
-    #[DataProvider('selectedOptionKeys')]
-    public function testProductNormalizesSelectedOptionsToAList(int|string $sizeKey, int|string $colourKey): void
-    {
-        $size = new SelectedOption('size', 'Size', 'large', 'Large');
-        $colour = new SelectedOption('colour', 'Colour', 'blue', 'Blue');
-        $product = new Product(
-            request: new ProductRequest('shirt', selectedOptions: [
-                'size' => 'large',
-                'colour' => 'blue',
-            ]),
-            name: 'Shirt',
-            requiresShipping: true,
-            price: new Price(Money::of('16', 'EUR')),
-            selectedOptions: [
-                $sizeKey => $size,
-                $colourKey => $colour,
-            ],
-            variantId: 'large-blue',
-        );
-
-        $this->assertSame([$size, $colour], $product->selectedOptions());
-    }
-
-    /** @return iterable<string, array{int|string, int|string}> */
-    public static function selectedOptionKeys(): iterable
-    {
-        yield 'list' => [0, 1];
-        yield 'named keys' => ['size', 'colour'];
-        yield 'sparse keys' => [2, 5];
-    }
-
     public function testProductRejectsAFileThatDoesNotMatchItsFirstImageUrl(): void
     {
         $image = $this->createStub(File::class);
@@ -142,29 +77,12 @@ final class ProductValuesTest extends TestCase
         $this->expectExceptionMessage('product.images_invalid');
 
         new Product(
-            request: new ProductRequest('products/shirt'),
+            reference: 'products/shirt',
             name: 'Shirt',
             requiresShipping: false,
             price: new Price(Money::of('16.00', 'EUR')),
             imageUrls: ['https://example.test/first.jpg'],
             image: $image,
-        );
-    }
-
-    public function testProductRejectsSelectedOptionsThatDoNotMatchTheRequest(): void
-    {
-        $this->expectException(InvalidProductException::class);
-        $this->expectExceptionMessage('product.selected_options_invalid');
-
-        new Product(
-            request: new ProductRequest('page://shirt000000001', selectedOptions: [
-                'sizeOption' => 'largeValue',
-            ]),
-            name: 'T-shirt',
-            requiresShipping: true,
-            price: new StripePriceReference('price_fixture'),
-            selectedOptions: [new SelectedOption('sizeOption', 'Size', 'smallValue', 'Small')],
-            variantId: 'largeVariant0001',
         );
     }
 
@@ -213,44 +131,6 @@ final class ProductValuesTest extends TestCase
             'currency' => 'EUR',
         ], $view->toArray()['variants'][0]['price']);
         $this->assertNull($view->toArray()['variants'][0]['stripePrice']);
-    }
-
-    public function testProductVariantExposesAnEffectiveStripePrice(): void
-    {
-        $variant = new ProductVariant(
-            'smallVariant001',
-            ['sizeOption' => 'smallValue'],
-            true,
-            new StripePrice(
-                'price_fixture',
-                'prod_fixture',
-                'T-shirt',
-                new MoneySnapshot('EUR', 1995),
-                'exclusive',
-            ),
-            false,
-        );
-        $price = $variant->price();
-        $stripePrice = $variant->stripePrice();
-
-        $this->assertNull($price);
-        $this->assertInstanceOf(StripePrice::class, $stripePrice);
-        $this->assertSame('price_fixture', $stripePrice->priceId());
-        $this->assertNull($variant->toArray()['price']);
-        $this->assertSame([
-            'priceId' => 'price_fixture',
-            'productId' => 'prod_fixture',
-            'name' => 'T-shirt',
-            'price' => [
-                'amount' => '19.95',
-                'currency' => 'EUR',
-            ],
-            'taxBehavior' => 'exclusive',
-            'description' => null,
-            'images' => [],
-            'nickname' => null,
-            'taxCode' => null,
-        ], $variant->toArray()['stripePrice']);
     }
 
     public function testProductOptionsRejectVariantsOutsideTheirOptions(): void

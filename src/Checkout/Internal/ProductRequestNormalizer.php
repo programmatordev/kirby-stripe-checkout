@@ -22,40 +22,60 @@ final class ProductRequestNormalizer
     public const MAX_ENTRIES = 100;
 
     /**
-     * @param Closure(ProductRequest): Product $resolveProduct
-     * @param null|Closure(Product): void $acceptCartPurchase
+     * @param Closure(string): Product $resolveProduct
+     * @param null|Closure(PurchaseItem): void $acceptCartPurchase
      */
     public function __construct(
         private readonly Closure $resolveProduct,
         private readonly ?Closure $acceptCartPurchase = null,
     ) {}
 
-    public function resolveProduct(ProductRequest $request): Product
+    public function resolveProduct(string $reference): Product
     {
-        return ($this->resolveProduct)($request);
+        return ($this->resolveProduct)($reference);
     }
 
-    public function acceptCartRequest(Product $product): ProductRequest
+    public function canonicalRequest(Product $product, ProductRequest $request): ProductRequest
     {
-        // Only the final quantity is a purchase. An incoming alias may still merge into another line.
-        if ($this->acceptCartPurchase !== null) {
-            ($this->acceptCartPurchase)($product);
+        if ($product->reference() === $request->reference()) {
+            return $request;
         }
 
-        return $product->request();
+        return new ProductRequest($product->reference(), $request->quantity(), $request->selectedOptions());
+    }
+
+    public function acceptCartRequest(Product $product, ProductRequest $request): ProductRequest
+    {
+        $purchaseItem = PurchaseItem::select($product, $request);
+
+        if ($this->acceptCartPurchase !== null) {
+            ($this->acceptCartPurchase)($purchaseItem);
+        }
+
+        return $request;
     }
 
     public function merge(ProductRequest $existing, ProductRequest $incoming): ProductRequest
     {
-        return $this->acceptCartRequest($this->resolveMergedProduct($existing, $incoming));
+        return new ProductRequest(
+            reference: $existing->reference(),
+            quantity: ProductRequestData::addQuantities($existing->quantity(), $incoming->quantity()),
+            selectedOptions: $existing->selectedOptions(),
+        );
     }
 
     public function withQuantity(ProductRequest $existing, int $quantity): ProductRequest
     {
-        return $this->acceptCartRequest($this->resolveWithQuantity($existing, $quantity));
+        $product = $this->resolveProduct($existing->reference());
+
+        if ($product->reference() !== $existing->reference()) {
+            throw new CheckoutInputException(SelectionErrorCode::INVALID);
+        }
+
+        return $this->acceptCartRequest($product, new ProductRequest($existing->reference(), $quantity, $existing->selectedOptions()));
     }
 
-    /** @return non-empty-list<Product> */
+    /** @return non-empty-list<PurchaseItem> */
     public function normalizeDirectInput(mixed $items): array
     {
         return $this->normalizeDirectRequests(ProductRequestData::parseList($items));
@@ -63,61 +83,37 @@ final class ProductRequestNormalizer
 
     /**
      * @param non-empty-list<ProductRequest> $requests Parsed at the owning input boundary.
-     * @return non-empty-list<Product>
+     * @return non-empty-list<PurchaseItem>
      */
     public function normalizeDirectRequests(array $requests): array
     {
         $products = [];
+        $canonicalRequests = [];
         $totalQuantity = 0;
 
         foreach ($requests as $request) {
             $totalQuantity = $totalQuantity === 0
                 ? $request->quantity()
                 : ProductRequestData::addQuantities($totalQuantity, $request->quantity());
-            // Resolve each submitted locator before comparison so aliases can merge into the same product/options.
-            $product = $this->resolveProduct($request);
 
-            foreach ($products as $index => $existing) {
-                if (ProductRequestData::sameItem($existing->request(), $product->request())) {
-                    $products[$index] = $this->resolveMergedProduct($existing->request(), $product->request());
+            $product = $products[$request->reference()] ??= $this->resolveProduct($request->reference());
+            $products[$product->reference()] ??= $product;
+            $request = $this->canonicalRequest($product, $request);
+
+            foreach ($canonicalRequests as $index => $existing) {
+                if (ProductRequestData::sameItem($existing, $request)) {
+                    $canonicalRequests[$index] = $this->merge($existing, $request);
                     continue 2;
                 }
             }
 
-            $products[] = $product;
+            $canonicalRequests[] = $request;
         }
 
-        // Retain the facts accepted for each final quantity so Checkout does not resolve them again.
-        return $products;
-    }
-
-    private function resolveMergedProduct(ProductRequest $existing, ProductRequest $incoming): Product
-    {
-        if (ProductRequestData::sameItem($existing, $incoming) === false) {
-            throw new CheckoutInputException(SelectionErrorCode::INVALID);
-        }
-
-        // Individually valid additions can exceed a store's limit once merged,
-        // so the resolver must also accept the resulting quantity.
-        return $this->resolveWithQuantity(
-            $existing,
-            ProductRequestData::addQuantities($existing->quantity(), $incoming->quantity()),
+        // Aliases share catalogue facts. Only the combined quantity reaches purchase hooks.
+        return array_map(
+            static fn(ProductRequest $request): PurchaseItem => PurchaseItem::select($products[$request->reference()], $request),
+            $canonicalRequests,
         );
-    }
-
-    private function resolveWithQuantity(ProductRequest $existing, int $quantity): Product
-    {
-        $product = $this->resolveProduct(new ProductRequest(
-            $existing->reference(),
-            $quantity,
-            $existing->selectedOptions(),
-        ));
-
-        // A canonical reference must remain stable; changing it here could silently turn a quantity update into another product.
-        if (ProductRequestData::sameItem($existing, $product->request()) === false) {
-            throw new CheckoutInputException(SelectionErrorCode::INVALID);
-        }
-
-        return $product;
     }
 }

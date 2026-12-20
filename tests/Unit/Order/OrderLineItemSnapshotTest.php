@@ -7,19 +7,18 @@ namespace ProgrammatorDev\StripeCheckout\Test\Unit\Order;
 use Brick\Money\Money;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Test\Support\OrderFixture;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use stdClass;
 
 final class OrderLineItemSnapshotTest extends TestCase
@@ -41,12 +40,12 @@ final class OrderLineItemSnapshotTest extends TestCase
     {
         $price = Money::of($amount, $currency);
         $product = new Product(
-            request: new ProductRequest('product', 2),
+            reference: 'product',
             name: 'Product',
             requiresShipping: false,
             price: new Price($price),
         );
-        $lineItem = OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product));
+        $lineItem = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: 2));
         $this->assertTrue($price->isEqualTo($lineItem->price()));
         $this->assertSame($currency, $lineItem->currency());
         $this->assertSame($providerPrice, $lineItem->providerPriceAmount());
@@ -75,7 +74,7 @@ final class OrderLineItemSnapshotTest extends TestCase
     public function testStripeLineItemsRetainResolvedMoneyAndPriceProductReferences(): void
     {
         $product = new Product(
-            request: new ProductRequest('product'),
+            reference: 'product',
             name: 'Stripe product',
             requiresShipping: false,
             price: new StripePriceReference('price_test'),
@@ -87,7 +86,7 @@ final class OrderLineItemSnapshotTest extends TestCase
             unitPrice: (new StripeCurrencyRegistry())->fromMoney(Money::of('25', 'EUR')),
             taxBehavior: \Stripe\Price::TAX_BEHAVIOR_UNSPECIFIED,
         );
-        $lineItem = OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product, $stripePrice));
+        $lineItem = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, stripePrice: $stripePrice));
         $data = $lineItem->toArray();
         $this->assertSame('stripe', $data['priceSource']);
         $this->assertSame('price_test', $data['stripePriceId']);
@@ -161,18 +160,22 @@ final class OrderLineItemSnapshotTest extends TestCase
     public function testFreezesProductDetailsAndSelectedOptions(): void
     {
         $product = new Product(
-            request: new ProductRequest('page://shirt', 2, ['size' => 'large']),
+            reference: 'page://shirt',
             name: 'T-shirt',
             requiresShipping: true,
             price: new Price(Money::of('16', 'EUR')),
-            selectedOptions: [new SelectedOption('size', 'Size', 'large', 'Large')],
+            productOptions: ProductFixture::singleVariant(
+                options: [new SelectedOption('size', 'Size', 'large', 'Large')],
+                price: new Price(Money::of('16', 'EUR')),
+                requiresShipping: true,
+                id: 'large-variant',
+                sku: 'SHIRT-L',
+                taxCode: new TaxCode('txcd_33020002'),
+            ),
             imageUrls: ['https://example.com/shirt.jpg'],
-            sku: 'SHIRT-L',
-            variantId: 'large-variant',
-            taxCode: new TaxCode('txcd_33020002'),
         );
 
-        $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product));
+        $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: 2, selectedOptions: ['size' => 'large']));
         $expected = OrderFixture::lineItemData();
         $expected['taxCode'] = 'txcd_33020002';
         ksort($expected);

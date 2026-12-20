@@ -10,7 +10,6 @@ use Kirby\Data\Txt;
 use Kirby\Data\Yaml;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
@@ -23,10 +22,10 @@ use ProgrammatorDev\StripeCheckout\Order\Payment;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\OrderFixture;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use Stripe\ShippingRate;
 
 final class OrderSerializationTest extends TestCase
@@ -57,14 +56,19 @@ final class OrderSerializationTest extends TestCase
     {
         $price = Money::of('16', 'EUR');
         $product = new Product(
-            new ProductRequest('product', 1, ['size' => 'large']),
+            'product',
             'T-shirt — Edição 日本語 👕',
             false,
             new Price($price),
-            [new SelectedOption('size', 'Tamanho', 'large', 'Grande — 大')],
-            variantId: 'large-variant',
+            productOptions: ProductFixture::singleVariant(
+                options: [new SelectedOption('size', 'Tamanho', 'large', 'Grande — 大')],
+                price: new Price($price),
+                requiresShipping: false,
+                id: 'large-variant',
+            ),
         );
-        $context = OrderFixture::context(lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product))]);
+        $lineItem = ProductFixture::lineItem($product, selectedOptions: ['size' => 'large']);
+        $context = OrderFixture::context(lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem($lineItem)]);
         $createdAt = new DateTimeImmutable();
         $data = OrderSerializer::creation(
             context: $context,

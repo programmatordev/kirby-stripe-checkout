@@ -21,7 +21,6 @@ use Kirby\Data\Yaml;
 use Kirby\Exception\PermissionException;
 use Kirby\Uuid\Uuid;
 use PHPUnit\Framework\Attributes\DataProvider;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
@@ -44,10 +43,10 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
 use RuntimeException;
 
@@ -1206,12 +1205,12 @@ final class OrderHookDispatcherTest extends KirbyTestCase
     private function createOrder(?string $languageCode = null): OrderPage
     {
         $price = Money::of('16', 'EUR');
-        $product = new Product(new ProductRequest('product', 1), 'Product', false, new Price($price));
+        $product = new Product('product', 'Product', false, new Price($price));
         $uuid = Uuid::generate();
         $context = new OrderCreationContext(
             uuid: $uuid,
             orderNumber: (new OrderNumberFormatter())->format($uuid),
-            lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product))],
+            lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product))],
             currency: 'EUR',
             checkoutSource: CheckoutSource::Direct,
             cartRevision: null,

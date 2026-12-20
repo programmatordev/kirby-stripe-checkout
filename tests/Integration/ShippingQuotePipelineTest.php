@@ -6,12 +6,10 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Brick\Money\Money;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Shipping\Exception\InvalidShippingQuoteException;
 use ProgrammatorDev\StripeCheckout\Shipping\Exception\ShippingException;
 use ProgrammatorDev\StripeCheckout\Shipping\Internal\ClosureShippingResolver;
@@ -26,6 +24,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingResolverInterface;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingZone;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingZoneScope;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use RuntimeException;
 
 final class ShippingQuotePipelineTest extends KirbyTestCase
@@ -181,8 +180,8 @@ final class ShippingQuotePipelineTest extends KirbyTestCase
         bool $requiresShipping = true,
     ): CheckoutContext {
         return new CheckoutContext(
-            items: [new CheckoutLineItem(new Product(
-                request: new ProductRequest('page://product', 1, []),
+            items: [ProductFixture::lineItem(new Product(
+                reference: 'page://product',
                 name: 'Product',
                 requiresShipping: $requiresShipping,
                 price: new Price(Money::of('20.00', 'EUR')),

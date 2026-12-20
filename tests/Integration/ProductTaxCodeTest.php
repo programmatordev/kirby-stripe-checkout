@@ -14,6 +14,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptBinding;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
@@ -21,9 +22,10 @@ use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
-use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\ProductVariant;
+use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeCatalogue;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeListResult;
@@ -31,6 +33,7 @@ use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeRecord;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use ProgrammatorDev\StripeCheckout\Test\Support\Stripe\FakeTaxProvider;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
@@ -46,7 +49,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $request = new ProductRequest('tax-product');
         $price = Money::of('16', 'EUR');
         $product = new Product(
-            request: $request,
+            reference: $request->reference(),
             name: 'Tax product',
             requiresShipping: false,
             price: new Price($price),
@@ -54,7 +57,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         );
         $token = AttemptToken::generate();
         $checkout = new CheckoutContext(
-            items: [new CheckoutLineItem($product)],
+            items: [new CheckoutLineItem(PurchaseItem::select($product, $request))],
             checkoutSource: CheckoutSource::Direct,
             userUuid: null,
             languageCode: null,
@@ -97,7 +100,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $page = $this->product(['taxCode' => $code]);
         $runtime = new RuntimeFactory($this->kirby);
 
-        $this->assertNull($runtime->checkoutResolver()->resolveProduct(new ProductRequest($page->id()))->taxCode());
+        $this->assertNull($runtime->product($page->id())->taxCode());
         $this->assertSame([], $runtime->taxCodeCatalogue()->cached()->items());
     }
 
@@ -126,7 +129,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $catalogue = $this->catalogue($provider);
         $catalogue->refresh();
 
-        $product = (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveProduct(new ProductRequest($page->id()));
+        $product = (new RuntimeFactory($this->kirby))->product($page->id());
 
         $this->assertSame('txcd_test', $product->taxCode()?->id());
         $this->assertSame([null, null], $provider->listCursors);
@@ -155,13 +158,13 @@ final class ProductTaxCodeTest extends KirbyTestCase
             ],
         ]);
         $provider = $this->seedCatalogue();
-        $product = (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveProduct(new ProductRequest(
+        $lineItem = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContextFromRequests([new ProductRequest(
             reference: $page->id(),
             selectedOptions: ['sizeOption000001' => 'largeValue00001'],
-        ));
+        )])->items()[0];
 
-        $this->assertSame('largeVariant001', $product->variantId());
-        $this->assertSame('txcd_test', $product->taxCode()?->id());
+        $this->assertSame('largeVariant001', $lineItem->variantId());
+        $this->assertSame('txcd_test', $lineItem->taxCode()?->id());
         $this->assertSame([null], $provider->listCursors);
     }
 
@@ -174,13 +177,13 @@ final class ProductTaxCodeTest extends KirbyTestCase
         ]);
         $this->seedCatalogue();
         $runtime = new RuntimeFactory($this->kirby);
-        $product = $runtime->checkoutResolver()->resolveProduct(new ProductRequest(
+        $lineItem = $runtime->checkoutResolver()->directCheckoutContextFromRequests([new ProductRequest(
             reference: $page->id(),
             selectedOptions: ['sizeOption000001' => 'largeValue00001'],
-        ));
-        $variant = $runtime->productOptions($page)->variants()[0];
+        )])->items()[0];
+        $variant = $runtime->product($page->id())->variants()[0];
 
-        $this->assertSame($expected, $product->taxCode()?->id());
+        $this->assertSame($expected, $lineItem->taxCode()?->id());
         $this->assertSame($expected, $variant->taxCode()?->id());
         $this->assertSame($expected, $variant->toArray()['taxCode']);
     }
@@ -203,41 +206,109 @@ final class ProductTaxCodeTest extends KirbyTestCase
         ]);
         $this->seedCatalogue();
         $runtime = new RuntimeFactory($this->kirby);
+        $product = $runtime->product($page->id());
+        $this->assertSame('txcd_test', $product->taxCode()?->id());
 
         try {
-            $runtime->productOptions($page);
+            $product->variants()[0]->taxCode();
             $this->fail('Unknown effective overrides must fail in PHP too.');
         } catch (InvalidProductException $error) {
             $this->assertSame('tax.code_invalid', $error->errorCode());
         }
 
         $page = $page->update(['options' => $this->variantData(null)]);
-        $this->assertSame('txcd_test', $runtime->productOptions($page)->variants()[0]->taxCode()?->id());
+        $this->assertSame('txcd_test', $runtime->product($page->id())->variants()[0]->taxCode()?->id());
+    }
+
+    public function testReadingAnOverriddenBaseCodeStillChecksItsMembership(): void
+    {
+        $page = $this->product([
+            'taxCode' => 'txcd_unknown',
+            'options' => $this->variantData('txcd_test'),
+        ]);
+        $this->seedCatalogue();
+        $product = (new RuntimeFactory($this->kirby))->product($page->id());
+        $this->assertSame('txcd_test', $product->variants()[0]->taxCode()?->id());
+
+        $this->expectException(InvalidProductException::class);
+        $this->expectExceptionMessage('tax.code_invalid');
+        $product->taxCode();
+    }
+
+    public function testDisabledSiblingCannotBlockCatalogueReadsOrAValidPurchase(): void
+    {
+        $page = $this->productWithTwoVariants(smallTaxCode: 'txcd_removed', smallEnabled: false);
+        $this->seedCatalogue();
+        $selectedOptions = ['sizeOption000001' => 'largeValue00001'];
+        $runtime = new RuntimeFactory($this->kirby);
+        $product = $runtime->product($page->id());
+        /** @phpstan-ignore-next-line method.notFound */
+        $options = $page->options()->toProductOptions();
+        $this->assertInstanceOf(ProductOptions::class, $options);
+        $this->assertSame('txcd_test', $product->matchVariant($selectedOptions)?->taxCode()?->id());
+        $this->assertSame('txcd_test', $options->matchVariant($selectedOptions)?->taxCode()?->id());
+
+        $lineItem = $runtime->checkoutResolver()->directCheckoutContextFromRequests([
+            new ProductRequest(reference: $page->id(), selectedOptions: $selectedOptions),
+        ])->items()[0];
+        $this->assertSame('txcd_test', $lineItem->taxCode()?->id());
+
+        $this->expectException(InvalidProductException::class);
+        $this->expectExceptionMessage('tax.code_invalid');
+        $options->toArray();
+    }
+
+    public function testInvalidSelectedCodeStopsCartAndDirectCheckoutBeforePurchaseHooks(): void
+    {
+        $page = $this->product([
+            'taxCode' => 'txcd_test',
+            'options' => $this->variantData('txcd_removed'),
+        ]);
+        $this->seedCatalogue();
+        $hookCalled = false;
+        $this->kirby->extend(['hooks' => [
+            self::PREFIX . '.purchase.validate' => function () use (&$hookCalled): void {
+                $hookCalled = true;
+            },
+        ]]);
+        $selectedOptions = ['sizeOption000001' => 'largeValue00001'];
+        $runtime = new RuntimeFactory($this->kirby);
+        $cart = $runtime->cart();
+        $this->assertNotNull($cart);
+
+        try {
+            $cart->add($page->id(), options: $selectedOptions);
+            $this->fail('The Cart accepted an unknown Tax Code.');
+        } catch (CartException $error) {
+            $this->assertSame('cart.product_unavailable', $error->errorCode());
+            $this->assertTrue($runtime->cart()?->isEmpty());
+        }
+
+        try {
+            $runtime->checkoutResolver()->directCheckoutContextFromRequests([
+                new ProductRequest(reference: $page->id(), selectedOptions: $selectedOptions),
+            ]);
+            $this->fail('Direct Checkout accepted an unknown Tax Code.');
+        } catch (InvalidProductException $error) {
+            $this->assertSame('tax.code_invalid', $error->errorCode());
+        }
+
+        $this->assertFalse($hookCalled);
     }
 
     public function testDifferentVariantsOfOneProductHaveIndependentClassifications(): void
     {
-        $data = $this->variantData('txcd_test');
-        $data['options'][0]['values'][] = [
-            'id' => 'smallValue00001',
-            'label' => 'Small',
-        ];
-        $data['variants'][] = [
-            'id' => 'smallVariant001',
-            'selectedOptions' => ['sizeOption000001' => 'smallValue00001'],
-            'taxCode' => 'txcd_other',
-        ];
-        $page = $this->product(['options' => $data]);
+        $page = $this->productWithTwoVariants(smallTaxCode: 'txcd_other');
         $this->seedCatalogue();
         $runtime = new RuntimeFactory($this->kirby);
         $this->assertSame(['txcd_test', 'txcd_other'], array_map(
             static fn(ProductVariant $variant): ?string => $variant->taxCode()?->id(),
-            $runtime->productOptions($page)->variants(),
+            $runtime->product($page->id())->variants(),
         ));
-        $this->assertSame('txcd_other', $runtime->checkoutResolver()->resolveProduct(new ProductRequest(
+        $this->assertSame('txcd_other', $runtime->checkoutResolver()->directCheckoutContextFromRequests([new ProductRequest(
             reference: $page->id(),
             selectedOptions: ['sizeOption000001' => 'smallValue00001'],
-        ))->taxCode()?->id());
+        )])->items()[0]->taxCode()?->id());
     }
 
     public function testTranslationCannotReplaceVariantClassification(): void
@@ -261,11 +332,11 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $this->seedCatalogue();
         $runtime = new RuntimeFactory($this->kirby);
 
-        $this->assertSame('txcd_test', $runtime->productOptions($page)->variants()[0]->taxCode()?->id());
-        $this->assertSame('txcd_test', $runtime->checkoutResolver()->resolveProduct(new ProductRequest(
+        $this->assertSame('txcd_test', $runtime->product($page->id())->variants()[0]->taxCode()?->id());
+        $this->assertSame('txcd_test', $runtime->checkoutResolver()->directCheckoutContextFromRequests([new ProductRequest(
             reference: $page->id(),
             selectedOptions: ['sizeOption000001' => 'largeValue00001'],
-        ))->taxCode()?->id());
+        )])->items()[0]->taxCode()?->id());
     }
 
     public function testInactiveVariantClassificationIsRetainedButIgnored(): void
@@ -275,11 +346,11 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $page = $this->product(['options' => $data]);
         $runtime = new RuntimeFactory($this->kirby);
 
-        $this->assertNull($runtime->productOptions($page)->variants()[0]->taxCode());
-        $this->assertNull($runtime->checkoutResolver()->resolveProduct(new ProductRequest(
+        $this->assertNull($runtime->product($page->id())->variants()[0]->taxCode());
+        $this->assertNull($runtime->checkoutResolver()->directCheckoutContextFromRequests([new ProductRequest(
             reference: $page->id(),
             selectedOptions: ['sizeOption000001' => 'largeValue00001'],
-        ))->taxCode());
+        )])->items()[0]->taxCode());
         $this->assertSame(
             'retained_unknown_code',
             (new \ProgrammatorDev\StripeCheckout\Product\Internal\ProductOptionsSchema())
@@ -309,6 +380,23 @@ final class ProductTaxCodeTest extends KirbyTestCase
         ];
     }
 
+    private function productWithTwoVariants(string $smallTaxCode, bool $smallEnabled = true): Page
+    {
+        $data = $this->variantData('txcd_test');
+        $data['options'][0]['values'][] = [
+            'id' => 'smallValue00001',
+            'label' => 'Small',
+        ];
+        $data['variants'][] = [
+            'id' => 'smallVariant001',
+            'selectedOptions' => ['sizeOption000001' => 'smallValue00001'],
+            'enabled' => $smallEnabled,
+            'taxCode' => $smallTaxCode,
+        ];
+
+        return $this->product(['options' => $data]);
+    }
+
     /** @param array<string, mixed> $settings */
     #[DataProvider('inactiveSettings')]
     public function testInactiveClassificationDoesNotValidateRetainedContent(array $settings): void
@@ -316,7 +404,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $this->restart(settings: $settings);
         $page = $this->product(['taxCode' => ['invalid'], 'stripePrice' => 'price_test']);
 
-        $this->assertNull((new RuntimeFactory($this->kirby))->checkoutResolver()->resolveProduct(new ProductRequest($page->id()))->taxCode());
+        $this->assertNull((new RuntimeFactory($this->kirby))->product($page->id())->taxCode());
     }
 
     /** @return iterable<string, array{array<string, mixed>}> */
@@ -333,7 +421,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $provider = $seed ? $this->seedCatalogue() : null;
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveProduct(new ProductRequest($page->id()));
+            (new RuntimeFactory($this->kirby))->product($page->id())->taxCode();
             $this->fail('Expected an invalid classification to fail.');
         } catch (InvalidProductException $error) {
             $this->assertSame($errorCode, $error->errorCode());
@@ -358,12 +446,12 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $page = $this->product(['taxCode' => 'txcd_test']);
         $provider = $this->seedCatalogue();
         $runtime = new RuntimeFactory($this->kirby);
-        $this->assertSame('txcd_test', $runtime->checkoutResolver()->resolveProduct(new ProductRequest($page->id()))->taxCode()?->id());
+        $this->assertSame('txcd_test', $runtime->product($page->id())->taxCode()?->id());
         $provider->pages = ['first' => new TaxCodeListResult([], false)];
         $this->catalogue($provider)->refresh();
 
         try {
-            $runtime->checkoutResolver()->resolveProduct(new ProductRequest($page->id()));
+            $runtime->product($page->id())->taxCode();
             $this->fail('Expected a removed code to fail.');
         } catch (InvalidProductException $error) {
             $this->assertSame('tax.code_invalid', $error->errorCode());
@@ -387,12 +475,12 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $this->catalogue($foreignProvider, 'sk_test_foreign')->refresh();
         $runtime = new RuntimeFactory($this->kirby);
 
-        $this->assertSame('txcd_test', $runtime->checkoutResolver()->resolveProduct(new ProductRequest($page->id()))->taxCode()?->id());
+        $this->assertSame('txcd_test', $runtime->product($page->id())->taxCode()?->id());
         $page = $page->update(['taxCode' => 'txcd_foreign']);
 
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage('tax.code_invalid');
-        $runtime->checkoutResolver()->resolveProduct(new ProductRequest($page->id()));
+        $runtime->product($page->id())->taxCode();
     }
 
     public function testCredentialRotationNeedsItsOwnCatalogueWithoutFetchingDuringResolution(): void
@@ -404,7 +492,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $client->expects($this->never())->method('request');
         ApiRequestor::setHttpClient($client);
         $this->seedCatalogue($secretKey);
-        $this->assertSame('txcd_test', (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveProduct(new ProductRequest($page->id()))->taxCode()?->id());
+        $this->assertSame('txcd_test', (new RuntimeFactory($this->kirby))->product($page->id())->taxCode()?->id());
 
         // Keep the same content and cache root while changing only the credentials.
         $rotatedSecretKey = 'sk_test_rotated_product_tax';
@@ -413,15 +501,19 @@ final class ProductTaxCodeTest extends KirbyTestCase
         ]);
         $runtime = new RuntimeFactory($this->kirby);
 
+        $product = $runtime->product($page->id());
+        $this->assertSame('Tax product', $product->name());
+        $this->assertFalse($product->requiresShipping());
+
         try {
-            $runtime->checkoutResolver()->resolveProduct(new ProductRequest($page->id()));
+            $product->taxCode();
             $this->fail('A previous credential catalogue cannot confirm the rotated credentials.');
         } catch (InvalidProductException $error) {
             $this->assertSame('tax.catalogue_unavailable', $error->errorCode());
         }
 
         $this->seedCatalogue($rotatedSecretKey);
-        $this->assertSame('txcd_test', $runtime->checkoutResolver()->resolveProduct(new ProductRequest($page->id()))->taxCode()?->id());
+        $this->assertSame('txcd_test', $runtime->product($page->id())->taxCode()?->id());
     }
 
     public function testMissingCatalogueRemainsATemporaryCartErrorOnReadsAndMutations(): void
@@ -449,33 +541,56 @@ final class ProductTaxCodeTest extends KirbyTestCase
 
     public function testCustomResolversCannotBypassMembershipWithAConfirmationFlag(): void
     {
-        $this->restart(['resolver' => static fn(ProductRequest $request): Product => new Product(
-            request: $request,
+        $this->restart(['resolver' => static fn(string $reference): Product => new Product(
+            reference: $reference,
             name: 'Custom product',
             requiresShipping: false,
             price: new Price(Money::of('16', 'EUR')),
             taxCode: new TaxCode('txcd_unknown', providerName: 'Unknown', confirmed: true),
         )]);
         $this->seedCatalogue();
+        $product = (new RuntimeFactory($this->kirby))->product('external:42');
+
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage('tax.code_invalid');
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveProduct(new ProductRequest('external:42'));
+        $product->taxCode();
     }
 
-    public function testCustomResolversCanClassifyAnEffectiveVariant(): void
+    #[DataProvider('customVariantCodes')]
+    public function testCustomResolverSuppliesTheEffectiveVariantTaxCode(?string $variantTaxCodeId): void
     {
-        $this->restart(['resolver' => static fn(ProductRequest $request, ProductResolutionContext $context): Product => new Product(
-            request: $request,
-            name: 'Custom variant',
-            requiresShipping: false,
-            price: new Price(Money::of('16', $context->settings()->currency() ?? 'EUR')),
+        $this->restart(['resolver' => static fn(string $reference): Product => new Product(
+            reference: $reference,
+            name: 'Custom shirt',
+            productOptions: ProductFixture::singleVariant(
+                options: [new SelectedOption('size', 'Size', 'large', 'Large')],
+                price: new Price(Money::of('16', 'EUR')),
+                requiresShipping: false,
+                id: 'large-variant',
+                taxCode: $variantTaxCodeId === null ? null : new TaxCode($variantTaxCodeId),
+            ),
             taxCode: new TaxCode('txcd_test'),
         )]);
-        $provider = $this->seedCatalogue();
-        $product = (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveProduct(new ProductRequest('external:42'));
+        $this->seedCatalogue();
+        $runtime = new RuntimeFactory($this->kirby);
+        $selectedOptions = ['size' => 'large'];
+        $product = $runtime->product('external:42');
+        $variant = $product->matchVariant($selectedOptions);
+        $lineItem = $runtime->checkoutResolver()->directCheckoutContextFromRequests([
+            new ProductRequest(reference: 'external:42', selectedOptions: $selectedOptions),
+        ])->items()[0];
 
         $this->assertSame('txcd_test', $product->taxCode()?->id());
-        $this->assertSame([null], $provider->listCursors);
+        $this->assertNotNull($variant);
+        $this->assertSame($variantTaxCodeId, $variant->taxCode()?->id());
+        $this->assertSame($variantTaxCodeId, $lineItem->taxCode()?->id());
+    }
+
+    /** @return iterable<string, array{?string}> */
+    public static function customVariantCodes(): iterable
+    {
+        yield 'variant classification' => ['txcd_other'];
+        yield 'Stripe preset despite product default' => [null];
     }
 
     /** @param array<string, mixed> $content */

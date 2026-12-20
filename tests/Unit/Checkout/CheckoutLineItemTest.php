@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Money\MoneySnapshot;
 use ProgrammatorDev\StripeCheckout\Product\Price;
@@ -23,13 +24,13 @@ final class CheckoutLineItemTest extends TestCase
     public function testInlineAmountsAndClassificationComeFromTheProduct(): void
     {
         $product = new Product(
-            request: new ProductRequest('product', 3),
+            reference: 'product',
             name: 'Product',
             requiresShipping: true,
             price: new Price(Money::of('16', 'EUR')),
             taxCode: new TaxCode('txcd_99999999'),
         );
-        $lineItem = new CheckoutLineItem($product);
+        $lineItem = new CheckoutLineItem(PurchaseItem::select($product, new ProductRequest('product', 3)));
 
         $this->assertSame('16.00', (string) $lineItem->price()->getAmount());
         $this->assertSame('48.00', (string) $lineItem->subtotal()->getAmount());
@@ -43,10 +44,10 @@ final class CheckoutLineItemTest extends TestCase
     #[DataProvider('inconsistentSources')]
     public function testRejectsIncompleteOrMixedPriceResolution(Price|StripePriceReference $price, ?StripePrice $stripePrice): void
     {
-        $product = new Product(new ProductRequest('product'), 'Product', false, $price);
+        $product = new Product('product', 'Product', false, $price);
         $this->expectException(InvalidArgumentException::class);
 
-        new CheckoutLineItem($product, $stripePrice);
+        new CheckoutLineItem(PurchaseItem::select($product, new ProductRequest('product')), $stripePrice);
     }
 
     /** @return iterable<string, array{Price|StripePriceReference, ?StripePrice}> */
@@ -68,13 +69,13 @@ final class CheckoutLineItemTest extends TestCase
     public function testStripeClassificationCannotBeReplacedByALocalTaxCode(): void
     {
         $product = new Product(
-            request: new ProductRequest('product'),
+            reference: 'product',
             name: 'Local name',
             requiresShipping: false,
             price: new StripePriceReference('price_test'),
             taxCode: new TaxCode('txcd_99999999'),
         );
-        $lineItem = new CheckoutLineItem($product, new StripePrice(
+        $lineItem = new CheckoutLineItem(PurchaseItem::select($product, new ProductRequest('product')), new StripePrice(
             priceId: 'price_test',
             productId: 'prod_test',
             name: 'Provider name',

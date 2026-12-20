@@ -6,7 +6,6 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Brick\Money\Money;
 use DateTimeImmutable;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\InvalidSessionRequestException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestCustomizer;
@@ -18,9 +17,9 @@ use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use RuntimeException;
 
 final class SessionRequestCustomizerTest extends KirbyTestCase
@@ -163,7 +162,7 @@ final class SessionRequestCustomizerTest extends KirbyTestCase
     {
         $price = Money::of('10.00', 'EUR');
         $product = new Product(
-            new ProductRequest('product'),
+            'product',
             'Product',
             false,
             new Price($price),
@@ -177,7 +176,7 @@ final class SessionRequestCustomizerTest extends KirbyTestCase
             languageCode: null,
             uiMode: UiMode::Hosted,
             currency: 'EUR',
-            lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product))],
+            lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product))],
         );
 
         return new SessionRequestContext(

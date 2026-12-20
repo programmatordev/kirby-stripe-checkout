@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Product\Internal;
 
-use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
-
 /**
  * Owns canonical editable options and their complete generated variant matrix.
  *
@@ -39,51 +37,6 @@ final readonly class ProductOptionsDefinition
     {
         // Translations replace labels only; the canonical variant matrix owns availability, pricing and all other technical values.
         return new self($options, $this->variants);
-    }
-
-    /** @param array<string, string> $selectedOptions */
-    public function variantFor(array $selectedOptions): ?VariantDefinition
-    {
-        ksort($selectedOptions);
-
-        // Disabled variants still match here so the caller can distinguish an unavailable combination from malformed or incomplete selections.
-        foreach ($this->variants as $variant) {
-            $variantOptions = $variant->selectedOptions();
-            ksort($variantOptions);
-
-            if ($variantOptions === $selectedOptions) {
-                return $variant;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @param array<string, string> $selectedOptions
-     * @return list<SelectedOption>|null
-     */
-    public function selectedOptions(array $selectedOptions): ?array
-    {
-        $selected = [];
-
-        foreach ($this->options as $option) {
-            $valueId = $selectedOptions[$option->id()] ?? null;
-            $value = is_string($valueId) ? $option->value($valueId) : null;
-
-            if ($value === null) {
-                return null;
-            }
-
-            $selected[] = new SelectedOption(
-                $option->id(),
-                $option->label(),
-                $value->id(),
-                $value->label(),
-            );
-        }
-
-        return count($selectedOptions) === count($selected) ? $selected : null;
     }
 
     /**

@@ -91,15 +91,21 @@ fields:
     extends: fields/stripe-checkout/tax-code
 ```
 
-Select a classification from the searchable Stripe catalogue; the field stores only its `txcd_...` ID. Use `products.fields.taxCode` to map an existing field instead. The default language owns this technical value. Each variant can override it in its drawer; an empty override uses the product default. A custom product resolver can supply another effective classification with `taxCode: new TaxCode($id)`.
+Select a classification from the searchable Stripe catalogue. The field stores only its `txcd_...` ID. Use `products.fields.taxCode` to map an existing field instead. The default language owns this technical value.
 
 Leaving the field empty lets Stripe use the account's preset product tax code. The plugin does not infer a classification from the product name, require a Settings shortlist, or calculate tax itself. With Automatic Tax disabled or Stripe prices selected, the local field is ignored; Stripe Product data is authoritative in Stripe price mode.
 
-Resolved products and storefront variants expose `taxCode(): ?TaxCode`: variant override → product default → `null` for Stripe's preset. A selected ID must exist in the current or last-good cached Stripe catalogue. Resolution reports `tax.catalogue_unavailable` if no successful catalogue is available, or `tax.code_invalid` for malformed or unknown codes. These reads do not fetch or refresh Stripe, and a failed refresh preserves previously confirmed classifications. In Stripe price mode, local `taxCode()` is `null`; classification is available from `stripePrice()->taxCode()`.
+For Kirby products, `taxCode()` returns the product default. Each variant can override it in its drawer. The built-in resolver applies the product default when the override is empty. In Stripe price mode, local `taxCode()` is `null` and the classification is available from `stripePrice()->taxCode()`.
+
+If you use a custom resolver, pass the effective `TaxCode` to each `ProductVariant` when `$context->settings()->usesLocalTaxCodes()` is true. For example, use `taxCode: $variantTaxCode ?? $productTaxCode` to inherit the product default. Passing `null` leaves classification to Stripe's account preset, even if the product has its own code.
+
+Reading `taxCode()` checks the ID against the last successfully cached Stripe catalogue. Cart and Checkout check only the selected item's code before purchase hooks run. An outdated code on another variant won't block the purchase. Exporting all variants with `toArray()` checks every exported code.
+
+These checks never fetch or refresh the catalogue. A missing catalogue raises `tax.catalogue_unavailable` when a code needs checking. Malformed or unknown codes raise `tax.code_invalid`.
 
 Authorized Panel access loads the catalogue initially and refreshes it after 30 days. Failed automatic refreshes wait 24 hours before retrying; the picker also has an explicit refresh button. Missing saved codes stay visible with a warning, never silently replaced. There is no Settings shortlist or additional setup step. The variant field/column appears only for Automatic Tax with Kirby prices; switching settings preserves dormant values.
 
-`TaxCode::requiresPerformanceLocation()` returns `true` or `false` when requirement metadata is attached, or `null` when it is unknown. Product resolution checks catalogue membership but keeps ID-only values; it does not attach these extra facts or inspect the Session request filter.
+`TaxCode::requiresPerformanceLocation()` returns `true` or `false` when requirement metadata is attached, or `null` when it is unknown. Checking catalogue membership leaves ID-only values unchanged and does not inspect the Session request filter.
 
 With Automatic Tax enabled, the initiating order freezes the effective local classification and the Session request maps it to the inline Stripe Product. Retrying an uncertain request reuses that exact request instead of rereading edited product fields. See [Automatic Tax configuration](configuration.md#automatic-tax-configuration) and [Stripe's product tax-code guide](https://docs.stripe.com/tax/products-prices-tax-codes-tax-behavior).
 
@@ -160,7 +166,7 @@ if ($variant !== null) {
 
 `price()`, `stripePrice()`, and `requiresShipping()` contain the effective values after applying the product and store fallbacks. In Kirby price mode, `price()` returns an exact Brick `Money` and `stripePrice()` returns `null`. In Stripe price mode, `price()` returns `null` and `stripePrice()` returns the cached validated `StripePrice`. The variant SKU remains `null` when it is not configured because it does not inherit the simple-product SKU.
 
-`taxCode()` returns the effective validated `TaxCode` when Automatic Tax and Kirby prices are enabled, or `null` when no code is configured or local classification is inactive. An empty variant code inherits the product code. Stripe Prices retain their Stripe Product classification instead.
+`taxCode()` returns the effective validated `TaxCode` when Automatic Tax and Kirby prices are enabled, or `null` when no code is configured or local classification is inactive. The built-in Kirby resolver applies the product code to empty variant codes. Stripe Prices retain their Stripe Product classification instead.
 
 Use the mapped field handle when it differs from the default:
 

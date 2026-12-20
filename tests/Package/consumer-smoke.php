@@ -24,8 +24,7 @@ use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\StripePriceField;
 use ProgrammatorDev\StripeCheckout\Kirby\TaxCodeField;
 use ProgrammatorDev\StripeCheckout\Panel\StripeCheckoutArea;
-use ProgrammatorDev\StripeCheckout\Product\Price;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
+use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 
 // Exercises only the exported package's Composer installation boundary.
@@ -330,15 +329,20 @@ try {
         ],
     ])->changeStatus('listed');
     $app->impersonate(null);
-    $product = $stripeCheckout->resolveProduct(new ProductRequest($productPage->id()));
+    /** @phpstan-ignore-next-line method.notFound */
+    $product = $productPage->toProduct();
+
+    if ($product instanceof Product === false) {
+        throw new RuntimeException('The installed Page entry point returned an unexpected value.');
+    }
+
     $price = $product->price();
 
     if (
-        $product->request()->reference() !== $productPage->uuid()?->toString()
+        $product->reference() !== $productPage->uuid()?->toString()
         || $product->name() !== 'Consumer product'
         || $product->requiresShipping() !== false
-        || $price instanceof Price === false
-        || $price->price()->getAmount()->toString() !== '16.00'
+        || $price?->getAmount()->toString() !== '16.00'
     ) {
         throw new RuntimeException('The installed package did not resolve a Kirby product correctly.');
     }

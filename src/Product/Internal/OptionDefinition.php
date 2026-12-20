@@ -40,17 +40,6 @@ final readonly class OptionDefinition
         return new self($this->id, $label, $values);
     }
 
-    public function value(string $id): ?OptionValueDefinition
-    {
-        foreach ($this->values as $value) {
-            if ($value->id() === $id) {
-                return $value;
-            }
-        }
-
-        return null;
-    }
-
     /** @return array{id: string, label: string, values: list<array{id: string, label: string}>} */
     public function toArray(): array
     {

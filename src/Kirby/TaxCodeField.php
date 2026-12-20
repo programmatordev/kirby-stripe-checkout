@@ -9,7 +9,6 @@ use Kirby\Cms\App;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Form\Field\StringField;
 use Kirby\Toolkit\I18n;
-use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
@@ -121,7 +120,7 @@ final class TaxCodeField extends StringField
         try {
             $settings = (new RuntimeFactory($this->kirby()))->settings();
 
-            return $settings->automaticTax() === false || $settings->priceSource() !== PriceSource::Kirby;
+            return $settings->usesLocalTaxCodes() === false;
         } catch (ConfigurationException) {
             return true;
         }

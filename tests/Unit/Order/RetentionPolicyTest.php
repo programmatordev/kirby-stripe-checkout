@@ -8,7 +8,6 @@ use Brick\Money\Money;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
@@ -18,8 +17,8 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 
 final class RetentionPolicyTest extends TestCase
 {
@@ -154,7 +153,7 @@ final class RetentionPolicyTest extends TestCase
     private function data(string $checkout, string $payment): array
     {
         $price = Money::of('16', 'EUR');
-        $product = new Product(new ProductRequest('product', 1), 'Product', false, new Price($price));
+        $product = new Product('product', 'Product', false, new Price($price));
         $context = new OrderCreationContext(
             uuid: 'example',
             orderNumber: 'ORD-EXAMPLE',
@@ -164,7 +163,7 @@ final class RetentionPolicyTest extends TestCase
             languageCode: null,
             uiMode: UiMode::Hosted,
             currency: 'EUR',
-            lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product))],
+            lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product))],
         );
         $createdAt = new DateTimeImmutable('2026-09-01T00:00:00Z');
         $data = OrderSerializer::creation(

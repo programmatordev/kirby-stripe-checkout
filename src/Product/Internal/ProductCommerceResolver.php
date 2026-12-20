@@ -7,15 +7,12 @@ namespace ProgrammatorDev\StripeCheckout\Product\Internal;
 use Kirby\Content\Content;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Configuration\ProductFields;
-use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
-use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Tax\TaxErrorCode;
-use Throwable;
 
 /**
  * Keeps commerce fallbacks identical for product resolution and storefront projections.
@@ -24,22 +21,18 @@ use Throwable;
  */
 final class ProductCommerceResolver
 {
-    public function __construct(
-        private readonly StripeCurrencyRegistry $currencies = new StripeCurrencyRegistry(),
-    ) {}
-
     public function price(
         Content $content,
         ProductFields $fields,
-        ?VariantDefinition $variant,
         ProductResolutionContext $context,
-    ): Price|StripePriceReference {
+        ?VariantDefinition $variant = null,
+    ): KirbyPriceInput|StripePriceReference|null {
         if ($context->priceSource() === PriceSource::Stripe) {
             $priceId = $variant?->stripePriceId();
             $priceId ??= $this->optionalString($content->get($fields->stripePrice())->value());
 
             if ($priceId === null) {
-                throw new InvalidProductException(ProductErrorCode::PRICE_MISSING);
+                return null;
             }
 
             return new StripePriceReference($priceId);
@@ -50,43 +43,31 @@ final class ProductCommerceResolver
         $currency = $context->settings()->currency();
 
         if ($amount === null || $currency === null) {
-            throw new InvalidProductException(ProductErrorCode::PRICE_MISSING);
+            return null;
         }
 
-        try {
-            $snapshot = $this->currencies->fromDecimal($amount, $currency);
-
-            return new Price($this->currencies->toMoney($snapshot));
-        } catch (Throwable $error) {
-            throw new InvalidProductException(ProductErrorCode::PRICE_INVALID, $error);
-        }
+        return new KirbyPriceInput($amount, $currency);
     }
 
     public function requiresShipping(
         Content $content,
         ProductFields $fields,
-        ?VariantDefinition $variant,
         ProductResolutionContext $context,
-    ): bool {
+        ?VariantDefinition $variant = null,
+    ): ?bool {
         $shipping = $variant?->shippingOverride();
         $shipping ??= $this->shippingValue($content->get($fields->requiresShipping())->value());
-        $shipping ??= $context->settings()->defaultRequiresShipping();
 
-        if ($shipping === null) {
-            throw new InvalidProductException(ProductErrorCode::SHIPPING_MISSING);
-        }
-
-        return $shipping;
+        return $shipping ?? $context->settings()->defaultRequiresShipping();
     }
 
     public function taxCode(
         Content $content,
         ProductFields $fields,
-        ?VariantDefinition $variant,
         ProductResolutionContext $context,
+        ?VariantDefinition $variant = null,
     ): ?TaxCode {
-        // Retained local classification is dormant when Stripe Prices own it.
-        if ($context->settings()->automaticTax() === false || $context->priceSource() !== PriceSource::Kirby) {
+        if ($context->settings()->usesLocalTaxCodes() === false) {
             return null;
         }
 

@@ -19,8 +19,6 @@ use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Money\MoneyFormatter;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use Throwable;
 
 /**
@@ -124,13 +122,8 @@ final class StripeCheckout
         return (new MoneyFormatter($this->kirby))->symbol($currency, $locale);
     }
 
-    public function resolveProduct(ProductRequest $request): Product
+    public function product(string $reference): Product
     {
-        return (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveProduct($request);
-    }
-
-    public function productOptions(Page|string $reference): ProductOptions
-    {
-        return (new RuntimeFactory($this->kirby))->productOptions($reference);
+        return (new RuntimeFactory($this->kirby))->product($reference);
     }
 }

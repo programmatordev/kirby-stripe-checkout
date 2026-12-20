@@ -16,6 +16,7 @@ use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
@@ -27,6 +28,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
 
@@ -46,20 +48,26 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $quotedCheckout = null;
         $quoteCalls = 0;
         $this->restart([
-            'products' => ['resolver' => static function (ProductRequest $request, ProductResolutionContext $context) use (&$productCalls): Product {
-                $productCalls[] = $request->quantity();
+            'products' => ['resolver' => static function (string $reference, ProductResolutionContext $context) use (&$productCalls): Product {
+                $productCalls[] = $reference;
 
                 return new Product(
-                    request: $request,
+                    reference: $reference,
                     name: $context->languageCode() === 'pt' ? 'Camisola' : 'Shirt',
-                    requiresShipping: $request->reference() === 'shirt',
+                    requiresShipping: $reference === 'shirt',
                     price: new Price(Money::of('16', 'EUR')),
-                    selectedOptions: $request->selectedOptions() === [] ? [] : ['size' => new SelectedOption('size', 'Tamanho', 'large', 'Grande')],
+                    productOptions: $reference === 'shirt' ? ProductFixture::singleVariant(
+                        options: [new SelectedOption('size', 'Tamanho', 'large', 'Grande')],
+                        price: new Price(Money::of('16', 'EUR')),
+                        requiresShipping: true,
+                        id: 'large-variant',
+                        sku: 'SHIRT-L',
+                        taxCode: new TaxCode('txcd_99999999'),
+                    ) : new ProductOptions([], []),
                     description: 'Local description',
                     imageUrls: ['https://example.test/local.jpg'],
                     sku: 'SHIRT-L',
                     metadata: ['shipping_class' => 'parcel'],
-                    variantId: $request->selectedOptions() === [] ? null : 'large-variant',
                     taxCode: new TaxCode('txcd_99999999'),
                 );
             }],
@@ -89,7 +97,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         );
         $order = $preparation->order();
 
-        $this->assertSame([1, 2, 3, 1], $productCalls);
+        $this->assertSame(['shirt', 'digital'], $productCalls);
         $this->assertSame(1, $quoteCalls);
         $this->assertSame($checkout, $quotedCheckout);
         $this->assertCount(1, $checkout->shippableItems());
@@ -146,8 +154,8 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->restart([
             'settings' => ['priceSource' => 'stripe'],
             'stripe' => ['secretKey' => 'sk_test_preparation'],
-            'products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-                request: $request,
+            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                reference: $reference,
                 name: 'Local name',
                 requiresShipping: true,
                 price: new StripePriceReference('price_standard'),
@@ -281,10 +289,10 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->environment = KirbyTestEnvironment::start(
             options: ['programmatordev.stripe-checkout' => array_replace_recursive([
                 'settings' => ['currency' => 'EUR'],
-                'products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-                    request: $request,
+                'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                    reference: $reference,
                     name: 'Product',
-                    requiresShipping: $request->reference() !== 'digital',
+                    requiresShipping: $reference !== 'digital',
                     price: new Price(Money::of('16', 'EUR')),
                 )],
                 'shipping' => ['resolver' => static fn(): ShippingQuote => ShippingQuote::available([

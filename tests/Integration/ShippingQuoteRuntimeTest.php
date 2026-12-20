@@ -7,13 +7,11 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use Brick\Money\Money;
 use Kirby\Cms\App;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Shipping\Exception\InvalidShippingQuoteException;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
@@ -22,6 +20,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use RuntimeException;
 
 final class ShippingQuoteRuntimeTest extends KirbyTestCase
@@ -268,8 +267,8 @@ final class ShippingQuoteRuntimeTest extends KirbyTestCase
     private static function checkout(): CheckoutContext
     {
         return new CheckoutContext(
-            items: [new CheckoutLineItem(new Product(
-                request: new ProductRequest('page://product', 1, []),
+            items: [ProductFixture::lineItem(new Product(
+                reference: 'page://product',
                 name: 'Product',
                 requiresShipping: true,
                 price: new Price(Money::of('20.00', 'EUR')),

@@ -167,7 +167,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
             $this->assertIsResource($process);
             fwrite($pipes[0], json_encode(['root' => $this->environment->workspace()->roots()['sessions'], 'token' => $session->token()], JSON_THROW_ON_ERROR) . "\n");
             $this->assertSame("ready\n", $this->readWorkerLine($pipes[1]));
-            $requestNormalizer = new ProductRequestNormalizer(function (ProductRequest $request) use ($session, $pipes): Product {
+            $requestNormalizer = new ProductRequestNormalizer(function (string $reference) use ($session, $pipes): Product {
                 // A custom resolver can read the cart through a second store backed by the same Kirby session.
                 (new KirbySessionCartStore($session, Uuid::generate(...)))->read();
 
@@ -177,7 +177,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
                 // The worker must still wait for the outer add to commit.
                 $this->assertSame(0, stream_select($read, $write, $except, 0, 100000));
 
-                return new Product($request, 'Shirt', false, new StripePriceReference('price_fixture'));
+                return new Product($reference, 'Shirt', false, new StripePriceReference('price_fixture'));
             });
             $this->mutator($store)->add(new ProductRequest('shirt', 2), $requestNormalizer);
             $this->assertSame("5\n", $this->readWorkerLine($pipes[1]));
@@ -253,8 +253,8 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
 
     private function requestNormalizer(): ProductRequestNormalizer
     {
-        return new ProductRequestNormalizer(static fn(ProductRequest $request): Product => new Product(
-            $request,
+        return new ProductRequestNormalizer(static fn(string $reference): Product => new Product(
+            $reference,
             'Shirt',
             false,
             new StripePriceReference('price_fixture'),

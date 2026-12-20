@@ -43,6 +43,7 @@ use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use RuntimeException;
 use Stripe\ApiRequestor;
 use Stripe\HttpClient\ClientInterface;
@@ -96,10 +97,10 @@ final class CartApiTest extends KirbyTestCase
             public int $calls = 0;
         };
         $this->restart(['programmatordev.stripe-checkout' => ['products' => [
-            'resolver' => static function (ProductRequest $request) use ($state): Product {
+            'resolver' => static function (string $reference) use ($state): Product {
                 $state->calls++;
 
-                return new Product($request, 'Product', false, new Price(Money::of('10', 'EUR')));
+                return new Product($reference, 'Product', false, new Price(Money::of('10', 'EUR')));
             },
         ]]]);
         $original = $this->cart()->add('product', 2);
@@ -249,8 +250,8 @@ final class CartApiTest extends KirbyTestCase
         $this->restart([
             'content.uuid' => false,
             'programmatordev.stripe-checkout' => [
-                'products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-                    request: $request,
+                'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                    reference: $reference,
                     name: 'Physical product',
                     requiresShipping: true,
                     price: new Price(Money::of('10.00', 'EUR')),
@@ -285,12 +286,12 @@ final class CartApiTest extends KirbyTestCase
                 'shippingTaxCode' => 'shipping',
                 'uiMode' => 'embedded',
             ],
-            'products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-                request: $request,
-                name: $request->reference(),
-                requiresShipping: $request->reference() === 'physical',
+            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                reference: $reference,
+                name: $reference,
+                requiresShipping: $reference === 'physical',
                 price: new Price(Money::of('10.00', 'EUR')),
-                metadata: ['shippingClass' => $request->reference()],
+                metadata: ['shippingClass' => $reference],
             )],
             'shipping' => ['resolver' => static function (
                 CheckoutContext $checkout,
@@ -453,12 +454,12 @@ final class CartApiTest extends KirbyTestCase
     public function testExternalImageUrlsDoNotProduceKirbyFiles(): void
     {
         $this->restart(['programmatordev.stripe-checkout' => [
-            'products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-                $request,
+            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                $reference,
                 'Shirt',
                 false,
                 new Price(Money::of('16.00', 'EUR')),
-                imageUrls: match ($request->reference()) {
+                imageUrls: match ($reference) {
                     'gallery' => ['https://example.test/hero.jpg', 'https://example.test/detail.jpg'],
                     'single' => ['https://example.test/single.jpg'],
                     default => [],
@@ -480,7 +481,7 @@ final class CartApiTest extends KirbyTestCase
             public bool $available = true;
         };
         $this->restart(['programmatordev.stripe-checkout' => [
-            'products' => ['resolver' => static function (ProductRequest $request, ProductResolutionContext $context) use ($state): Product {
+            'products' => ['resolver' => static function (string $reference, ProductResolutionContext $context) use ($state): Product {
                 if ($state->available === false) {
                     throw new RuntimeException('Product no longer available');
                 }
@@ -488,12 +489,16 @@ final class CartApiTest extends KirbyTestCase
                 $portuguese = $context->languageCode() === 'pt';
 
                 return new Product(
-                    $request,
+                    $reference,
                     'Shirt',
                     false,
                     new Price(Money::of('16.00', 'EUR')),
-                    selectedOptions: [new SelectedOption('size', $portuguese ? 'Tamanho' : 'Size', 'large', $portuguese ? 'Grande' : 'Large')],
-                    variantId: 'large-shirt',
+                    productOptions: ProductFixture::singleVariant(
+                        options: [new SelectedOption('size', $portuguese ? 'Tamanho' : 'Size', 'large', $portuguese ? 'Grande' : 'Large')],
+                        price: new Price(Money::of('16.00', 'EUR')),
+                        requiresShipping: false,
+                        id: 'large-shirt',
+                    ),
                 );
             }],
         ]], languages: [
@@ -634,12 +639,12 @@ final class CartApiTest extends KirbyTestCase
     {
         $giftRevision = null;
         $this->restart(['programmatordev.stripe-checkout' => [
-            'products' => ['resolver' => function (ProductRequest $request) use (&$giftRevision): Product {
-                if ($request->reference() === 'shirt' && $giftRevision === null) {
+            'products' => ['resolver' => function (string $reference) use (&$giftRevision): Product {
+                if ($reference === 'shirt' && $giftRevision === null) {
                     $giftRevision = $this->cart()->add('gift')->revision();
                 }
 
-                return new Product($request, $request->reference(), false, new Price(Money::of('10', 'EUR')));
+                return new Product($reference, $reference, false, new Price(Money::of('10', 'EUR')));
             }],
         ]]);
 
@@ -758,8 +763,8 @@ final class CartApiTest extends KirbyTestCase
 
     public function testPartialFailuresNeverReturnAPartialSubtotal(): void
     {
-        $this->restart(['programmatordev.stripe-checkout' => ['products' => ['resolver' => static fn(ProductRequest $request): Product => new Product(
-            $request,
+        $this->restart(['programmatordev.stripe-checkout' => ['products' => ['resolver' => static fn(string $reference): Product => new Product(
+            $reference,
             'Product',
             false,
             new Price(Money::of('16.00', 'EUR')),
@@ -779,12 +784,12 @@ final class CartApiTest extends KirbyTestCase
             public bool $fail = false;
         };
         $this->restart(['programmatordev.stripe-checkout' => [
-            'products' => ['resolver' => static function (ProductRequest $request, ProductResolutionContext $context) use ($state): Product {
+            'products' => ['resolver' => static function (string $reference, ProductResolutionContext $context) use ($state): Product {
                 if ($state->fail) {
                     throw new RuntimeException('secret_token private/customer/data');
                 }
 
-                return new Product($request, $context->languageCode() . ':' . ($context->user()?->id() ?? 'guest'), false, new Price(Money::of('2.00', 'EUR')));
+                return new Product($reference, $context->languageCode() . ':' . ($context->user()?->id() ?? 'guest'), false, new Price(Money::of('2.00', 'EUR')));
             }],
         ]], languages: [
             ['code' => 'en', 'default' => true, 'locale' => 'en_US', 'name' => 'English'],

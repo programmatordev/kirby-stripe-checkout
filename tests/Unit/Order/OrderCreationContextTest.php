@@ -7,7 +7,6 @@ namespace ProgrammatorDev\StripeCheckout\Test\Unit\Order;
 use Brick\Money\Money;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
@@ -15,10 +14,10 @@ use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Test\Support\OrderFixture;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 
 final class OrderCreationContextTest extends TestCase
 {
@@ -47,7 +46,7 @@ final class OrderCreationContextTest extends TestCase
     public function testContextRejectsMixedSources(): void
     {
         $product = new Product(
-            request: new ProductRequest('other'),
+            reference: 'other',
             name: 'Other',
             requiresShipping: false,
             price: new StripePriceReference('price_other'),
@@ -59,7 +58,7 @@ final class OrderCreationContextTest extends TestCase
             unitPrice: (new StripeCurrencyRegistry())->fromMoney(Money::of('16', 'EUR')),
             taxBehavior: \Stripe\Price::TAX_BEHAVIOR_UNSPECIFIED,
         );
-        $stripeLineItem = OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product, $stripePrice));
+        $stripeLineItem = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, stripePrice: $stripePrice));
 
         $this->expectException(OrderDataException::class);
         OrderFixture::context(lineItems: [OrderFixture::lineItem(), $stripeLineItem]);
@@ -68,12 +67,12 @@ final class OrderCreationContextTest extends TestCase
     public function testContextRejectsMixedCurrencies(): void
     {
         $product = new Product(
-            request: new ProductRequest('other'),
+            reference: 'other',
             name: 'Other',
             requiresShipping: false,
             price: new Price(Money::of('16', 'USD')),
         );
-        $lineItem = OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product));
+        $lineItem = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product));
         $this->expectException(OrderDataException::class);
         OrderFixture::context(lineItems: [OrderFixture::lineItem(), $lineItem]);
     }

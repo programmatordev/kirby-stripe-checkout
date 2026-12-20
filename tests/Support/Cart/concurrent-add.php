@@ -23,8 +23,8 @@ $sessions = Sessions::factory($input['root'], [
 $session = $sessions->find($input['token']);
 $store = new KirbySessionCartStore($session, static fn(): string => bin2hex(random_bytes(8)));
 $mutator = new CartMutator($store, static fn(): string => bin2hex(random_bytes(8)));
-$requestNormalizer = new ProductRequestNormalizer(static fn(ProductRequest $request): Product => new Product(
-    $request,
+$requestNormalizer = new ProductRequestNormalizer(static fn(string $reference): Product => new Product(
+    $reference,
     'Shirt',
     false,
     new StripePriceReference('price_fixture'),

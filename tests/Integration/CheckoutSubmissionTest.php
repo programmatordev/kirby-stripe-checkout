@@ -28,6 +28,7 @@ use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
@@ -35,13 +36,14 @@ use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use ReflectionProperty;
 
 final class CheckoutSubmissionTest extends KirbyTestCase
 {
     /** @var array<array-key, mixed> */
     private array $server;
-    /** @var list<ProductRequest> */
+    /** @var list<string> */
     private array $resolved = [];
     private string $price = '10.00';
     private ?Closure $onResolve = null;
@@ -61,12 +63,12 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
     public function testDirectSubmissionBindsCanonicalFactsWithoutCreatingAnOrderOrQuotingShipping(): void
     {
-        $body = [...$this->bootstrapData(), 'items' => [['reference' => 'alias', 'quantity' => 2, 'options' => (object) ['size' => 'large']]], 'shippingCountry' => 'PT'];
+        $body = [...$this->bootstrapData(), 'items' => [['reference' => 'size-alias', 'quantity' => 2, 'options' => (object) ['size' => 'large']]], 'shippingCountry' => 'PT'];
         $this->request($body);
         $acceptedAt = new DateTimeImmutable();
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
         $lineItem = $submission->checkout()->items()[0];
-        $this->assertSame('shirt', $lineItem->productReference());
+        $this->assertSame('sized-shirt', $lineItem->productReference());
         $this->assertSame(2, $lineItem->quantity());
         $this->assertSame(['size' => 'large'], $lineItem->productRequest()->selectedOptions());
         $this->assertSame('20.00', (string) $submission->checkout()->subtotal()->getAmount());
@@ -75,11 +77,11 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->assertCount(1, $this->resolved);
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
         $state = json_encode($this->kirby->session()->data()->get(BrowserAttemptStore::KEY), JSON_THROW_ON_ERROR);
-        $this->assertStringNotContainsString('shirt', $state);
-        $this->assertStringNotContainsString('alias', $state);
+        $this->assertStringNotContainsString('sized-shirt', $state);
+        $this->assertStringNotContainsString('size-alias', $state);
         $this->assertStringNotContainsString('sk_test_server', $state);
 
-        $body['items'] = [['reference' => 'shirt', 'quantity' => 2, 'options' => (object) ['size' => 'large']]];
+        $body['items'] = [['reference' => 'sized-shirt', 'quantity' => 2, 'options' => (object) ['size' => 'large']]];
         $this->request($body);
         $duplicate = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt->modify('+1 minute'));
         $this->assertSame($submission->binding()->fingerprint(), $duplicate->binding()->fingerprint());
@@ -596,22 +598,24 @@ final class CheckoutSubmissionTest extends KirbyTestCase
                 'shipping' => ['resolver' => static function (): never {
                     throw new \RuntimeException('Submission must leave quoting to creator preparation.');
                 }],
-                'products' => ['resolver' => function (ProductRequest $request): Product {
-                    $this->resolved[] = $request;
-                    $this->onResolve?->__invoke($request);
-                    $selectedOptions = [];
-
-                    foreach ($request->selectedOptions() as $optionId => $valueId) {
-                        $selectedOptions[] = new SelectedOption($optionId, $optionId, $valueId, $valueId);
-                    }
+                'products' => ['resolver' => function (string $reference): Product {
+                    $this->resolved[] = $reference;
+                    $this->onResolve?->__invoke();
+                    $price = new Price(Money::of($this->price, 'EUR'));
+                    $reference = match ($reference) {
+                        'alias' => 'shirt',
+                        'size-alias' => 'sized-shirt',
+                        default => $reference,
+                    };
 
                     return new Product(
-                        request: new ProductRequest($request->reference() === 'alias' ? 'shirt' : $request->reference(), $request->quantity(), $request->selectedOptions()),
+                        reference: $reference,
                         name: 'Product',
-                        requiresShipping: $request->reference() === 'physical',
-                        price: new Price(Money::of($this->price, 'EUR')),
-                        selectedOptions: $selectedOptions,
-                        variantId: $selectedOptions === [] ? null : 'selected-variant',
+                        requiresShipping: $reference === 'physical',
+                        price: $price,
+                        productOptions: $reference === 'sized-shirt'
+                            ? ProductFixture::singleVariant([new SelectedOption('size', 'Size', 'large', 'Large')], $price, false, 'large')
+                            : new ProductOptions([], []),
                     );
                 }],
             ], $options)],

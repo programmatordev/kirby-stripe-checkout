@@ -10,7 +10,7 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutator;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
-use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\Cart\InMemoryCartStore;
@@ -37,12 +37,12 @@ final class CartSelectionTest extends KirbyTestCase
         ])->changeStatus('unlisted');
         $pageUuid = self::uuidString($page);
         $plugin = new StripeCheckout($this->kirby);
-        $requestNormalizer = new ProductRequestNormalizer($plugin->resolveProduct(...));
+        $requestNormalizer = new ProductRequestNormalizer($plugin->product(...));
         $store = new InMemoryCartStore(new CartSnapshot(Uuid::generate(), 'initial-revision', [], 100, 100));
         $cart = new CartMutator($store, Uuid::generate(...));
         $first = $cart->add(new ProductRequest($page->id(), 2), $requestNormalizer);
         $merged = $cart->add(new ProductRequest($pageUuid, 3), $requestNormalizer);
-        $products = $requestNormalizer->normalizeDirectInput([
+        $purchaseItems = $requestNormalizer->normalizeDirectInput([
             ['reference' => $page->id(), 'quantity' => 2],
             ['reference' => $pageUuid, 'quantity' => 3],
         ]);
@@ -56,7 +56,7 @@ final class CartSelectionTest extends KirbyTestCase
         $this->assertNotSame($first->revision(), $merged->revision());
         $this->assertEquals(
             array_map(static fn(CartEntry $entry): ProductRequest => $entry->request(), $merged->entries()),
-            array_map(static fn(Product $product): ProductRequest => $product->request(), $products),
+            array_map(static fn(PurchaseItem $purchaseItem): ProductRequest => $purchaseItem->request, $purchaseItems),
         );
     }
 

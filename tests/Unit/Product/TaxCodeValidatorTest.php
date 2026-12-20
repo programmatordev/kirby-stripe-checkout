@@ -6,13 +6,9 @@ namespace ProgrammatorDev\StripeCheckout\Test\Unit\Product;
 
 use Kirby\Cache\Cache;
 use Kirby\Cache\MemoryCache;
-use Kirby\Cms\Site;
 use PHPUnit\Framework\TestCase;
-use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
-use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
-use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeCatalogue;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Tax\TaxErrorCode;
@@ -27,26 +23,23 @@ final class TaxCodeValidatorTest extends TestCase
             'failedAt' => time(),
         ]);
         $validator = new TaxCodeValidator(new TaxCodeCatalogue($cache, null, 'test'));
-        $context = $this->context();
 
         for ($index = 0; $index < 50; $index++) {
-            $validator->validate(new TaxCode('txcd_first'), $context);
-            $validator->validate(new TaxCode('txcd_second'), $context);
+            $validator->validate(new TaxCode('txcd_first'));
+            $validator->validate(new TaxCode('txcd_second'));
         }
 
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage(TaxErrorCode::CODE_INVALID);
-        $validator->validate(new TaxCode('txcd_unknown'), $context);
+        $validator->validate(new TaxCode('txcd_unknown'));
     }
 
-    public function testOmittedAndInactiveClassificationDoNotReadTheCache(): void
+    public function testOmittedClassificationDoesNotReadTheCache(): void
     {
         $cache = $this->createMock(Cache::class);
         $cache->expects($this->never())->method('get');
-        $validator = new TaxCodeValidator(new TaxCodeCatalogue($cache, null, 'test'));
-        $validator->validate(null, $this->context());
-        $validator->validate(new TaxCode('txcd_first'), $this->context(automaticTax: false));
-        $validator->validate(new TaxCode('txcd_first'), $this->context(priceSource: PriceSource::Stripe));
+        $catalogue = new TaxCodeCatalogue($cache, null, 'test');
+        (new TaxCodeValidator($catalogue))->validate(null);
     }
 
     public function testLaterOperationsReadAnUpdatedSnapshot(): void
@@ -55,33 +48,14 @@ final class TaxCodeValidatorTest extends TestCase
         $cache->set('test', $this->snapshot());
         $catalogue = new TaxCodeCatalogue($cache, null, 'test');
         $validator = new TaxCodeValidator($catalogue);
-        $context = $this->context();
         $code = new TaxCode('txcd_first');
-        $validator->validate($code, $context);
+        $validator->validate($code);
         $cache->set('test', [...$this->snapshot(), 'items' => []]);
-        $validator->validate($code, $context);
+        $validator->validate($code);
 
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage(TaxErrorCode::CODE_INVALID);
-        (new TaxCodeValidator($catalogue))->validate($code, $context);
-    }
-
-    private function context(bool $automaticTax = true, PriceSource $priceSource = PriceSource::Kirby): ProductResolutionContext
-    {
-        $settings = (new ConfigurationResolver())->resolve([
-            'programmatordev.stripe-checkout.settings.currency' => 'EUR',
-            'programmatordev.stripe-checkout.settings.automaticTax' => $automaticTax,
-            'programmatordev.stripe-checkout.settings.priceSource' => $priceSource->value,
-        ])->configurationOrFail()->settings();
-
-        return new ProductResolutionContext(
-            site: $this->createStub(Site::class),
-            user: null,
-            languageCode: null,
-            locale: 'en_US',
-            priceSource: $priceSource,
-            settings: $settings,
-        );
+        (new TaxCodeValidator($catalogue))->validate($code);
     }
 
     /** @return array{items: list<array{id: string, name: string, description: string, requiresPerformanceLocation: bool}>, refreshedAt: int, failedAt: null} */

@@ -32,6 +32,7 @@ use ProgrammatorDev\StripeCheckout\Panel\StripeCheckoutArea;
 use ProgrammatorDev\StripeCheckout\Plugin\PluginMetadata;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
+use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
@@ -86,6 +87,16 @@ App::plugin(
             'stripe-checkout-diagnostics' => DiagnosticsSection::definition(),
             'stripe-checkout-orders' => OrdersSection::definition(),
             'stripe-checkout-overview' => OverviewSection::definition(),
+        ],
+        'pageMethods' => [
+            'toProduct' => function (): Product {
+                // Kirby binds Page methods to the calling Page.
+                /** @phpstan-ignore-next-line variable.undefined */
+                $page = $this;
+                /** @var Page $page */
+
+                return (new RuntimeFactory($page->kirby()))->product($page->id());
+            },
         ],
         // Kirby binds these closures to the calling Field, so they must remain non-static even though we only use $field.
         'fieldMethods' => [

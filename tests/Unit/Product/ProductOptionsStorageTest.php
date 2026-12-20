@@ -253,8 +253,13 @@ final class ProductOptionsStorageTest extends TestCase
         $localizedOption = $localized->options()[0];
 
         $this->assertSame('Cor', $localizedOption->label());
-        $this->assertSame('Vermelho', $localizedOption->value('redValue')?->label());
-        $this->assertSame('Blue', $localizedOption->value('blueValue')?->label());
+        $labels = [];
+
+        foreach ($localizedOption->values() as $value) {
+            $labels[$value->id()] = $value->label();
+        }
+
+        $this->assertSame(['redValue' => 'Vermelho', 'blueValue' => 'Blue'], $labels);
         $this->assertSame($canonical->variants(), $localized->variants());
     }
 

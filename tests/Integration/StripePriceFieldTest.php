@@ -4,19 +4,55 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
+use Closure;
 use Kirby\Exception\PermissionException;
 use Kirby\Form\Form;
 use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
 use ProgrammatorDev\StripeCheckout\Kirby\StripePriceField;
+use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
+use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
+use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
+use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
 
 final class StripePriceFieldTest extends KirbyTestCase
 {
+    public function testProductAndVariantReadStripeAmountsFromTheCatalogueOnDemand(): void
+    {
+        $page = $this->restartWithStripePriceField()->update([
+            'stripePrice' => 'price_canvas',
+            'options' => [
+                'options' => [[
+                    'id' => 'size',
+                    'label' => 'Size',
+                    'values' => [['id' => 'small', 'label' => 'Small'], ['id' => 'large', 'label' => 'Large']],
+                ]],
+                'variants' => [
+                    ['id' => 'smallVariant', 'selectedOptions' => ['size' => 'small'], 'enabled' => true],
+                    ['id' => 'largeVariant', 'selectedOptions' => ['size' => 'large'], 'enabled' => true, 'stripePriceId' => 'price_missing'],
+                ],
+            ],
+        ])->changeStatus('listed');
+        $this->seedCatalogue();
+
+        $product = (new RuntimeFactory($this->kirby))->product($page->id());
+        $this->assertSame('16.00', (string) $product->price()?->getAmount());
+        $this->assertSame('price_canvas', $product->stripePrice()?->priceId());
+        $this->assertSame('16.00', (string) $product->matchVariant(['size' => 'small'])?->price()?->getAmount());
+        $large = $product->matchVariant(['size' => 'large']);
+        $this->assertNotNull($large);
+        $this->assertFalse($large->requiresShipping());
+
+        $this->expectException(InvalidProductException::class);
+        $large->price();
+    }
+
     public function testStoresAnOpaquePriceReferenceBeforeAuthoritativeResolution(): void
     {
         $page = $this->restartWithStripePriceField();
@@ -87,7 +123,7 @@ final class StripePriceFieldTest extends KirbyTestCase
         $variant = $options->variants()[0];
         $stripePrice = $variant->stripePrice();
 
-        $this->assertNull($variant->price());
+        $this->assertSame('16.00', (string) $variant->price()?->getAmount());
         $this->assertNull($variant->taxCode());
         $this->assertInstanceOf(StripePrice::class, $stripePrice);
         $this->assertSame('price_canvas', $stripePrice->priceId());
@@ -95,9 +131,51 @@ final class StripePriceFieldTest extends KirbyTestCase
         $this->assertSame('16.00', $stripePrice->price()->getAmount()->toString());
         $variantData = $variant->toArray();
         $stripePriceData = $variantData['stripePrice'];
-        $this->assertNull($variantData['price']);
+        $this->assertSame('16.00', $variantData['price']['amount'] ?? null);
         $this->assertIsArray($stripePriceData);
         $this->assertSame('16.00', $stripePriceData['price']['amount']);
+    }
+
+    public function testReusingACustomProductKeepsVariantPricesLocalToEachCatalogueRead(): void
+    {
+        $catalogueProduct = new Product(
+            reference: 'catalogue:bag',
+            name: 'Canvas bag',
+            productOptions: ProductFixture::singleVariant(
+                options: [new SelectedOption('size', 'Size', 'small', 'Small')],
+                price: new StripePriceReference('price_canvas'),
+                requiresShipping: false,
+                id: 'smallVariant',
+            ),
+        );
+        $this->restartWithStripePriceField(resolver: static fn(): Product => $catalogueProduct);
+        $this->seedCatalogue();
+
+        $runtime = new RuntimeFactory($this->kirby);
+        $selectedOptions = ['size' => 'small'];
+        $product = $runtime->product('catalogue:bag');
+        $variant = $product->matchVariant($selectedOptions);
+        $this->assertNotNull($variant);
+        $this->assertSame('16.00', (string) $variant->price()?->getAmount());
+
+        $this->seedCatalogue([$this->priceItem(minorAmount: 1800)]);
+        $refreshedProduct = $runtime->product('catalogue:bag');
+        $this->assertSame('18.00', (string) $refreshedProduct->matchVariant($selectedOptions)?->price()?->getAmount());
+        $this->assertSame('16.00', (string) $product->matchVariant($selectedOptions)?->price()?->getAmount());
+        $this->assertSame([
+            'priceId' => 'price_canvas',
+            'productId' => 'prod_canvas',
+            'name' => 'Canvas bag',
+            'price' => [
+                'amount' => '16.00',
+                'currency' => 'EUR',
+            ],
+            'taxBehavior' => 'exclusive',
+            'description' => null,
+            'images' => ['https://example.test/canvas.jpg'],
+            'nickname' => 'Standard',
+            'taxCode' => null,
+        ], $variant->toArray()['stripePrice']);
     }
 
     public function testUnavailableStoredPriceCannotBeConverted(): void
@@ -330,6 +408,7 @@ final class StripePriceFieldTest extends KirbyTestCase
     private function restartWithStripePriceField(
         ?bool $pricesRead = null,
         bool $sourceInactive = false,
+        ?Closure $resolver = null,
     ): \Kirby\Cms\Page {
         $template = $sourceInactive ? 'inactive-price-product' : 'price-product';
         $this->environment->close();
@@ -337,6 +416,7 @@ final class StripePriceFieldTest extends KirbyTestCase
             options: [
                 'api.allowImpersonation' => true,
                 'programmatordev.stripe-checkout' => [
+                    'products' => ['resolver' => $resolver],
                     'settings' => [
                         'currency' => 'EUR',
                         'defaultRequiresShipping' => false,

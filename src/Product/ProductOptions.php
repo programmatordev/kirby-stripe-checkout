@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Product;
 
+use Closure;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
+use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
+use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
+use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 
 /**
  * Exposes the localized options and generated variants needed by a storefront.
  */
-final readonly class ProductOptions
+final class ProductOptions
 {
     /** @var list<ProductOption> */
     private array $options;
@@ -114,10 +118,65 @@ final readonly class ProductOptions
     /** @param array<string, string> $selectedOptions */
     public function matchVariant(array $selectedOptions): ?ProductVariant
     {
+        $variant = $this->findVariant($selectedOptions);
+
+        return $variant?->enabled() ? $variant : null;
+    }
+
+    /**
+     * @internal
+     * @param array<string, string> $selectedOptions
+     */
+    public function variantForPurchase(array $selectedOptions): ?ProductVariant
+    {
+        if ($this->options === [] && $selectedOptions === []) {
+            return null;
+        }
+
+        $variant = $this->findVariant($selectedOptions)
+            ?? throw new InvalidProductException(ProductErrorCode::SELECTED_OPTIONS_INVALID);
+
+        if ($variant->enabled() === false) {
+            throw new ProductUnavailableException(ProductErrorCode::VARIANT_UNAVAILABLE);
+        }
+
+        return $variant;
+    }
+
+    /**
+     * @internal
+     * @param Closure(StripePriceReference): StripePrice $resolver
+     */
+    public function withStripePriceResolver(Closure $resolver): self
+    {
+        $options = clone $this;
+        $options->variants = array_map(
+            static fn(ProductVariant $variant): ProductVariant => $variant->withStripePriceResolver($resolver),
+            $this->variants,
+        );
+
+        return $options;
+    }
+
+    /** @internal */
+    public function withTaxCodeValidator(TaxCodeValidator $validator): self
+    {
+        $options = clone $this;
+        $options->variants = array_map(
+            static fn(ProductVariant $variant): ProductVariant => $variant->withTaxCodeValidator($validator),
+            $this->variants,
+        );
+
+        return $options;
+    }
+
+    /** @param array<string, string> $selectedOptions */
+    private function findVariant(array $selectedOptions): ?ProductVariant
+    {
         ksort($selectedOptions);
 
         foreach ($this->variants as $variant) {
-            if ($variant->enabled() && $variant->selectedOptions() === $selectedOptions) {
+            if ($variant->selectedOptions() === $selectedOptions) {
                 return $variant;
             }
         }
@@ -128,7 +187,7 @@ final readonly class ProductOptions
     /**
      * @return array{
      *   options: list<array{id: string, name: string, values: list<array{id: string, name: string}>}>,
-     *   variants: list<array{id: string, selectedOptions: array<string, string>, enabled: bool, sku: ?string, price: ?array{amount: string, currency: string}, stripePrice: ?array{priceId: string, productId: string, name: string, price: array{amount: string, currency: string}, taxBehavior: string, description: ?string, images: list<string>, nickname: ?string, taxCode: ?string}, requiresShipping: bool}>
+     *   variants: list<array{id: string, selectedOptions: array<string, string>, enabled: bool, sku: ?string, price: ?array{amount: string, currency: string}, stripePrice: ?array{priceId: string, productId: string, name: string, price: array{amount: string, currency: string}, taxBehavior: string, description: ?string, images: list<string>, nickname: ?string, taxCode: ?string}, requiresShipping: bool, taxCode: ?string}>
      * }
      */
     public function toArray(): array

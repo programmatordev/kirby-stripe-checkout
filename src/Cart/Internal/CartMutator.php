@@ -48,13 +48,14 @@ final class CartMutator
         // Add is relative to the latest quantity, so it needs no caller revision.
         return $this->store->mutate(function (CartSnapshot $current) use ($request, $requestNormalizer): CartSnapshot {
             // Resolve aliases before comparing so page IDs and UUIDs can merge into the same line when they identify the same product/options.
-            $product = $requestNormalizer->resolveProduct($request);
-            $request = $product->request();
+            $product = $requestNormalizer->resolveProduct($request->reference());
+            $request = $requestNormalizer->canonicalRequest($product, $request);
             $entries = $current->entries();
 
             foreach ($entries as $index => $entry) {
                 if (ProductRequestData::sameItem($entry->request(), $request)) {
-                    $entries[$index] = new CartEntry($entry->id(), $requestNormalizer->merge($entry->request(), $request));
+                    $request = $requestNormalizer->merge($entry->request(), $request);
+                    $entries[$index] = new CartEntry($entry->id(), $requestNormalizer->acceptCartRequest($product, $request));
 
                     return $this->changed($current, $entries, $current->shippingCountry());
                 }
@@ -64,7 +65,7 @@ final class CartMutator
                 throw new CheckoutInputException(SelectionErrorCode::LINE_LIMIT_EXCEEDED);
             }
 
-            $entries[] = new CartEntry(($this->newId)(), $requestNormalizer->acceptCartRequest($product));
+            $entries[] = new CartEntry(($this->newId)(), $requestNormalizer->acceptCartRequest($product, $request));
 
             return $this->changed($current, $entries, $current->shippingCountry());
         });

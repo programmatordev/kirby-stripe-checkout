@@ -13,8 +13,8 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 
 final class CheckoutContextTest extends TestCase
 {
@@ -48,16 +48,20 @@ final class CheckoutContextTest extends TestCase
     public function testLineItemExposesResolvedProductFacts(): void
     {
         $option = new SelectedOption('size', 'Size', 'medium', 'Medium');
-        $lineItem = new CheckoutLineItem(new Product(
-            request: new ProductRequest('page://shirt', 2, ['size' => 'medium']),
+        $lineItem = ProductFixture::lineItem(new Product(
+            reference: 'page://shirt',
             name: 'Product',
             requiresShipping: true,
             price: new Price(Money::of('20.00', 'EUR')),
-            selectedOptions: [$option],
-            sku: 'SHIRT-M',
+            productOptions: ProductFixture::singleVariant(
+                options: [$option],
+                price: new Price(Money::of('20.00', 'EUR')),
+                requiresShipping: true,
+                id: 'variant-medium',
+                sku: 'SHIRT-M',
+            ),
             metadata: ['shipping_class' => 'parcel'],
-            variantId: 'variant-medium',
-        ));
+        ), quantity: 2, selectedOptions: ['size' => 'medium']);
 
         $this->assertSame('page://shirt', $lineItem->productReference());
         $this->assertSame('variant-medium', $lineItem->variantId());
@@ -66,7 +70,7 @@ final class CheckoutContextTest extends TestCase
         $this->assertSame('20.00', (string) $lineItem->price()->getAmount());
         $this->assertSame('40.00', (string) $lineItem->subtotal()->getAmount());
         $this->assertTrue($lineItem->requiresShipping());
-        $this->assertSame([$option], $lineItem->options());
+        $this->assertEquals([$option], $lineItem->options());
         $this->assertSame(['shipping_class' => 'parcel'], $lineItem->metadata());
     }
 
@@ -100,11 +104,11 @@ final class CheckoutContextTest extends TestCase
         int $quantity = 1,
         bool $requiresShipping = true,
     ): CheckoutLineItem {
-        return new CheckoutLineItem(new Product(
-            request: new ProductRequest($reference, $quantity, []),
+        return ProductFixture::lineItem(new Product(
+            reference: $reference,
             name: 'Product',
             requiresShipping: $requiresShipping,
             price: new Price(Money::of($amount, $currency)),
-        ));
+        ), quantity: $quantity);
     }
 }

@@ -9,7 +9,6 @@ use DateTimeImmutable;
 use Kirby\Uuid\Uuid;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
@@ -20,9 +19,9 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSerializer;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 
 final class OrderIdentityTest extends TestCase
 {
@@ -61,7 +60,7 @@ final class OrderIdentityTest extends TestCase
 
             $number = (new OrderNumberFormatter())->format($id);
             $price = Money::of('16', 'EUR');
-            $product = new Product(new ProductRequest('product'), 'Product', false, new Price($price));
+            $product = new Product('product', 'Product', false, new Price($price));
             $context = new OrderCreationContext(
                 uuid: $id,
                 orderNumber: $number,
@@ -71,7 +70,7 @@ final class OrderIdentityTest extends TestCase
                 languageCode: null,
                 uiMode: UiMode::Hosted,
                 currency: 'EUR',
-                lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(new CheckoutLineItem($product))],
+                lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product))],
             );
             $createdAt = new DateTimeImmutable();
             $content = OrderSerializer::creation(

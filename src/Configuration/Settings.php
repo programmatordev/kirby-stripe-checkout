@@ -178,6 +178,12 @@ final class Settings
         return $this->boolean('automaticTax');
     }
 
+    /** Whether the store uses local product classification. Individual items can still omit their Tax Code. */
+    public function usesLocalTaxCodes(): bool
+    {
+        return $this->automaticTax() && $this->priceSource() === PriceSource::Kirby;
+    }
+
     /** Retained inline-price policy, even when tax is off or Stripe Prices are used. */
     public function taxBehavior(): TaxBehavior
     {

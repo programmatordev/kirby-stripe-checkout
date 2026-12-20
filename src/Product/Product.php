@@ -4,22 +4,28 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Product;
 
+use Closure;
 use Kirby\Cms\File;
-use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
+use ProgrammatorDev\StripeCheckout\Product\Internal\HasProductPrice;
+use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
 use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
+use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 
 /**
  * Contains trusted product facts and optional request-scoped Kirby image access.
  * Native File objects are presentation handles, never persisted commerce data.
  */
-final readonly class Product
+final class Product
 {
-    private string $name;
+    use HasProductPrice;
 
-    /** @var list<SelectedOption> */
-    private array $selectedOptions;
+    private ?TaxCodeValidator $taxCodeValidator = null;
+
+    private string $reference;
+
+    private string $name;
 
     private ?string $description;
 
@@ -31,32 +37,28 @@ final readonly class Product
     /** @var array<string, bool|int|string> */
     private array $metadata;
 
-    private ?string $variantId;
-
     /**
-     * @param array<mixed> $selectedOptions
      * @param array<mixed> $imageUrls
      * @param array<mixed, mixed> $metadata
      */
     public function __construct(
-        private ProductRequest $request,
+        string $reference,
         string $name,
-        private bool $requiresShipping,
-        private Price|StripePriceReference $price,
-        array $selectedOptions = [],
+        private ?bool $requiresShipping = null,
+        Price|StripePriceReference|null $price = null,
+        private ProductOptions $productOptions = new ProductOptions([], []),
         ?string $description = null,
         array $imageUrls = [],
         ?string $sku = null,
         array $metadata = [],
-        ?string $variantId = null,
         private ?File $image = null,
         private ?TaxCode $taxCode = null,
     ) {
+        $this->reference = ProductData::reference($reference);
+        $this->sourcePrice = $price;
         $this->name = ProductData::name($name);
         $this->description = ProductData::optionalString($description, 5000);
-        $this->sku = ProductData::optionalString($sku, 500);
-        $this->variantId = $variantId === null ? null : ProductData::identifier($variantId);
-        $this->selectedOptions = ProductData::selectedOptions($this->request, $this->variantId, $selectedOptions);
+        $this->sku = $productOptions->options() === [] ? ProductData::optionalString($sku, 500) : null;
         $this->imageUrls = ProductData::imageUrls($imageUrls);
 
         // Native presentation and URL-only consumers must agree on the first image.
@@ -67,9 +69,9 @@ final readonly class Product
         $this->metadata = ProductData::metadata($metadata);
     }
 
-    public function request(): ProductRequest
+    public function reference(): string
     {
-        return $this->request;
+        return $this->reference;
     }
 
     public function name(): string
@@ -77,30 +79,68 @@ final readonly class Product
         return $this->name;
     }
 
-    public function requiresShipping(): bool
+    public function requiresShipping(): ?bool
     {
         return $this->requiresShipping;
     }
 
-    public function price(): Price|StripePriceReference
-    {
-        return $this->price;
-    }
-
-    public function priceSource(): PriceSource
-    {
-        return $this->price instanceof Price ? PriceSource::Kirby : PriceSource::Stripe;
-    }
-
     public function taxCode(): ?TaxCode
     {
+        $this->taxCodeValidator?->validate($this->taxCode);
+
         return $this->taxCode;
     }
 
-    /** @return list<SelectedOption> */
-    public function selectedOptions(): array
+    /** @internal */
+    public function withTaxCodeValidator(TaxCodeValidator $validator): self
     {
-        return $this->selectedOptions;
+        // A custom resolver can reuse a Product. Keep the catalogue snapshot local to this operation.
+        $product = clone $this;
+        $product->taxCodeValidator = $validator;
+        $product->productOptions = $this->productOptions->withTaxCodeValidator($validator);
+
+        return $product;
+    }
+
+    /** @return list<ProductOption> */
+    public function options(): array
+    {
+        return $this->productOptions->options();
+    }
+
+    /** @return list<ProductVariant> */
+    public function variants(): array
+    {
+        return $this->productOptions->variants();
+    }
+
+    /** @param array<string, string> $selectedOptions */
+    public function matchVariant(array $selectedOptions): ?ProductVariant
+    {
+        return $this->productOptions->matchVariant($selectedOptions);
+    }
+
+    /**
+     * @internal
+     * @param array<string, string> $selectedOptions
+     */
+    public function variantForPurchase(array $selectedOptions): ?ProductVariant
+    {
+        return $this->productOptions->variantForPurchase($selectedOptions);
+    }
+
+    /**
+     * @internal
+     * @param Closure(StripePriceReference): StripePrice $resolver
+     */
+    public function withStripePriceResolver(Closure $resolver): self
+    {
+        // A custom resolver may reuse the same Product across requests. Keep the display price cache local to this lookup.
+        $product = clone $this;
+        $product->stripePriceResolver = $resolver;
+        $product->productOptions = $this->productOptions->withStripePriceResolver($resolver);
+
+        return $product;
     }
 
     public function description(): ?string
@@ -129,10 +169,5 @@ final readonly class Product
     public function metadata(): array
     {
         return $this->metadata;
-    }
-
-    public function variantId(): ?string
-    {
-        return $this->variantId;
     }
 }
