@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
-use Closure;
 use DateTimeImmutable;
 use Kirby\Session\Session;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Kirby\SessionWriteLock;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use Throwable;
 
@@ -36,7 +36,7 @@ final class BrowserAttemptStore
         string $initiatingUrl,
         DateTimeImmutable $issuedAt,
     ): BrowserAttempt {
-        return $this->locked(function () use ($context, $initiatingUrl, $issuedAt): BrowserAttempt {
+        return SessionWriteLock::run($this->session, function () use ($context, $initiatingUrl, $issuedAt): BrowserAttempt {
             $attempts = $this->current($issuedAt->getTimestamp());
 
             // Retire the oldest unused form when rendering many actions.
@@ -104,7 +104,7 @@ final class BrowserAttemptStore
         CartSnapshot $cart,
         DateTimeImmutable $checkedAt,
     ): array {
-        return $this->locked(function () use ($cart, $checkedAt): array {
+        return SessionWriteLock::run($this->session, function () use ($cart, $checkedAt): array {
             $pageUuids = [];
 
             foreach ($this->current($checkedAt->getTimestamp()) as $data) {
@@ -153,7 +153,7 @@ final class BrowserAttemptStore
             return null;
         }
 
-        return $this->locked(function () use ($pageUuid, $tokenHash, $bindingFingerprint, $userUuid, $guestReference, $checkedAt): ?BrowserAttemptContext {
+        return SessionWriteLock::run($this->session, function () use ($pageUuid, $tokenHash, $bindingFingerprint, $userUuid, $guestReference, $checkedAt): ?BrowserAttemptContext {
             foreach ($this->current($checkedAt->getTimestamp()) as $hash => $data) {
                 if (($data['pageUuid'] ?? null) !== $pageUuid) {
                     continue;
@@ -193,7 +193,7 @@ final class BrowserAttemptStore
             return null;
         }
 
-        return $this->locked(function () use ($pageUuid, $context, $checkedAt): ?BrowserAttempt {
+        return SessionWriteLock::run($this->session, function () use ($pageUuid, $context, $checkedAt): ?BrowserAttempt {
             foreach ($this->current($checkedAt->getTimestamp()) as $hash => $data) {
                 if (($data['pageUuid'] ?? null) !== $pageUuid) {
                     continue;
@@ -227,7 +227,7 @@ final class BrowserAttemptStore
         ?CheckoutSubmissionInput $acceptedInput = null,
         array $nonBlockingOrderPageUuids = [],
     ): BrowserAttempt {
-        return $this->locked(function () use ($token, $context, $checkedAt, $binding, $acceptedInput, $nonBlockingOrderPageUuids): BrowserAttempt {
+        return SessionWriteLock::run($this->session, function () use ($token, $context, $checkedAt, $binding, $acceptedInput, $nonBlockingOrderPageUuids): BrowserAttempt {
             $attempts = $this->current($checkedAt->getTimestamp());
             $attempt = BrowserAttempt::fromArray($token, $attempts[$token->hash()] ?? null);
             $attempt->context()->assertMatches($context);
@@ -329,25 +329,6 @@ final class BrowserAttemptStore
         }
 
         return null;
-    }
-
-    /**
-     * @template T
-     * @param Closure(): T $operation
-     * @return T
-     */
-    private function locked(Closure $operation): mixed
-    {
-        $this->session->ensureToken();
-        // As with the cart, Session::set() alone locks after the comparison.
-        // Reload under Kirby's native lock; commit before any commerce work.
-        $this->session->prepareForWriting();
-
-        try {
-            return $operation();
-        } finally {
-            $this->session->commit();
-        }
     }
 
     /** @return array<string, array<string, mixed>> */

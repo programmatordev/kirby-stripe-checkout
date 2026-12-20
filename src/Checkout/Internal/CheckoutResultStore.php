@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
-use Closure;
 use DateInterval;
 use DateTimeImmutable;
 use Kirby\Session\Session;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
+use ProgrammatorDev\StripeCheckout\Kirby\SessionWriteLock;
 use ProgrammatorDev\StripeCheckout\Order\PaymentAction;
 use Throwable;
 
@@ -36,7 +36,7 @@ final class CheckoutResultStore
         ?string $paymentIntentId = null,
         ?PaymentAction $nextAction = null,
     ): string {
-        return $this->locked(function () use ($reason, $context, $pageUuid, $destinationUrl, $savedAt, $canResumeCheckout, $paymentIntentId, $nextAction): string {
+        return SessionWriteLock::run($this->session, function () use ($reason, $context, $pageUuid, $destinationUrl, $savedAt, $canResumeCheckout, $paymentIntentId, $nextAction): string {
             $results = $this->current($savedAt->getTimestamp());
 
             if (count($results) >= self::MAX_RESULTS) {
@@ -78,7 +78,7 @@ final class CheckoutResultStore
 
         $hash = hash('sha256', $reference);
 
-        return $this->locked(function () use ($hash, $userUuid, $guestReference, $destinationUrl, $checkedAt): ?CheckoutResultState {
+        return SessionWriteLock::run($this->session, function () use ($hash, $userUuid, $guestReference, $destinationUrl, $checkedAt): ?CheckoutResultState {
             $results = $this->current($checkedAt->getTimestamp());
             $result = $results[$hash] ?? null;
 
@@ -96,23 +96,6 @@ final class CheckoutResultStore
 
             return $result;
         });
-    }
-
-    /**
-     * @template T
-     * @param Closure(): T $operation
-     * @return T
-     */
-    private function locked(Closure $operation): mixed
-    {
-        $this->session->ensureToken();
-        $this->session->prepareForWriting();
-
-        try {
-            return $operation();
-        } finally {
-            $this->session->commit();
-        }
     }
 
     /** @return array<string, CheckoutResultState> */

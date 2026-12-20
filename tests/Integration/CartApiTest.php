@@ -553,6 +553,33 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame(2, $this->cart()->totalQuantity());
     }
 
+    public function testAddingAnItemCannotOverwriteACartChangeMadeByItsProductResolver(): void
+    {
+        $giftRevision = null;
+        $this->restart(['programmatordev.stripe-checkout' => [
+            'products' => ['resolver' => function (ProductRequest $request) use (&$giftRevision): Product {
+                if ($request->reference() === 'shirt' && $giftRevision === null) {
+                    $giftRevision = $this->cart()->add('gift')->revision();
+                }
+
+                return new Product($request, $request->reference(), false, new Price(Money::of('10', 'EUR')));
+            }],
+        ]]);
+
+        try {
+            $this->cart()->add('shirt');
+            $this->fail('Expected a revision conflict.');
+        } catch (CartException $error) {
+            $this->assertSame('cart.revision_conflict', $error->errorCode());
+            $this->assertSame($giftRevision, $error->cart()?->revision());
+        }
+
+        $cart = $this->cart();
+        $this->assertSame($giftRevision, $cart->revision());
+        $this->assertCount(1, $cart->items());
+        $this->assertSame('gift', $cart->items()[0]->request()->reference());
+    }
+
     public function testInvalidMutationsLeaveSelectionsUnchanged(): void
     {
         $cart = $this->cart()->add($this->product()->id());

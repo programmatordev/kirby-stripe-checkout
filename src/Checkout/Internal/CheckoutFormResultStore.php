@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
-use Closure;
 use DateTimeImmutable;
 use Kirby\Session\Session;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutError;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Kirby\SessionWriteLock;
 use Throwable;
 
 /**
@@ -34,7 +34,7 @@ final class CheckoutFormResultStore
         DateTimeImmutable $savedAt,
         int $expiresAt,
     ): string {
-        return $this->locked(function () use ($error, $attempt, $retryInput, $savedAt, $expiresAt): string {
+        return SessionWriteLock::run($this->session, function () use ($error, $attempt, $retryInput, $savedAt, $expiresAt): string {
             $results = $this->current($savedAt->getTimestamp());
 
             if (count($results) >= self::MAX_RESULTS) {
@@ -78,7 +78,7 @@ final class CheckoutFormResultStore
 
         $hash = hash('sha256', $reference);
 
-        return $this->locked(function () use ($hash, $checkedAt): ?CheckoutFormResult {
+        return SessionWriteLock::run($this->session, function () use ($hash, $checkedAt): ?CheckoutFormResult {
             $results = $this->current($checkedAt->getTimestamp());
             $resultData = $results[$hash] ?? null;
 
@@ -88,23 +88,6 @@ final class CheckoutFormResultStore
 
             return CheckoutFormResult::fromArray($resultData);
         });
-    }
-
-    /**
-     * @template T
-     * @param Closure(): T $operation
-     * @return T
-     */
-    private function locked(Closure $operation): mixed
-    {
-        $this->session->ensureToken();
-        $this->session->prepareForWriting();
-
-        try {
-            return $operation();
-        } finally {
-            $this->session->commit();
-        }
     }
 
     /** @return array<string, array<string, mixed>> */

@@ -369,6 +369,8 @@ return [
 
 A custom resolver replaces the Kirby Page resolver. The plugin still checks that it did not change the requested quantity or selected options and that its price source and currency match the store configuration. Expected lookup and validation failures use the public `Product\Exception` family with stable `errorCode()` values.
 
+Keep cart changes outside the product resolver. For example, add a promotional gift only after the original item has been added successfully.
+
 ## Current boundary
 
 Kirby and Stripe Price product resolution, the [PHP cart API](cart.md), [cart HTTP routes](cart-http.md), native orders, protected browser [Checkout](checkout.md), embedded Session resume, revision-safe Cart clearing, and [signed webhooks](webhooks.md) are available.

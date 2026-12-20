@@ -152,7 +152,7 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
         $session->destroy();
     }
 
-    public function testOverlappingProcessesSerializeNativeSessionWrites(): void
+    public function testNestedCartReadDuringProductResolutionKeepsConcurrentAddsSerialized(): void
     {
         $session = $this->manualSessions()->create();
         $store = new KirbySessionCartStore($session, Uuid::generate(...));
@@ -167,18 +167,19 @@ final class KirbySessionCartStoreTest extends KirbyTestCase
             $this->assertIsResource($process);
             fwrite($pipes[0], json_encode(['root' => $this->environment->workspace()->roots()['sessions'], 'token' => $session->token()], JSON_THROW_ON_ERROR) . "\n");
             $this->assertSame("ready\n", $this->readWorkerLine($pipes[1]));
-            $store->mutate(function (CartSnapshot $current) use ($pipes): CartSnapshot {
+            $requestNormalizer = new ProductRequestNormalizer(function (ProductRequest $request) use ($session, $pipes): Product {
+                // A custom resolver can read the cart through a second store backed by the same Kirby session.
+                (new KirbySessionCartStore($session, Uuid::generate(...)))->read();
+
                 fwrite($pipes[0], "go\n");
                 $read = [$pipes[1]];
                 $write = $except = [];
-                // The worker has reached its mutation but cannot finish while the parent holds Kirby's lock.
-                // No timing-dependent lost-add assertion.
+                // The worker must still wait for the outer add to commit.
                 $this->assertSame(0, stream_select($read, $write, $except, 0, 100000));
 
-                return new CartSnapshot($current->id(), 'parent-revision', [
-                    new \ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry('parent-item', new ProductRequest('shirt', 2)),
-                ], $current->createdAt(), $current->updatedAt());
+                return new Product($request, 'Shirt', false, new StripePriceReference('price_fixture'));
             });
+            $this->mutator($store)->add(new ProductRequest('shirt', 2), $requestNormalizer);
             $this->assertSame("5\n", $this->readWorkerLine($pipes[1]));
             $this->assertSame(5, $store->read()->entries()[0]->request()->quantity());
         } finally {

@@ -10,6 +10,7 @@ use Kirby\Session\Session;
 use ProgrammatorDev\StripeCheckout\Cart\CartErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
+use ProgrammatorDev\StripeCheckout\Kirby\SessionWriteLock;
 use Throwable;
 
 /**
@@ -44,33 +45,31 @@ final class KirbySessionCartStore implements CartStoreInterface
 
     public function read(): CartSnapshot
     {
-        // A read can initialize or repair the payload, so it needs the same locked reload as a mutation rather than Kirby's cached session data.
-        return $this->mutate(static fn(CartSnapshot $current): CartSnapshot => $current);
+        // A read can initialize or repair the payload, so it also needs the session lock.
+        return SessionWriteLock::run($this->session, $this->current(...));
     }
 
     public function mutate(Closure $mutation): CartSnapshot
     {
-        $this->session->ensureToken();
-
-        // Session::set() locks too late for a read/compare/write operation.
-        // Kirby's @unstable method acquires its native lock and reloads the data;
-        // keep that dependency here and exercise it against the installed core.
-        $this->session->prepareForWriting();
-
-        try {
+        return SessionWriteLock::run($this->session, function () use ($mutation): CartSnapshot {
+            // Initialization or repair can persist even if the mutation rejects the proposed change.
             $current = $this->current();
             $next = $mutation($current);
+
+            // A product resolver can change this cart within the same locked session.
+            // Preserve that change and return the latest cart through the usual conflict response.
+            $payload = $this->session->data()->get(self::KEY);
+
+            if (is_array($payload) === false || ($payload['revision'] ?? null) !== $current->revision()) {
+                throw new CartMutationException(CartErrorCode::REVISION_CONFLICT, $this->current());
+            }
 
             if ($next !== $current) {
                 $this->session->data()->set(self::KEY, $this->encode($next));
             }
 
             return $next;
-        } finally {
-            // Release the lock even on rejection.
-            // Cart changes require a successful callback; empty-cart initialization/repair and unrelated Kirby writes can still be committed.
-            $this->session->commit();
-        }
+        });
     }
 
     private function current(): CartSnapshot
