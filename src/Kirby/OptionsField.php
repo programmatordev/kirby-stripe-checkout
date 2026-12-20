@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use InvalidArgumentException;
-use Kirby\Content\Field as ContentField;
 use Kirby\Exception\InvalidArgumentException as KirbyInvalidArgumentException;
-use Kirby\Form\FieldClass;
+use Kirby\Form\Field\InputField;
+use Kirby\Reflection\Attributes\Prop;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
-use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Internal\ProductOptionsDefinition;
 use ProgrammatorDev\StripeCheckout\Product\Internal\ProductOptionsSchema;
@@ -19,76 +18,56 @@ use ProgrammatorDev\StripeCheckout\Product\Internal\ProductOptionsSchema;
  *
  * @internal
  */
-final class OptionsField extends FieldClass
+final class OptionsField extends InputField
 {
-    private readonly string $currency;
-    private readonly string $priceSource;
+    #[Prop(export: false)]
+    protected ?string $currency = null;
+
+    #[Prop(export: false)]
+    protected ?string $priceSource = null;
 
     /** @var list<array<string, mixed>> */
-    private readonly array $presets;
+    #[Prop]
+    protected array $presets = [];
 
-    /** @param array<string, mixed> $params */
-    public function __construct(array $params = [])
-    {
-        parent::__construct($params);
-
-        $this->priceSource = $this->resolvePriceSource($params['priceSource'] ?? null);
-        $this->currency = $this->resolveCurrency($params['currency'] ?? null);
-        $presets = [];
-
-        foreach (is_array($params['presets'] ?? null) ? $params['presets'] : [] as $preset) {
-            if (is_array($preset)) {
-                /** @var array<string, mixed> $preset */
-                $presets[] = $preset;
-            }
-        }
-
-        $this->presets = $presets;
-    }
-
-    /** @return array{options: array<mixed>, variants: array<mixed>} */
-    public function emptyValue(): array
-    {
-        return [
-            'options' => [],
-            'variants' => [],
-        ];
-    }
+    protected mixed $value = [
+        'options' => [],
+        'variants' => [],
+    ];
 
     /** @return array<string, mixed> */
     public function props(): array
     {
         /** @var array<string, mixed> $props */
         $props = parent::props();
-        $automaticTax = false;
+        $runtime = new RuntimeFactory($this->kirby());
+        $settings = $runtime->configurationReport()->configuration()?->settings();
+        $automaticTax = $settings?->automaticTax() ?? false;
+        $taxCodesReadable = PluginPermissions::allows($this->kirby(), 'taxCodes.read');
+        $priceSource = $this->priceSource !== null && $this->priceSource !== ''
+            ? PriceSource::from($this->priceSource)
+            : ($settings?->priceSource() ?? PriceSource::Kirby);
 
-        try {
-            $runtime = new RuntimeFactory($this->kirby());
-            $settings = $runtime->settings();
-            $automaticTax = $settings->automaticTax();
-
-            if ($automaticTax && $settings->priceSource() === PriceSource::Kirby && PluginPermissions::allows($this->kirby(), 'taxCodes.read')) {
-                $runtime->taxCodeCatalogue()->load();
-            }
-        } catch (ConfigurationException) {
-            // Keep the editor usable while store configuration is incomplete.
+        // The Panel looks up saved Tax Codes from cache, so refresh only when this field shows the picker.
+        if ($taxCodesReadable && $automaticTax && $priceSource === PriceSource::Kirby) {
+            $runtime->taxCodeCatalogue()->load();
         }
 
         return [
             ...$props,
-            'currency' => $this->currency,
+            'currency' => $this->currency !== null && $this->currency !== ''
+                ? strtoupper($this->currency)
+                : ($settings?->currency() ?? 'EUR'),
             'automaticTax' => $automaticTax,
-            'presets' => $this->presets,
-            'priceSource' => $this->priceSource,
+            'priceSource' => $priceSource->value,
             'pricesReadable' => PluginPermissions::allows($this->kirby(), 'prices.read'),
-            'taxCodesReadable' => PluginPermissions::allows($this->kirby(), 'taxCodes.read'),
+            'taxCodesReadable' => $taxCodesReadable,
             'serverTechnicalLocked' => $this->technicalLocked(),
-            'value' => $this->toFormValue(),
         ];
     }
 
     /** @return list<array<string, mixed>> */
-    public function routes(): array
+    public function api(): array
     {
         return [
             ...StripePriceField::catalogueRoutes('prices'),
@@ -101,13 +80,12 @@ final class OptionsField extends FieldClass
     {
         try {
             $schema = new ProductOptionsSchema();
-            $value = parent::toFormValue();
 
             if ($this->technicalLocked() === false) {
-                return $schema->canonical($value)->toArray();
+                return $schema->canonical($this->value)->toArray();
             }
 
-            return $schema->localized($this->canonicalValue(), $value)->toArray();
+            return $schema->localized($this->canonicalValue($schema), $this->value)->toArray();
         } catch (InvalidArgumentException $error) {
             // Keep the product schema framework-neutral and translate its validation failure only at Kirby's Field boundary.
             throw new KirbyInvalidArgumentException(message: $error->getMessage());
@@ -119,82 +97,35 @@ final class OptionsField extends FieldClass
     {
         try {
             $schema = new ProductOptionsSchema();
-            $value = parent::toStoredValue();
 
             if ($this->technicalLocked() === false) {
-                return $schema->canonical($value)->toArray();
+                return $schema->canonical($this->value)->toArray();
             }
 
-            return $schema->overlay($this->canonicalValue(), $value);
+            // Kirby's default storage conversion uses the display value, which includes fallback labels.
+            return $schema->overlay($this->canonicalValue($schema), $this->value);
         } catch (InvalidArgumentException $error) {
             throw new KirbyInvalidArgumentException(message: $error->getMessage());
         }
     }
 
-    public function type(): string
-    {
-        return 'stripe-checkout-options';
-    }
-
     /** @return array<string, callable> */
-    public function validations(): array
+    protected function validations(): array
     {
         return [
-            'variantData' => function (): bool {
-                $this->toStoredValue();
-
-                return true;
-            },
+            'variantData' => fn() => $this->toStoredValue(),
         ];
     }
 
-    private function canonicalValue(): ProductOptionsDefinition
+    private function canonicalValue(ProductOptionsSchema $schema): ProductOptionsDefinition
     {
-        $defaultLanguage = $this->kirby()->defaultLanguage();
-
-        if ($defaultLanguage === null) {
-            return (new ProductOptionsSchema())->canonical(parent::toFormValue());
-        }
-
-        // Commerce data has one authority; translations only overlay labels.
-        $contentField = $this->model()
-            ->content($defaultLanguage->code())
-            ->get($this->name());
-
-        return (new ProductOptionsSchema())->canonical(
-            $contentField instanceof ContentField ? $contentField->value() : null,
-        );
-    }
-
-    private function resolveCurrency(mixed $currency): string
-    {
-        if (is_string($currency) && $currency !== '') {
-            return strtoupper($currency);
-        }
-
-        try {
-            return (new RuntimeFactory($this->kirby()))->settings()->currency() ?? 'EUR';
-        } catch (ConfigurationException) {
-            return 'EUR';
-        }
-    }
-
-    private function resolvePriceSource(mixed $priceSource): string
-    {
-        if (is_string($priceSource) && $priceSource !== '') {
-            return PriceSource::from($priceSource)->value;
-        }
-
-        try {
-            return (new RuntimeFactory($this->kirby()))->settings()->priceSource()->value;
-        } catch (ConfigurationException) {
-            return PriceSource::Kirby->value;
-        }
+        return $schema->canonical($this->model()->content('default')->get($this->name())->value());
     }
 
     private function technicalLocked(): bool
     {
-        // Secondary languages may translate labels but cannot change identity, combinations, availability or other commerce data.
-        return $this->siblings->language()->isDefault() === false;
+        // A programmatic save can target a different language from the current request.
+        // Only the default language owns variant identities, pricing and availability.
+        return $this->siblingsCollection()->language()->isDefault() === false;
     }
 }

@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use Kirby\Cms\Page;
 use Kirby\Exception\PermissionException;
 use Kirby\Form\Form;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
 use ProgrammatorDev\StripeCheckout\Diagnostics\LocalDiagnostics;
 use ProgrammatorDev\StripeCheckout\Kirby\TaxCodeField;
@@ -42,6 +43,7 @@ final class TaxCodeFieldTest extends KirbyTestCase
         $props = $field->toArray();
         $selected = $props['selected'];
 
+        $this->assertInstanceOf(TaxCodeField::class, $field);
         $this->assertSame('txcd_test0', $field->toStoredValue());
         $this->assertFalse($props['disabled']);
         $this->assertSame('warning', $selected['theme']);
@@ -62,12 +64,12 @@ final class TaxCodeFieldTest extends KirbyTestCase
         $page = $this->restart();
         $this->seed();
         $field = Form::for($page)->fields()->field('taxCode');
-        /** @var array{disabled: bool, sourceInactive: bool, value: string, selected?: array{id: string, text: string, unavailable?: bool}, catalogue: array{status: string, failedAt: ?int, refreshedAt: ?int}} $props */
+        /** @var array{disabled: bool, sourceInactive: bool, selected?: array{id: string, text: string, unavailable?: bool}, catalogue: array{status: string, failedAt: ?int, refreshedAt: ?int}} $props */
         $props = $field->toArray();
 
         $this->assertInstanceOf(TaxCodeField::class, $field);
         $this->assertSame('txcd_test0', $field->toStoredValue());
-        $this->assertSame('txcd_test0', $props['value']);
+        $this->assertSame('txcd_test0', $field->toFormValue());
         $this->assertSame('Category 0', $props['selected']['text'] ?? null);
         $this->assertArrayNotHasKey('warning', $props['selected']);
         $this->assertSame('ready', $props['catalogue']['status']);
@@ -98,6 +100,37 @@ final class TaxCodeFieldTest extends KirbyTestCase
             ],
         ]);
         $this->assertSame('txcd_test24', $selected['data'][0]['id'] ?? null);
+    }
+
+    /** @return iterable<string, array{string, string, int}> */
+    public static function priceSourceOverrides(): iterable
+    {
+        yield 'Stripe variants skip the catalogue' => ['kirby', 'stripe', 0];
+        yield 'Kirby variants load the catalogue' => ['stripe', 'kirby', 1];
+    }
+
+    #[DataProvider('priceSourceOverrides')]
+    public function testVariantTaxCodeRefreshFollowsTheFieldPriceSource(
+        string $storePriceSource,
+        string $fieldPriceSource,
+        int $expectedRequests,
+    ): void {
+        $page = $this->restart(
+            secretKey: 'sk_test_tax_field',
+            storePriceSource: $storePriceSource,
+            fieldPriceSource: $fieldPriceSource,
+        );
+        $client = $this->createMock(ClientInterface::class);
+        $client->expects($this->exactly($expectedRequests))->method('request')->willReturn([
+            '{"object":"list","data":[],"has_more":false}',
+            200,
+            [],
+        ]);
+        ApiRequestor::setHttpClient($client);
+
+        $props = Form::for($page)->field('options')->toArray();
+
+        $this->assertSame($fieldPriceSource, $props['priceSource']);
     }
 
     public function testFirstLoadRefreshesAndFreshReadsDoNotFetchAgain(): void
@@ -139,7 +172,7 @@ final class TaxCodeFieldTest extends KirbyTestCase
         ]);
         ApiRequestor::setHttpClient($client);
 
-        /** @var array{disabled: bool, sourceInactive: bool, value: string, selected?: array{id: string, text: string, unavailable?: bool}, catalogue: array{status: string, failedAt: ?int, refreshedAt: ?int}} $props */
+        /** @var array{disabled: bool, sourceInactive: bool, selected?: array{id: string, text: string, unavailable?: bool}, catalogue: array{status: string, failedAt: ?int, refreshedAt: ?int}} $props */
         $props = Form::for($page)->fields()->field('taxCode')->toArray();
         $this->assertSame('Updated category', $props['selected']['text'] ?? null);
         $this->assertGreaterThan(time() - 10, $props['catalogue']['refreshedAt'] ?? 0);
@@ -149,7 +182,7 @@ final class TaxCodeFieldTest extends KirbyTestCase
     {
         $page = $this->restart();
         $this->seed(refreshedAt: time() - 31 * 24 * 60 * 60);
-        /** @var array{disabled: bool, sourceInactive: bool, value: string, selected?: array{id: string, text: string, unavailable?: bool}, catalogue: array{status: string, failedAt: ?int, refreshedAt: ?int}} $props */
+        /** @var array{disabled: bool, sourceInactive: bool, selected?: array{id: string, text: string, unavailable?: bool}, catalogue: array{status: string, failedAt: ?int, refreshedAt: ?int}} $props */
         $props = Form::for($page)->fields()->field('taxCode')->toArray();
         $this->assertSame('stale', $props['catalogue']['status']);
         $this->assertSame('Category 0', $props['selected']['text'] ?? null);
@@ -163,6 +196,7 @@ final class TaxCodeFieldTest extends KirbyTestCase
         $page = $this->restart()->update(['taxCode' => 'txcd_removed']);
         $this->seed();
         $field = Form::for($page)->fields()->field('taxCode');
+        $this->assertInstanceOf(TaxCodeField::class, $field);
         $this->assertSame('txcd_removed', $field->toStoredValue());
         /** @var array{selected: array{id: string, unavailable: bool}} $props */
         $props = $field->toArray();
@@ -199,7 +233,7 @@ final class TaxCodeFieldTest extends KirbyTestCase
         $client = $this->createMock(ClientInterface::class);
         $client->expects($this->never())->method('request');
         ApiRequestor::setHttpClient($client);
-        /** @var array{disabled: bool, sourceInactive: bool, value: string, selected?: array{id: string, text: string, unavailable?: bool}, catalogue: array{status: string, failedAt: ?int, refreshedAt: ?int}} $props */
+        /** @var array{disabled: bool, sourceInactive: bool, selected?: array{id: string, text: string, unavailable?: bool}, catalogue: array{status: string, failedAt: ?int, refreshedAt: ?int}} $props */
         $props = Form::for($page)->fields()->field('taxCode')->toArray();
         $this->assertTrue($props['disabled']);
         $this->assertTrue($props['sourceInactive']);
@@ -213,6 +247,7 @@ final class TaxCodeFieldTest extends KirbyTestCase
         $form = Form::for($page);
         $field = $form->fields()->field('taxCode');
 
+        $this->assertInstanceOf(TaxCodeField::class, $field);
         $this->assertTrue($field->isDisabled());
         $this->assertTrue($form->isValid());
         $this->assertSame('retained_malformed_code', $field->toFormValue());
@@ -232,8 +267,13 @@ final class TaxCodeFieldTest extends KirbyTestCase
         $this->assertSame('1', $check->context()['count']);
     }
 
-    private function restart(?bool $read = null, bool $automaticTax = true, ?string $secretKey = null): Page
-    {
+    private function restart(
+        ?bool $read = null,
+        bool $automaticTax = true,
+        ?string $secretKey = null,
+        string $storePriceSource = 'kirby',
+        ?string $fieldPriceSource = null,
+    ): Page {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
             options: [
@@ -242,16 +282,20 @@ final class TaxCodeFieldTest extends KirbyTestCase
                     'settings' => [
                         'automaticTax' => $automaticTax,
                         'currency' => 'EUR',
+                        'priceSource' => $storePriceSource,
                     ],
                     'stripe' => ['secretKey' => $secretKey],
                 ],
             ],
-            beforeApp: static function (TestWorkspace $workspace): void {
+            beforeApp: static function (TestWorkspace $workspace) use ($fieldPriceSource): void {
                 $workspace->writePageBlueprint('tax-product', [
                     'title' => 'Tax product',
                     'fields' => [
                         'taxCode' => ['type' => 'stripe-checkout-tax-code'],
-                        'options' => ['type' => 'stripe-checkout-options'],
+                        'options' => [
+                            'type' => 'stripe-checkout-options',
+                            'priceSource' => $fieldPriceSource,
+                        ],
                     ],
                 ]);
             },

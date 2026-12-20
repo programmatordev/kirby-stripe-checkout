@@ -7,7 +7,8 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 use Kirby\Cms\Api;
 use Kirby\Cms\App;
 use Kirby\Exception\InvalidArgumentException;
-use Kirby\Form\FieldClass;
+use Kirby\Form\Field\StringField;
+use Kirby\Reflection\Attributes\Prop;
 use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
@@ -22,24 +23,12 @@ use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
  *
  * @internal
  */
-final class StripePriceField extends FieldClass
+final class StripePriceField extends StringField
 {
     private const MISSING_CURRENCY_MESSAGE = 'Store currency is missing.';
 
-    private readonly bool $sourceInactive;
-
-    /** @param array<string, mixed> $params */
-    public function __construct(array $params = [])
-    {
-        parent::__construct($params);
-
-        $this->sourceInactive = ($params['sourceInactive'] ?? false) === true;
-    }
-
-    public function emptyValue(): string
-    {
-        return '';
-    }
+    #[Prop]
+    protected bool $sourceInactive = false;
 
     public function isDisabled(): bool
     {
@@ -54,7 +43,7 @@ final class StripePriceField extends FieldClass
         $props['catalogueReadable'] = PluginPermissions::allows($this->kirby(), 'prices.read');
         $value = $this->toFormValue();
 
-        if (PluginPermissions::allows($this->kirby(), 'prices.read') === false) {
+        if ($props['catalogueReadable'] === false) {
             return [
                 ...$props,
                 'catalogue' => [
@@ -64,10 +53,7 @@ final class StripePriceField extends FieldClass
                     'status' => 'empty',
                 ],
                 'currency' => null,
-                'disabled' => true,
                 'selected' => self::fallbackSelected($value),
-                'sourceInactive' => $this->sourceInactive,
-                'value' => $value,
             ];
         }
 
@@ -92,8 +78,6 @@ final class StripePriceField extends FieldClass
                 'catalogue' => self::status($state),
                 'currency' => $currency,
                 'selected' => $selected,
-                'sourceInactive' => $this->sourceInactive,
-                'value' => $value,
             ];
         } catch (\Throwable) {
             return [
@@ -106,14 +90,12 @@ final class StripePriceField extends FieldClass
                 ],
                 'currency' => null,
                 'selected' => self::fallbackSelected($value, $this->sourceInactive === false),
-                'sourceInactive' => $this->sourceInactive,
-                'value' => $value,
             ];
         }
     }
 
     /** @return list<array<string, mixed>> */
-    public function routes(): array
+    public function api(): array
     {
         return self::catalogueRoutes();
     }
@@ -180,9 +162,7 @@ final class StripePriceField extends FieldClass
 
     public function toFormValue(): string
     {
-        $value = parent::toFormValue();
-
-        return is_string($value) ? trim($value) : '';
+        return trim($this->value);
     }
 
     public function toStoredValue(): string
@@ -200,20 +180,12 @@ final class StripePriceField extends FieldClass
         }
     }
 
-    public function type(): string
-    {
-        return 'stripe-checkout-price';
-    }
-
-    /** @return array<string, callable> */
-    public function validations(): array
+    /** @return array<mixed> */
+    protected function validations(): array
     {
         return [
-            'stripePrice' => function (): bool {
-                $this->toStoredValue();
-
-                return true;
-            },
+            ...parent::validations(),
+            'stripePrice' => fn() => $this->toStoredValue(),
         ];
     }
 

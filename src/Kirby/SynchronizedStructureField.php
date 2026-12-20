@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use InvalidArgumentException;
-use Kirby\Content\Field as ContentField;
 use Kirby\Exception\InvalidArgumentException as KirbyInvalidArgumentException;
-use Kirby\Form\FieldClass;
+use Kirby\Form\Field\InputField;
+use Kirby\Reflection\Attributes\Prop;
 
 /**
  * Keeps Structure identity and technical data in the default language.
@@ -20,12 +20,19 @@ use Kirby\Form\FieldClass;
  *
  * @internal
  */
-abstract class SynchronizedStructureField extends FieldClass
+abstract class SynchronizedStructureField extends InputField
 {
-    /** @return list<array<string, mixed>> */
-    public function emptyValue(): array
+    /** @var list<array<string, mixed>>|null */
+    #[Prop(export: false, setter: 'setLockedValue')]
+    protected ?array $lockedValue = null;
+
+    protected mixed $value = [];
+
+    /** @param list<array<string, mixed>> $lockedValue */
+    protected function setLockedValue(array $lockedValue): void
     {
-        return [];
+        // Generate transient row IDs once for PHP definitions. The stored page value stays independent.
+        $this->lockedValue = $this->adapter()->canonical($lockedValue);
     }
 
     /** @return array<string, mixed> */
@@ -37,24 +44,24 @@ abstract class SynchronizedStructureField extends FieldClass
         return [
             ...$props,
             'serverTechnicalLocked' => $this->technicalLocked(),
-            'value' => $this->toFormValue(),
         ];
     }
 
     /** @return list<array<string, mixed>> */
     public function toFormValue(): array
     {
+        if ($this->lockedValue !== null) {
+            return $this->lockedValue;
+        }
+
         try {
             $adapter = $this->adapter();
 
             if ($this->technicalLocked() === false) {
-                return $adapter->canonical(parent::toFormValue());
+                return $adapter->canonical($this->value);
             }
 
-            return $adapter->localized(
-                $this->canonicalValue(),
-                parent::toFormValue(),
-            );
+            return $adapter->localized($this->canonicalValue($adapter), $this->value);
         } catch (InvalidArgumentException $error) {
             throw new KirbyInvalidArgumentException(message: $error->getMessage());
         }
@@ -65,55 +72,36 @@ abstract class SynchronizedStructureField extends FieldClass
     {
         try {
             $adapter = $this->adapter();
-            $value = $this->value;
 
             if ($this->technicalLocked() === false) {
-                return $adapter->canonical($value);
+                return $adapter->canonical($this->value);
             }
 
-            return $adapter->overlay(
-                $this->canonicalValue(),
-                $value,
-            );
+            return $adapter->overlay($this->canonicalValue($adapter), $this->value);
         } catch (InvalidArgumentException $error) {
             throw new KirbyInvalidArgumentException(message: $error->getMessage());
         }
     }
 
     /** @return array<string, callable> */
-    public function validations(): array
+    protected function validations(): array
     {
         return [
-            'synchronizedStructure' => function (): bool {
-                $this->toStoredValue();
-
-                return true;
-            },
+            'synchronizedStructure' => fn() => $this->toStoredValue(),
         ];
     }
 
     abstract protected function adapter(): SynchronizedStructureAdapterInterface;
 
     /** @return list<array<string, mixed>> */
-    private function canonicalValue(): array
+    private function canonicalValue(SynchronizedStructureAdapterInterface $adapter): array
     {
-        $defaultLanguage = $this->kirby()->defaultLanguage();
-
-        if ($defaultLanguage === null) {
-            return $this->adapter()->canonical(parent::toFormValue());
-        }
-
-        $contentField = $this->model()
-            ->content($defaultLanguage->code())
-            ->get($this->name());
-
-        return $this->adapter()->canonical(
-            $contentField instanceof ContentField ? $contentField->value() : null,
-        );
+        return $adapter->canonical($this->model()->content('default')->get($this->name())->value());
     }
 
     private function technicalLocked(): bool
     {
-        return $this->siblings->language()->isDefault() === false;
+        // An explicit save language can differ from the current request language.
+        return $this->siblingsCollection()->language()->isDefault() === false;
     }
 }

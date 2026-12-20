@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
+use Kirby\Cms\Page;
+use Kirby\Exception\InvalidArgumentException;
 use Kirby\Form\Form;
+use ProgrammatorDev\StripeCheckout\Kirby\OptionsField;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
 use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
@@ -37,10 +40,10 @@ final class OptionsFieldTest extends KirbyTestCase
                 'variants' => self::canonicalFixture(),
             ],
         ]);
-        $props = Form::for($page)->fields()->field('variants')->toArray();
+        $form = Form::for($page);
 
-        $this->assertFalse($props['serverTechnicalLocked'] ?? false);
-        $value = $props['value'];
+        $this->assertFalse($form->field('variants')->toArray()['serverTechnicalLocked']);
+        $value = $form->toFormValues()['variants'];
         $this->assertIsArray($value);
         $this->assertSame(self::canonicalFixture()['options'], $value['options'] ?? null);
         $variants = $value['variants'] ?? null;
@@ -49,6 +52,86 @@ final class OptionsFieldTest extends KirbyTestCase
     }
 
     public function testFieldExposesCanonicalDataAndLocksTechnicalEditingInTranslations(): void
+    {
+        $page = $this->createMultilingualProduct();
+        $defaultForm = Form::for($page, language: 'en');
+        $defaultProps = $defaultForm->field('variants')->toArray();
+
+        $this->assertFalse($defaultProps['serverTechnicalLocked']);
+        $this->assertSame('stripe', $defaultProps['priceSource']);
+        $this->assertSame('EUR', $defaultProps['currency']);
+        $defaultValue = $defaultForm->toFormValues()['variants'];
+        $this->assertIsArray($defaultValue);
+        $this->assertIsArray($defaultValue['variants'] ?? null);
+        $this->assertCount(2, $defaultValue['variants']);
+
+        $page = $page->update([
+            'variants' => [
+                'options' => [[
+                    'id' => 'colourOption',
+                    'label' => 'Cor',
+                    'values' => [
+                        ['id' => 'redValue', 'label' => 'Vermelho'],
+                        ['id' => 'blueValue', 'label' => 'Azul'],
+                    ],
+                ]],
+            ],
+        ], 'pt');
+        $translatedField = Form::for($page, language: 'pt')->field('variants');
+        $this->assertInstanceOf(OptionsField::class, $translatedField);
+        $translatedProps = $translatedField->toArray();
+
+        $this->assertTrue($translatedProps['serverTechnicalLocked']);
+        $translatedValue = $translatedField->toFormValue();
+        $this->assertIsArray($translatedValue['options'] ?? null);
+        $this->assertIsArray($translatedValue['options'][0] ?? null);
+        $this->assertSame('Cor', $translatedValue['options'][0]['label'] ?? null);
+        $this->assertIsArray($translatedValue['variants'] ?? null);
+        $this->assertCount(2, $translatedValue['variants']);
+
+        $stored = $translatedField->fill([
+            ...$translatedValue,
+            'variants' => [[
+                'id' => 'malicious',
+                'selectedOptions' => [],
+                'enabled' => true,
+                'price' => '0.01',
+            ]],
+        ])->toStoredValue();
+
+        $this->assertSame(['options'], array_keys($stored));
+    }
+
+    public function testSavingOnlyATranslatedTitleKeepsOptionLabelsInherited(): void
+    {
+        $page = $this->createMultilingualProduct();
+        $page = $page->update(['title' => 'Produto'], 'pt');
+        $page = $page->update([
+            'variants' => self::canonicalFixture(optionLabel: 'Color', redLabel: 'Scarlet'),
+        ], 'en');
+
+        $translated = Form::for($page, language: 'pt')->toFormValues()['variants'];
+        $this->assertIsArray($translated);
+        $this->assertSame([[
+            'id' => 'colourOption',
+            'label' => 'Color',
+            'values' => [
+                ['id' => 'redValue', 'label' => 'Scarlet'],
+                ['id' => 'blueValue', 'label' => 'Blue'],
+            ],
+        ]], $translated['options']);
+    }
+
+    public function testMalformedOptionYamlUsesKirbysFieldValidationException(): void
+    {
+        $page = $this->createMultilingualProduct();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('invalid YAML');
+        $page->update(['variants' => '[invalid'], 'en');
+    }
+
+    private function createMultilingualProduct(): Page
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
@@ -70,7 +153,7 @@ final class OptionsFieldTest extends KirbyTestCase
             },
         );
         $this->kirby = $this->environment->app();
-        $page = $this->kirby->site()->createChild([
+        return $this->kirby->site()->createChild([
             'slug' => 'product',
             'template' => 'product',
             'content' => [
@@ -78,64 +161,17 @@ final class OptionsFieldTest extends KirbyTestCase
                 'variants' => self::canonicalFixture(),
             ],
         ]);
-        $defaultField = Form::for($page, language: 'en')->fields()->field('variants');
-        $defaultProps = $defaultField->toArray();
-
-        $this->assertFalse($defaultProps['serverTechnicalLocked'] ?? false);
-        $this->assertSame('stripe', $defaultProps['priceSource']);
-        $this->assertSame('EUR', $defaultProps['currency']);
-        $defaultValue = $defaultProps['value'];
-        $this->assertIsArray($defaultValue);
-        $this->assertIsArray($defaultValue['variants'] ?? null);
-        $this->assertCount(2, $defaultValue['variants']);
-
-        $page = $page->update([
-            'variants' => [
-                'options' => [[
-                    'id' => 'colourOption',
-                    'label' => 'Cor',
-                    'values' => [
-                        ['id' => 'redValue', 'label' => 'Vermelho'],
-                        ['id' => 'blueValue', 'label' => 'Azul'],
-                    ],
-                ]],
-            ],
-        ], 'pt');
-        $translatedField = Form::for($page, language: 'pt')->fields()->field('variants');
-        $translatedProps = $translatedField->toArray();
-
-        $this->assertTrue($translatedProps['serverTechnicalLocked']);
-        $translatedValue = $translatedProps['value'];
-        $this->assertIsArray($translatedValue);
-        $this->assertIsArray($translatedValue['options'] ?? null);
-        $this->assertIsArray($translatedValue['options'][0] ?? null);
-        $this->assertSame('Cor', $translatedValue['options'][0]['label'] ?? null);
-        $this->assertIsArray($translatedValue['variants'] ?? null);
-        $this->assertCount(2, $translatedValue['variants']);
-
-        $stored = $translatedField->fill([
-            ...$translatedValue,
-            'variants' => [[
-                'id' => 'malicious',
-                'selectedOptions' => [],
-                'enabled' => true,
-                'price' => '0.01',
-            ]],
-        ])->toStoredValue();
-
-        $this->assertIsArray($stored);
-        $this->assertSame(['options'], array_keys($stored));
     }
 
     /** @return array<string, mixed> */
-    private static function canonicalFixture(): array
+    private static function canonicalFixture(string $optionLabel = 'Colour', string $redLabel = 'Red'): array
     {
         return [
             'options' => [[
                 'id' => 'colourOption',
-                'label' => 'Colour',
+                'label' => $optionLabel,
                 'values' => [
-                    ['id' => 'redValue', 'label' => 'Red'],
+                    ['id' => 'redValue', 'label' => $redLabel],
                     ['id' => 'blueValue', 'label' => 'Blue'],
                 ],
             ]],

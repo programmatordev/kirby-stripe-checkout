@@ -7,7 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 use Kirby\Cms\Api;
 use Kirby\Cms\App;
 use Kirby\Exception\InvalidArgumentException;
-use Kirby\Form\FieldClass;
+use Kirby\Form\Field\StringField;
 use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
@@ -19,13 +19,8 @@ use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeCatalogueErrorCode;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 
 /** Adapts optional scalar classification to Kirby's picker API. @internal */
-final class TaxCodeField extends FieldClass
+final class TaxCodeField extends StringField
 {
-    public function emptyValue(): string
-    {
-        return '';
-    }
-
     public function isDisabled(): bool
     {
         return parent::isDisabled()
@@ -33,16 +28,9 @@ final class TaxCodeField extends FieldClass
             || $this->sourceInactive();
     }
 
-    public function type(): string
-    {
-        return 'stripe-checkout-tax-code';
-    }
-
     public function toFormValue(): string
     {
-        $value = parent::toFormValue();
-
-        return is_string($value) ? trim($value) : '';
+        return trim($this->value);
     }
 
     public function toStoredValue(): string
@@ -62,15 +50,12 @@ final class TaxCodeField extends FieldClass
         }
     }
 
-    /** @return array<string, callable> */
-    public function validations(): array
+    /** @return array<mixed> */
+    protected function validations(): array
     {
         return [
-            'taxCode' => function (): bool {
-                $this->toStoredValue();
-
-                return true;
-            },
+            ...parent::validations(),
+            'taxCode' => fn() => $this->toStoredValue(),
         ];
     }
 
@@ -81,12 +66,13 @@ final class TaxCodeField extends FieldClass
         $props = parent::props();
         $value = $this->toFormValue();
         $inactive = $this->sourceInactive();
+        $catalogueReadable = PluginPermissions::allows($this->kirby(), 'taxCodes.read');
         $state = self::emptyState();
 
         try {
             $runtime = new RuntimeFactory($this->kirby());
 
-            if (PluginPermissions::allows($this->kirby(), 'taxCodes.read')) {
+            if ($catalogueReadable) {
                 // Only relevant, authorized Panel loads own automatic refresh.
                 $state = $inactive ? $runtime->taxCodeCatalogue()->cached() : $runtime->taxCodeCatalogue()->load();
             }
@@ -118,16 +104,14 @@ final class TaxCodeField extends FieldClass
         return [
             ...$props,
             'catalogue' => self::status($state),
-            'catalogueReadable' => PluginPermissions::allows($this->kirby(), 'taxCodes.read'),
-            'disabled' => $this->isDisabled() || $inactive,
+            'catalogueReadable' => $catalogueReadable,
             'sourceInactive' => $inactive,
             'selected' => $selected,
-            'value' => $value,
         ];
     }
 
     /** @return list<array<string, mixed>> */
-    public function routes(): array
+    public function api(): array
     {
         return self::catalogueRoutes();
     }

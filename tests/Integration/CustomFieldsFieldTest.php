@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
-use Kirby\Content\Field;
 use Kirby\Data\Yaml;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Exception\PermissionException;
 use Kirby\Form\Form;
+use ProgrammatorDev\StripeCheckout\Kirby\CustomFieldsField;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Panel\StripeCheckoutArea;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
@@ -30,7 +30,6 @@ final class CustomFieldsFieldTest extends KirbyTestCase
 
         $this->assertIsArray($field);
         $this->assertSame('field00000000001', $field['key'] ?? null);
-        $this->assertInstanceOf(Field::class, $storedField);
         $storedValue = Yaml::decode($storedField->value());
         $storedRow = $storedValue[0] ?? null;
         $this->assertIsArray($storedRow);
@@ -47,19 +46,19 @@ final class CustomFieldsFieldTest extends KirbyTestCase
         $this->kirby = $this->environment->app();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $page = $page->update(['customFields' => self::canonicalFixture()], 'en');
-        $defaultField = Form::for($page, language: 'en')->fields()->field('customFields');
-        $defaultProps = $defaultField->toArray();
-        $defaultValue = $defaultProps['value'] ?? null;
+        $defaultForm = Form::for($page, language: 'en');
+        $defaultProps = $defaultForm->field('customFields')->toArray();
+        $defaultValue = $defaultForm->toFormValues()['customfields'];
 
         $this->assertFalse($defaultProps['serverTechnicalLocked'] ?? true);
         $this->assertIsArray($defaultValue);
         $this->assertCount(2, $defaultValue);
 
-        $translatedField = Form::for($page, language: 'pt')->fields()->field('customFields');
+        $translatedField = Form::for($page, language: 'pt')->field('customFields');
+        $this->assertInstanceOf(CustomFieldsField::class, $translatedField);
         $translatedProps = $translatedField->toArray();
-        $translatedValue = $translatedProps['value'] ?? null;
+        $translatedValue = $translatedField->toFormValue();
         $this->assertTrue($translatedProps['serverTechnicalLocked'] ?? false);
-        $this->assertIsArray($translatedValue);
         $firstTranslated = $translatedValue[0] ?? null;
         $secondTranslated = $translatedValue[1] ?? null;
         $this->assertIsArray($firstTranslated);
@@ -91,7 +90,6 @@ final class CustomFieldsFieldTest extends KirbyTestCase
                 'label' => 'Ignored',
             ],
         ])->toStoredValue();
-        $this->assertIsArray($stored);
         $firstStored = $stored[0] ?? null;
         $secondStored = $stored[1] ?? null;
         $this->assertIsArray($firstStored);
@@ -135,7 +133,6 @@ final class CustomFieldsFieldTest extends KirbyTestCase
             ],
         ]], 'pt');
         $storedTranslationField = $page->content('pt')->get('customFields');
-        $this->assertInstanceOf(Field::class, $storedTranslationField);
         $storedTranslation = Yaml::decode($storedTranslationField->value());
         $storedFirst = $storedTranslation[0] ?? null;
         $this->assertIsArray($storedFirst);
@@ -181,9 +178,13 @@ final class CustomFieldsFieldTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
-        $field = $page->blueprint()->field('customFields');
-        $this->assertIsArray($field);
-        $this->assertTrue($field['disabled'] ?? false);
+        $field = Form::for($page)->field('customFields');
+        $this->assertInstanceOf(CustomFieldsField::class, $field);
+        $this->assertTrue($field->isDisabled());
+        $value = $field->toFormValue();
+        $this->assertSame('reference', $value[0]['key']);
+        $this->assertSame($value, $field->toFormValue());
+        $this->assertSame([], $field->toStoredValue());
 
         $this->expectException(PermissionException::class);
         $this->expectExceptionMessage('locked by PHP configuration');

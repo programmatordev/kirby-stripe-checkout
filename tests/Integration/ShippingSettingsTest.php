@@ -8,6 +8,7 @@ use Collator;
 use Kirby\Form\Form;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
+use ProgrammatorDev\StripeCheckout\Kirby\ShippingZonesField;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
@@ -97,7 +98,11 @@ final class ShippingSettingsTest extends KirbyTestCase
         $this->kirby = $this->environment->app();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
 
-        $this->assertTrue($page->blueprint()->field('shippingZones')['disabled'] ?? false);
+        $field = Form::for($page)->field('shippingZones');
+        $this->assertInstanceOf(ShippingZonesField::class, $field);
+        $this->assertTrue($field->isDisabled());
+        $this->assertSame('Rest of the world', $field->toFormValue()[0]['name']);
+        $this->assertSame([], $field->toStoredValue());
         $this->assertFalse($page->blueprint()->field('shippingTaxBehavior')['disabled'] ?? false);
     }
 
@@ -173,7 +178,7 @@ final class ShippingSettingsTest extends KirbyTestCase
         $this->kirby = $this->environment->app();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $page = $page->update(['currency' => 'EUR', 'shippingZones' => [self::selectedZone()]], 'en');
-        $defaultValue = Form::for($page, language: 'en')->fields()->field('shippingZones')->toArray()['value'] ?? null;
+        $defaultValue = Form::for($page, language: 'en')->toFormValues()['shippingzones'];
 
         $this->assertIsArray($defaultValue);
         $zone = $defaultValue[0] ?? null;

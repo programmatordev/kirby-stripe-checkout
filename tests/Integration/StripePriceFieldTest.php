@@ -20,10 +20,10 @@ final class StripePriceFieldTest extends KirbyTestCase
     public function testStoresAnOpaquePriceReferenceBeforeAuthoritativeResolution(): void
     {
         $page = $this->restartWithStripePriceField();
-        $field = Form::for($page)->fields()->field('price');
         $priceId = 'price.reference-' . str_repeat('p', 3000);
+        $form = Form::for($page)->fill(['price' => $priceId]);
 
-        $this->assertSame($priceId, $field->fill($priceId)->toStoredValue());
+        $this->assertSame($priceId, $form->toStoredValues()['price']);
     }
 
     public function testFieldConvertsItsStoredIdToCachedProductStripePrice(): void
@@ -121,12 +121,12 @@ final class StripePriceFieldTest extends KirbyTestCase
         $page = $this->restartWithStripePriceField();
         $this->seedCatalogue();
         $field = Form::for($page)->fields()->field('price');
-        /** @var array{value: string, selected: array{info: string, text: string}, catalogue: array{status: string}} $props */
+        /** @var array{selected: array{info: string, text: string}, catalogue: array{status: string}} $props */
         $props = $field->toArray();
 
         $this->assertInstanceOf(StripePriceField::class, $field);
         $this->assertSame('price_canvas', $field->toStoredValue());
-        $this->assertSame('price_canvas', $props['value']);
+        $this->assertSame('price_canvas', $field->toFormValue());
         $this->assertSame('Canvas bag (Standard)', $props['selected']['text']);
         $this->assertSame('16.00 EUR', $props['selected']['info']);
         $this->assertSame('ready', $props['catalogue']['status']);
@@ -298,7 +298,7 @@ final class StripePriceFieldTest extends KirbyTestCase
         $page = $this->restartWithStripePriceField(false);
         $field = Form::for($page)->fields()->field('price');
 
-        $this->assertTrue($field->isDisabled());
+        $this->assertTrue($field->toArray()['disabled']);
 
         $this->expectException(PermissionException::class);
         $this->kirby->api()->call('pages/product/fields/price', 'GET');
@@ -321,10 +321,10 @@ final class StripePriceFieldTest extends KirbyTestCase
     public function testInvalidUtf8PriceIdCannotBeStored(): void
     {
         $page = $this->restartWithStripePriceField();
-        $field = Form::for($page)->fields()->field('price');
+        $form = Form::for($page)->fill(['price' => "invalid\xff"]);
 
         $this->expectException(\Kirby\Exception\InvalidArgumentException::class);
-        $field->fill("invalid\xff")->toStoredValue();
+        $form->toStoredValues();
     }
 
     private function restartWithStripePriceField(

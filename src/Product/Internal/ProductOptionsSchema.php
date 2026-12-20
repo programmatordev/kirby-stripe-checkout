@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Product\Internal;
 use InvalidArgumentException;
 use Kirby\Data\Yaml;
 use ProgrammatorDev\StripeCheckout\Support\TextValidator;
+use Throwable;
 
 /**
  * Normalizes canonical product-option definitions and translated label overlays.
@@ -74,13 +75,13 @@ final class ProductOptionsSchema
                 $submittedValue = $submittedValuesById[$valueDefinition->id()] ?? [];
                 $values[] = [
                     'id' => $valueDefinition->id(),
-                    'label' => $this->optionalLabel($submittedValue['label'] ?? null),
+                    'label' => $this->overlayLabel($submittedValue['label'] ?? null, $valueDefinition->label()),
                 ];
             }
 
             $options[] = [
                 'id' => $option->id(),
-                'label' => $this->optionalLabel($submittedOption['label'] ?? null),
+                'label' => $this->overlayLabel($submittedOption['label'] ?? null, $option->label()),
                 'values' => $values,
             ];
         }
@@ -144,7 +145,14 @@ final class ProductOptionsSchema
             throw new InvalidArgumentException('Product option data must be an array or YAML string.');
         }
 
-        return $this->stringKeyed(Yaml::decode($value));
+        try {
+            $data = Yaml::decode($value);
+        } catch (Throwable $error) {
+            // Kirby's YAML handlers throw different exceptions. The field maps schema errors to Kirby validation errors.
+            throw new InvalidArgumentException('Product option data contains invalid YAML.', previous: $error);
+        }
+
+        return $this->stringKeyed($data);
     }
 
     /**
@@ -312,6 +320,15 @@ final class ProductOptionsSchema
         }
 
         return $value;
+    }
+
+    private function overlayLabel(mixed $value, string $fallback): string
+    {
+        $label = $this->optionalLabel($value);
+
+        // Kirby fills missing translations from the default language even on unrelated saves.
+        // Keeping matching labels empty lets later renames flow through.
+        return $label === $fallback ? '' : $label;
     }
 
     private function optionalLabel(mixed $value): string
