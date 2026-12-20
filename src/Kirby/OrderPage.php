@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Closure;
-use Kirby\Cms\ModelCommit;
 use Kirby\Content\Version;
 use Kirby\Content\VersionId;
 use Kirby\Data\Yaml;
@@ -67,8 +66,9 @@ final class OrderPage extends ProtectedOrderPage
      */
     public function update(?array $input = null, ?string $languageCode = null, bool $validate = false): static
     {
-        PluginPermissions::require($this->kirby(), 'orders.read');
-        PluginPermissions::require($this->kirby(), 'orders.update');
+        // Kirby's commit guard runs too late to prevent a denied edit from revealing a storage error.
+        $this->guards()->ensureAvailable('update');
+
         $store = new OrderPageStore($this->kirby());
         $page = $store->requirePage($this->id());
 
@@ -96,7 +96,7 @@ final class OrderPage extends ProtectedOrderPage
         $languageCode = OrderData::string($arguments['languageCode'] ?? $this->kirby()->languageCode() ?? 'default');
         $baseline = $this->version('latest')->read($languageCode) ?? [];
 
-        return (new ModelCommit($this, 'update'))->call($arguments, function (OrderPage $page, array $values, array $strings, ?string $languageCode) use ($baseline): OrderPage {
+        return parent::commit($action, $arguments, function (OrderPage $page, array $values, array $strings, ?string $languageCode) use ($baseline): OrderPage {
             // Read-only Object/Structure fields may have a display-only subset of the snapshot schema.
             // Never persist their Form re-encoding.
             $customFields = OrderData::map(array_filter(

@@ -1586,27 +1586,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         bool $canUpdatePages,
         bool $canPublish,
     ): void {
-        $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(
-            roles: [[
-                'name' => 'editor',
-                'permissions' => [
-                    'programmatordev.stripe-checkout' => [
-                        'orders.read' => $canReadOrders,
-                        'orders.update' => true,
-                    ],
-                    'pages' => ['update' => $canUpdatePages],
-                ],
-            ]],
-            users: [[
-                'id' => 'editor',
-                'email' => 'editor@example.test',
-                'role' => 'editor',
-            ]],
-            impersonate: 'editor',
-        );
-        $this->kirby = $this->environment->app();
-        $page = $this->createOrder();
+        $page = $this->createOrderAsEditor($canReadOrders, $canUpdatePages);
 
         try {
             Changes::publish($page, ['note' => 'Gift wrap']);
@@ -1627,6 +1607,15 @@ final class OrderPageStoreTest extends KirbyTestCase
         yield 'authorized editor' => [true, true, true];
         yield 'order update without order read' => [false, true, false];
         yield 'native Page updates disabled' => [true, false, false];
+    }
+
+    public function testDirectUpdateDeniesPageEditsBeforeReloadingMissingContent(): void
+    {
+        $page = $this->createOrderAsEditor(canReadOrders: true, canUpdatePages: false);
+        F::remove($page->version()->contentFile());
+
+        $this->expectException(PermissionException::class);
+        $page->update(['note' => 'Denied']);
     }
 
     public function testConcurrentCanonicalWritesReloadAfterTheFirstCommit(): void
@@ -1974,6 +1963,32 @@ final class OrderPageStoreTest extends KirbyTestCase
     private function value(?Page $page, string $field): mixed
     {
         return $page?->content('default')->data()[strtolower($field)] ?? null;
+    }
+
+    private function createOrderAsEditor(bool $canReadOrders, bool $canUpdatePages): OrderPage
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            roles: [[
+                'name' => 'editor',
+                'permissions' => [
+                    'programmatordev.stripe-checkout' => [
+                        'orders.read' => $canReadOrders,
+                        'orders.update' => true,
+                    ],
+                    'pages' => ['update' => $canUpdatePages],
+                ],
+            ]],
+            users: [[
+                'id' => 'editor',
+                'email' => 'editor@example.test',
+                'role' => 'editor',
+            ]],
+            impersonate: 'editor',
+        );
+        $this->kirby = $this->environment->app();
+
+        return $this->createOrder();
     }
 
     /** @param list<SelectedOption> $selectedOptions */
