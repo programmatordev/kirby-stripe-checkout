@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Product\Support;
 
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
+use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
+use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
+use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Support\TextValidator;
 
 /**
- * Centralizes the bounded scalar rules shared by public product values.
+ * Validates product facts shared by the live catalogue and frozen order lines.
  *
  * @internal
  */
@@ -53,5 +56,93 @@ final class ProductData
         }
 
         return $value;
+    }
+
+    /**
+     * @param array<mixed> $selectedOptions
+     * @return list<SelectedOption>
+     */
+    public static function selectedOptions(ProductRequest $request, ?string $variantId, array $selectedOptions): array
+    {
+        $requestedOptions = $request->selectedOptions();
+        $optionValues = [];
+
+        foreach ($selectedOptions as $selectedOption) {
+            if (
+                $selectedOption instanceof SelectedOption === false
+                || isset($optionValues[$selectedOption->optionId()])
+            ) {
+                throw new InvalidProductException(ProductErrorCode::SELECTED_OPTIONS_INVALID);
+            }
+
+            $optionValues[$selectedOption->optionId()] = $selectedOption->valueId();
+        }
+
+        ksort($optionValues);
+
+        if ($optionValues !== $requestedOptions) {
+            throw new InvalidProductException(ProductErrorCode::SELECTED_OPTIONS_INVALID);
+        }
+
+        if (($requestedOptions === []) !== ($variantId === null)) {
+            throw new InvalidProductException(ProductErrorCode::VARIANT_INVALID);
+        }
+
+        // Resolver-provided keys are not option identity.
+        // Expose a list so checkout lines and persisted snapshots share the same representation.
+        return array_values($selectedOptions);
+    }
+
+    /**
+     * @param array<mixed> $imageUrls
+     * @return list<string>
+     */
+    public static function imageUrls(array $imageUrls): array
+    {
+        if (count($imageUrls) > 8 || array_is_list($imageUrls) === false) {
+            throw new InvalidProductException(ProductErrorCode::IMAGES_INVALID);
+        }
+
+        $normalized = [];
+
+        foreach ($imageUrls as $url) {
+            $url = self::requiredString($url, 2048);
+            $scheme = parse_url($url, PHP_URL_SCHEME);
+
+            if (in_array($scheme, ['http', 'https'], true) === false || isset($normalized[$url])) {
+                throw new InvalidProductException(ProductErrorCode::IMAGES_INVALID);
+            }
+
+            $normalized[$url] = true;
+        }
+
+        return array_keys($normalized);
+    }
+
+    /**
+     * @param array<mixed, mixed> $metadata
+     * @return array<string, bool|int|string>
+     */
+    public static function metadata(array $metadata): array
+    {
+        if (count($metadata) > 20) {
+            throw new InvalidProductException(ProductErrorCode::METADATA_INVALID);
+        }
+
+        $normalized = [];
+
+        foreach ($metadata as $key => $value) {
+            if (is_string($key) === false || is_bool($value) === false && is_int($value) === false && is_string($value) === false) {
+                throw new InvalidProductException(ProductErrorCode::METADATA_INVALID);
+            }
+
+            $normalized[self::identifier($key)] = is_string($value)
+                ? self::requiredString($value, 500)
+                : $value;
+        }
+
+        ksort($normalized);
+
+        return $normalized;
     }
 }

@@ -15,11 +15,9 @@ use ProgrammatorDev\StripeCheckout\Cart\CartItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResolver;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Exception\MoneyException;
-use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductException;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Shipping\Exception\ShippingException;
@@ -84,32 +82,26 @@ final class CartViewFactory
         }
 
         foreach ($snapshot->entries() as $entry) {
-            $product = null;
-            $itemPrice = null;
-            $itemSubtotal = null;
-            $itemErrors = [];
-
             try {
                 $checkoutResolver ??= $this->createCheckoutResolver();
-                $product = $checkoutResolver->resolveProduct($entry->request());
-
-                // A saved selection may become unavailable, never a different product.
-                if (ProductRequestData::sameItem($entry->request(), $product->request()) === false) {
-                    throw new InvalidProductException(ProductErrorCode::RESOLVER_CHANGED_REQUEST);
-                }
-
-                $checkoutItem = $checkoutResolver->checkoutLineItem($product);
-                $itemPrice = $checkoutItem->price();
-                $itemSubtotal = $checkoutItem->subtotal();
-                $checkoutItems[] = $checkoutItem;
+                $purchaseItem = $checkoutResolver->resolveCartPurchase($entry->request());
+                $lineItem = $checkoutResolver->checkoutLineItem($purchaseItem);
+                $checkoutItems[] = $lineItem;
+                $itemErrors = [];
             } catch (Throwable $error) {
-                $product = null;
-                $itemPrice = null;
-                $itemSubtotal = null;
-                $itemErrors[] = $this->error($error, $entry->id());
+                $purchaseItem = null;
+                $lineItem = null;
+                $itemErrors = [$this->error($error, $entry->id())];
             }
 
-            $items[] = new CartItem($entry->id(), $entry->request(), $product, $itemPrice, $itemSubtotal, $itemErrors);
+            $items[] = new CartItem(
+                id: $entry->id(),
+                request: $entry->request(),
+                product: $purchaseItem?->product,
+                variant: $purchaseItem?->variant,
+                lineItem: $lineItem,
+                errors: $itemErrors,
+            );
             array_push($errors, ...$itemErrors);
         }
 
@@ -178,9 +170,13 @@ final class CartViewFactory
         $code = match (true) {
             $error instanceof ConfigurationException => CartErrorCode::CONFIGURATION_INVALID,
             $error instanceof MoneyException => CartErrorCode::AMOUNT_INVALID,
-            $error instanceof ProductException && in_array($error->errorCode(), [ProductErrorCode::STRIPE_PRICE_UNAVAILABLE, TaxErrorCode::CATALOGUE_UNAVAILABLE], true) => CartErrorCode::PROVIDER_UNAVAILABLE,
-            $error instanceof ProductException && $error->errorCode() === ProductErrorCode::REQUEST_INVALID => CartErrorCode::SELECTION_INVALID,
-            $error instanceof ProductException => CartErrorCode::PRODUCT_UNAVAILABLE,
+            $error instanceof ProductException => match ($error->errorCode()) {
+                ProductErrorCode::STRIPE_PRICE_UNAVAILABLE,
+                ProductErrorCode::PURCHASE_HOOK_FAILED,
+                TaxErrorCode::CATALOGUE_UNAVAILABLE => CartErrorCode::PROVIDER_UNAVAILABLE,
+                ProductErrorCode::REQUEST_INVALID => CartErrorCode::SELECTION_INVALID,
+                default => CartErrorCode::PRODUCT_UNAVAILABLE,
+            },
             $error instanceof CheckoutInputException => match ($error->errorCode()) {
                 SelectionErrorCode::QUANTITY_INVALID => CartErrorCode::QUANTITY_INVALID,
                 SelectionErrorCode::LINE_LIMIT_EXCEEDED => CartErrorCode::LINE_LIMIT_EXCEEDED,

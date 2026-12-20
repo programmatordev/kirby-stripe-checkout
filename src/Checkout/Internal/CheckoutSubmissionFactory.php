@@ -18,8 +18,6 @@ use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
-use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 
@@ -201,14 +199,8 @@ final readonly class CheckoutSubmissionFactory
         $lineItems = [];
 
         foreach ($cart->entries() as $entry) {
-            $product = $this->resolver->resolveProduct($entry->request());
-
-            // Stored Cart selections are already canonical; a stale locator must not become another product.
-            if (ProductRequestData::sameItem($entry->request(), $product->request()) === false) {
-                throw new InvalidProductException(ProductErrorCode::RESOLVER_CHANGED_REQUEST);
-            }
-
-            $lineItems[] = $this->resolver->checkoutLineItem($product);
+            $purchaseItem = $this->resolver->resolveCartPurchase($entry->request());
+            $lineItems[] = $this->resolver->checkoutLineItem($purchaseItem);
         }
 
         return $this->resolver->checkoutContext($lineItems, CheckoutSource::Cart);

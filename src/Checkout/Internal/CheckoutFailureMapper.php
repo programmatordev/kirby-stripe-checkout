@@ -134,7 +134,7 @@ final readonly class CheckoutFailureMapper
             ProductErrorCode::REQUEST_INVALID, ProductErrorCode::SELECTED_OPTIONS_INVALID => SelectionErrorCode::INVALID,
             ProductErrorCode::NOT_FOUND, ProductErrorCode::UNAVAILABLE, ProductErrorCode::VARIANT_UNAVAILABLE,
             ProductErrorCode::STRIPE_PRICE_INELIGIBLE, ProductErrorCode::STRIPE_PRODUCT_INELIGIBLE => ProductErrorCode::UNAVAILABLE,
-            ProductErrorCode::STRIPE_PRICE_UNAVAILABLE, ProductErrorCode::RESOLVER_FAILED,
+            ProductErrorCode::STRIPE_PRICE_UNAVAILABLE, ProductErrorCode::RESOLVER_FAILED, ProductErrorCode::PURCHASE_HOOK_FAILED,
             TaxErrorCode::CATALOGUE_UNAVAILABLE => ProductErrorCode::RESOLUTION_UNAVAILABLE,
             ProductErrorCode::PRICE_SOURCE_MISMATCH => ProductErrorCode::PRICE_SOURCE_MISMATCH,
             default => ProductErrorCode::INVALID,

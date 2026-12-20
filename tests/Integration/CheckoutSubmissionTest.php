@@ -25,6 +25,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
+use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
@@ -167,23 +168,50 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         yield 'Direct' => [CheckoutSource::Direct];
     }
 
-    public function testDirectAliasesReuseTheFactsAcceptedForTheirMergedQuantity(): void
+    public function testDirectAliasesArePricedTogetherAfterCanonicalization(): void
     {
-        $this->onResolve = function (): void {
-            $this->price = count($this->resolved) === 3 ? '8.00' : '10.00';
-        };
-        $body = [...$this->bootstrapData(), 'items' => [
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => [
+                function (Money $price, ProductRequest $request): Money {
+                    if ($request->reference() !== 'shirt' || $request->quantity() !== 3) {
+                        throw new ProductUnavailableException();
+                    }
+
+                    return $price->minus(Money::of('1.50', 'EUR'));
+                },
+                fn(Money $price): Money => $price->minus(Money::of('0.50', 'EUR')),
+            ],
+        ]]);
+        $this->request([...$this->bootstrapData(), 'items' => [
             ['reference' => 'alias'],
             ['reference' => 'shirt', 'quantity' => 2],
-        ]];
-        $this->request($body);
-        $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+        ]]);
+        $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
+            input: CheckoutSubmissionParser::parse($this->kirby),
+            acceptedAt: new DateTimeImmutable(),
+        );
         $this->assertCount(1, $submission->checkout()->items());
         $lineItem = $submission->checkout()->items()[0];
-        $this->assertSame('shirt', $lineItem->productRequest()->reference());
-        $this->assertSame(3, $lineItem->productRequest()->quantity());
+        $this->assertSame('shirt', $lineItem->productReference());
+        $this->assertSame(3, $lineItem->quantity());
+        $this->assertSame('8.00', (string) $lineItem->price()->getAmount());
         $this->assertSame('24.00', (string) $submission->checkout()->subtotal()->getAmount());
-        $this->assertCount(3, $this->resolved);
+    }
+
+    public function testDirectAliasesCannotBypassAQuantityLimit(): void
+    {
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => function (ProductRequest $request): void {
+                if ($request->quantity() > 2) {
+                    throw new ProductUnavailableException();
+                }
+            },
+        ]]);
+        $this->expectException(ProductUnavailableException::class);
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
+            ['reference' => 'alias'],
+            ['reference' => 'shirt', 'quantity' => 2],
+        ]);
     }
 
     #[DataProvider('cartOverrides')]
@@ -257,6 +285,10 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             $body['shippingCountry'] = 'ES';
         } elseif ($change === 'price') {
             $this->price = '12.00';
+        } elseif ($change === 'purchase price') {
+            $this->kirby->extend(['hooks' => [
+                'programmatordev.stripe-checkout.purchase.price' => fn(): Money => Money::of('8.00', 'EUR'),
+            ]]);
         } else {
             $body['items'] = [['reference' => 'other']];
         }
@@ -281,6 +313,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
     {
         yield 'country' => ['country'];
         yield 'price' => ['price'];
+        yield 'purchase price' => ['purchase price'];
         yield 'selection' => ['selection'];
     }
 

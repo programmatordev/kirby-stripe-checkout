@@ -25,7 +25,7 @@ final readonly class ProductVariant
         string $id,
         array $selectedOptions,
         private bool $enabled,
-        private Price|StripePrice $sourcePrice,
+        private Price|StripePrice|StripePriceReference $sourcePrice,
         private bool $requiresShipping,
         ?string $sku = null,
         private ?TaxCode $taxCode = null,

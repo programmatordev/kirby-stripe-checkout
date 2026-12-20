@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
+use Brick\Money\Context\CustomContext;
 use Brick\Money\Money;
 use DateTimeImmutable;
 use Kirby\Cms\File;
@@ -11,6 +12,7 @@ use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
 use Kirby\Filesystem\F;
 use Kirby\Uuid\Uuid;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Cart;
 use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
@@ -24,12 +26,14 @@ use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
+use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
+use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingOption;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
@@ -524,6 +528,79 @@ final class CartApiTest extends KirbyTestCase
         $this->assertNull($unavailable->image());
         $this->assertSame([], $unavailable->options());
         $this->assertSame(['size' => 'large'], $unavailable->request()->selectedOptions());
+    }
+
+    public function testPurchaseChecksRunOnTheResultingCartQuantityBeforeWriting(): void
+    {
+        $page = $this->product();
+        $limit = 3;
+        $accepted = [];
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => [
+                function (ProductRequest $request) use (&$limit): void {
+                    if ($request->quantity() > $limit) {
+                        throw new ProductUnavailableException();
+                    }
+                },
+                function (ProductRequest $request) use (&$accepted): void {
+                    $accepted[] = $request->quantity();
+                },
+            ],
+            'programmatordev.stripe-checkout.purchase.price' => function (Money $price, ProductRequest $request): Money {
+                return $request->quantity() >= 3 ? Money::of('8', 'EUR') : $price;
+            },
+        ]]);
+        $cart = $this->cart()->add($page->id());
+        $cart->add(self::uuidString($page), 2);
+        $this->assertSame('24.00', (string) $cart->subtotal()?->getAmount());
+        $item = $cart->items()[0];
+        $cart->update($item->id(), 2);
+        $this->assertSame('32.00', (string) $cart->subtotal()?->getAmount());
+        $revision = $cart->revision();
+        $limit = 2;
+
+        try {
+            $cart->add($page->id());
+            $this->fail('The merged quantity exceeds the new limit.');
+        } catch (CartException $error) {
+            $this->assertSame('cart.product_unavailable', $error->errorCode());
+        }
+
+        $this->assertSame([1, 3, 2], $accepted);
+        $limit = 1;
+        $refreshed = $this->cart();
+        $this->assertSame($revision, $refreshed->revision());
+        $this->assertSame(2, $refreshed->totalQuantity());
+        $this->assertTrue($refreshed->items()[0]->hasErrors());
+        $this->assertNull($refreshed->subtotal());
+        $this->assertTrue($refreshed->remove($item->id())->isEmpty());
+    }
+
+    #[DataProvider('invalidPurchasePrices')]
+    public function testInvalidPurchasePricesCannotEnterTheCart(mixed $result): void
+    {
+        $page = $this->product();
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => fn(): mixed => $result,
+        ]]);
+
+        try {
+            $this->cart()->add($page->id());
+            $this->fail('An invalid purchase price was accepted.');
+        } catch (CartException $error) {
+            $this->assertSame('cart.product_unavailable', $error->errorCode());
+            $this->assertTrue($this->cart()->isEmpty());
+        }
+    }
+
+    /** @return iterable<string, array{mixed}> */
+    public static function invalidPurchasePrices(): iterable
+    {
+        yield 'changed source' => [new StripePriceReference('other')];
+        yield 'changed currency' => [Money::of('8', 'USD')];
+        yield 'negative price' => [Money::of('-1', 'EUR')];
+        yield 'fractional cent' => [Money::of('8.001', 'EUR', new CustomContext(scale: 3))];
+        yield 'untyped amount' => ['8.00'];
     }
 
     public function testStaleObjectsAndSubmittedRevisionsCannotOverwriteNewerSelections(): void

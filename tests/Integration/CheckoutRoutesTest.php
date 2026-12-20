@@ -37,6 +37,7 @@ use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
+use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -1434,6 +1435,52 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $method = $this->sendNavigation($url, 'POST');
         $this->assertSame(405, $method->code());
         $this->assertSame('GET', $method->headers()['Allow'] ?? null);
+    }
+
+    public function testCheckoutRechecksCartEligibilityBeforePricing(): void
+    {
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => fn(): never => throw new ProductUnavailableException(),
+            'programmatordev.stripe-checkout.purchase.price' => fn(): never => throw new RuntimeException('Unexpected price lookup.'),
+        ]]);
+
+        $this->assertError($this->send($body), 409, 'product.unavailable', false);
+        $this->assertCount(0, $this->requests);
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testCheckoutSanitizesPurchasePriceHookFailures(): void
+    {
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => fn(): never => throw new RuntimeException('private price lookup failure'),
+        ]]);
+
+        $this->assertError($this->send($body), 503, 'product.resolution_unavailable', true);
+        $this->assertCount(0, $this->requests);
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    #[DataProvider('invalidPurchasePrices')]
+    public function testCheckoutDistinguishesInvalidPricesFromChangedSources(
+        mixed $price,
+        int $httpStatus,
+        string $errorCode,
+    ): void {
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => fn(): mixed => $price,
+        ]]);
+
+        $this->assertError($this->send($this->submission()), $httpStatus, $errorCode, false);
+        $this->assertCount(0, $this->requests);
+    }
+
+    /** @return iterable<string, array{mixed, int, string}> */
+    public static function invalidPurchasePrices(): iterable
+    {
+        yield 'invalid value' => ['8.00', 422, 'product.invalid'];
+        yield 'changed source' => [new StripePriceReference('other'), 409, 'product.price_source_mismatch'];
     }
 
     public function testInvalidSettingsAndCallbackFailuresAreSafe(): void

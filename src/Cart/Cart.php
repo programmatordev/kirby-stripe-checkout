@@ -12,6 +12,7 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutationException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutator;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartViewFactory;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResolver;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
 use ProgrammatorDev\StripeCheckout\Product\Product;
@@ -178,13 +179,16 @@ final class Cart
     private function mutate(Closure $operation): self
     {
         $checkoutResolver = null;
-        $requestNormalizer = new ProductRequestNormalizer(function (ProductRequest $request) use (&$checkoutResolver): Product {
-            // Create the resolver only when the write needs to validate a selection.
-            // The refreshed view can then reuse any Prices resolved during the write.
-            $checkoutResolver ??= $this->views->createCheckoutResolver();
-
-            return $checkoutResolver->cartProduct($request);
-        });
+        // Removal and clearing must remain possible without a working catalogue.
+        $resolver = function () use (&$checkoutResolver): CheckoutResolver {
+            return $checkoutResolver ??= $this->views->createCheckoutResolver();
+        };
+        $requestNormalizer = new ProductRequestNormalizer(
+            resolveProduct: static fn(ProductRequest $request): Product => $resolver()->resolveProduct($request),
+            acceptCartPurchase: static function (Product $product) use ($resolver): void {
+                $resolver()->acceptCartPurchase($product);
+            },
+        );
 
         try {
             $snapshot = $operation($requestNormalizer);

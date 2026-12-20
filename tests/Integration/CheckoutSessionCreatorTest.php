@@ -686,7 +686,28 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
         $configuration = $this->configure(UiMode::Hosted);
-        $checkout = $this->checkout();
+        $this->kirby->impersonate('kirby');
+        $productPage = $this->kirby->site()->createChild([
+            'slug' => 'shirt',
+            'template' => 'default',
+            'content' => [
+                'title' => 'Shirt',
+                'price' => '20.00',
+                'requiresShipping' => 'yes',
+            ],
+        ])->changeStatus('unlisted');
+        $this->kirby->impersonate(null);
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => fn(): Money => Money::of('16.00', 'EUR'),
+        ]]);
+        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
+            ['reference' => $productPage->id(), 'quantity' => 2],
+        ]);
+        $binding = AttemptBinding::direct(
+            items: [$checkout->items()[0]->productRequest()],
+            contextFingerprint: hash('sha256', 'checkout-context'),
+            guestReference: 'guest-browser',
+        );
         $order = $this->order($checkout);
         $failure = new CheckoutSessionFailure(
             type: CheckoutSessionFailureType::Uncertain,
@@ -705,7 +726,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             $this->creator($configuration, $firstGateway)->create(
                 checkout: $checkout,
                 shipping: new ShippingContext('PT'),
-                binding: $this->binding(),
+                binding: $binding,
                 token: $this->token(),
                 guestReference: 'guest-browser',
                 now: $now,
@@ -716,6 +737,11 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             $this->assertTrue($error->isRetryable());
         }
 
+        // Replay starts from an already accepted checkout. Neither the order read nor the saved request needs live products.
+        $this->kirby->impersonate('kirby', fn() => $productPage->delete());
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => fn(): never => throw new RuntimeException('Unexpected purchase check.'),
+        ]]);
         $store = new OrderPageStore($this->kirby);
         $page = $store->order($order->pageUuid()) ?? $this->fail('Attempt was not persisted.');
         $data = $store->data($page);
@@ -723,6 +749,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertSame(CheckoutStatus::CreationUncertain->value, $data['checkoutStatus']);
         $this->assertSame('provider_uncertain', OrderData::map($checkoutAttempt['providerFailure'])['type']);
         $this->assertSame('2026-09-12T11:00:00Z', $checkoutAttempt['retryUntil']);
+        $lineItems = OrderData::list($firstGateway->requests[0]->parameters()['line_items']);
+        $lineItem = OrderData::map($lineItems[0]);
+        $priceData = OrderData::map($lineItem['price_data']);
+        $this->assertSame(1600, $priceData['unit_amount']);
         $this->assertSame($firstGateway->requests[0]->parameters(), $checkoutAttempt['sessionRequest']);
         $this->assertSame($firstGateway->idempotencyKeys[0], $checkoutAttempt['idempotencyKey']);
 
@@ -732,9 +762,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->requestFilter = static fn(): never => throw new RuntimeException('An existing request must not be rebuilt.');
         $this->quoteResolver = static fn(): never => throw new RuntimeException('An existing quote must not be resolved.');
         $presentation = $this->creator($configuration, $retryGateway)->create(
-            checkout: $this->checkout(),
+            checkout: $checkout,
             shipping: new ShippingContext('PT'),
-            binding: $this->binding(),
+            binding: $binding,
             token: $this->token(),
             guestReference: 'guest-browser',
             now: $now->add(new DateInterval('PT1M')),

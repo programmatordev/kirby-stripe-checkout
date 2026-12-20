@@ -281,19 +281,19 @@ final class CartRoutesTest extends KirbyTestCase
         }]]);
         $response = $this->send('POST', '/items', ['reference' => 'a']);
         $this->assertSame(200, $response->code());
-        $this->assertSame(['a:1', 'a:1'], $state->calls);
+        $this->assertSame(['a:1'], $state->calls);
 
         $state->calls = [];
         $response = $this->send('POST', '/items', ['reference' => 'a']);
-        // Incoming and merged quantities still pass the resolver before the resulting line is resolved for presentation; no old view is built.
-        $this->assertSame(['a:1', 'a:2', 'a:2'], $state->calls);
+        // Resolve the alias and the merged quantity once. The response reuses the accepted line.
+        $this->assertSame(['a:1', 'a:2'], $state->calls);
         $this->assertSame(2, $this->data($response, 'data.cart.totalQuantity'));
         $itemId = $this->data($response, 'data.cart.items.0.id');
         $this->assertIsString($itemId);
 
         $state->calls = [];
         $response = $this->send('POST', '/items', ['reference' => 'b']);
-        $this->assertSame(['b:1', 'a:2', 'b:1'], $state->calls);
+        $this->assertSame(['b:1', 'a:2'], $state->calls);
         $revision = $this->data($response, 'data.cart.revision');
         $state->calls = [];
         $response = $this->send('DELETE', '/items/' . $itemId, ['revision' => $revision]);
@@ -498,6 +498,19 @@ final class CartRoutesTest extends KirbyTestCase
         $response = $this->send('POST', '/items', $body, ['Content-Type' => 'application/x-www-form-urlencoded']);
 
         $this->assertSame(422, $response->code());
+        $this->assertTrue($this->cart()->isEmpty());
+    }
+
+    public function testPurchaseHookFailureLeavesTheCartUnchangedAndReportsTemporaryUnavailability(): void
+    {
+        $page = $this->product();
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => fn(): never => throw new RuntimeException('private price lookup failure'),
+        ]]);
+        $response = $this->send('POST', '/items', ['reference' => $page->id()]);
+
+        $this->assertSame(503, $response->code());
+        $this->assertSame('product.resolution_unavailable', $this->data($response, 'error.code'));
         $this->assertTrue($this->cart()->isEmpty());
     }
 

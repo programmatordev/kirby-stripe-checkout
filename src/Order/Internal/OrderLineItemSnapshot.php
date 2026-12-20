@@ -9,21 +9,32 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
-use ProgrammatorDev\StripeCheckout\Product\Price;
-use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
-use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
+use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use Throwable;
 
 /** @internal Frozen initiating order line item; never re-resolves a product or retains Kirby Files. */
 final readonly class OrderLineItemSnapshot
 {
-    /** @param array<string, mixed> $data Canonical persistence projection, kept separate from typed access. */
+    /**
+     * @param list<string> $imageUrls
+     * @param list<SelectedOption> $options
+     * @param array<string, bool|int|string> $metadata
+     */
     private function __construct(
-        private array $data,
-        private Product $product,
+        private ProductRequest $request,
+        private ?string $variantId,
+        private string $name,
+        private ?string $description,
+        private array $imageUrls,
+        private ?string $sku,
+        private bool $requiresShipping,
+        private array $options,
+        private array $metadata,
+        private ?TaxCode $taxCode,
+        private ?string $stripePriceId,
         private Money $price,
         private Money $subtotal,
         private ?string $stripeProductId,
@@ -38,37 +49,24 @@ final readonly class OrderLineItemSnapshot
         $price = $lineItem->price();
         $subtotal = $lineItem->subtotal();
 
-        return self::fromArray([
-            'reference' => $lineItem->productReference(),
-            'quantity' => $lineItem->quantity(),
-            'variantId' => $lineItem->variantId(),
-            'name' => $lineItem->name(),
-            'description' => $lineItem->description(),
-            'images' => $lineItem->imageUrls(),
-            'sku' => $lineItem->sku(),
-            'requiresShipping' => $lineItem->requiresShipping(),
-            'options' => array_map(static fn(SelectedOption $option): array => [
-                'optionId' => $option->optionId(),
-                'optionName' => $option->optionName(),
-                'valueId' => $option->valueId(),
-                'valueName' => $option->valueName(),
-            ], $lineItem->options()),
-            'metadata' => $lineItem->metadata(),
-            'priceSource' => $lineItem->priceSource()->value,
-            'stripePriceId' => $lineItem->stripePriceId(),
-            'stripeProductId' => $lineItem->stripeProductId(),
-            // Freeze the effective local classification alongside the initiating price.
-            // Retrying an exact request must not re-read edited content.
-            'taxCode' => $lineItem->taxCode()?->id(),
-            'currency' => $price->getCurrency()->getCurrencyCode(),
-            'price' => (string) $price->getAmount(),
-            'subtotal' => (string) $subtotal->getAmount(),
-            // Preserve provider units alongside decimal amounts: Stripe's exponent is not necessarily the currency's ISO/Brick minor-unit exponent.
-            'providerAmounts' => [
-                'price' => $registry->fromMoney($price)->minorAmount(),
-                'subtotal' => $registry->fromMoney($subtotal)->minorAmount(),
-            ],
-        ]);
+        return new self(
+            request: $lineItem->productRequest(),
+            variantId: $lineItem->variantId(),
+            name: $lineItem->name(),
+            description: $lineItem->description(),
+            imageUrls: $lineItem->imageUrls(),
+            sku: $lineItem->sku(),
+            requiresShipping: $lineItem->requiresShipping(),
+            options: $lineItem->options(),
+            metadata: $lineItem->metadata(),
+            taxCode: $lineItem->taxCode(),
+            stripePriceId: $lineItem->stripePriceId(),
+            price: $price,
+            subtotal: $subtotal,
+            stripeProductId: $lineItem->stripeProductId(),
+            providerPriceAmount: $registry->fromMoney($price)->minorAmount(),
+            providerSubtotalAmount: $registry->fromMoney($subtotal)->minorAmount(),
+        );
     }
 
     /** @param array<string, mixed> $data */
@@ -110,73 +108,57 @@ final readonly class OrderLineItemSnapshot
 
             $registry = new StripeCurrencyRegistry();
             $currency = OrderData::text($data['currency']);
-            $price = $registry->toMoney($registry->fromDecimal(OrderData::text($data['price']), $currency));
+            $providerPrice = $registry->fromDecimal(OrderData::text($data['price']), $currency);
+            $price = $registry->toMoney($providerPrice);
             $request = new ProductRequest(OrderData::text($data['reference']), OrderData::integer($data['quantity']), $selection);
-            // Rebuild price identity from saved evidence; even Stripe-priced lines retain their frozen amounts without a catalogue lookup.
-            $priceDefinition = match ($data['priceSource']) {
-                PriceSource::Kirby->value => new Price($price),
-                PriceSource::Stripe->value => new StripePriceReference(OrderData::string($data['stripePriceId'])),
+            $variantId = $data['variantId'] === null ? null : ProductData::identifier($data['variantId']);
+            $stripePriceId = match ($data['priceSource']) {
+                PriceSource::Kirby->value => null,
+                PriceSource::Stripe->value => OrderData::nonEmptyString($data['stripePriceId']),
                 default => throw new OrderDataException(),
             };
 
-            if ($data['priceSource'] === PriceSource::Kirby->value && ($data['stripePriceId'] !== null || $data['stripeProductId'] !== null)) {
+            if ($stripePriceId === null && ($data['stripePriceId'] !== null || $data['stripeProductId'] !== null)) {
                 throw new OrderDataException();
             }
 
-            $stripeProductId = $data['stripeProductId'] === null ? null : OrderData::nonEmptyString($data['stripeProductId']);
-
-            // Stripe-priced items use the provider's product classification; local tax overrides belong only to Kirby-priced items.
-            if ($data['priceSource'] === PriceSource::Stripe->value && $data['taxCode'] !== null) {
+            // Stripe owns classification on Stripe-priced lines. Stored local tax IDs need no live catalogue lookup.
+            if ($stripePriceId !== null && $data['taxCode'] !== null) {
                 throw new OrderDataException();
             }
 
-            // Reuse product invariants rather than maintain a second options/image/SKU validator.
-            // Stored tax IDs remain opaque here; catalogue membership is checked when preparing a new Checkout request, not on reads.
-            $product = new Product(
-                $request,
-                OrderData::text($data['name']),
-                OrderData::boolean($data['requiresShipping']),
-                $priceDefinition,
-                $options,
-                OrderData::nullableString($data['description']),
-                OrderData::list($data['images']),
-                OrderData::nullableString($data['sku']),
-                OrderData::map($data['metadata']),
-                OrderData::nullableString($data['variantId']),
-                taxCode: $data['taxCode'] === null ? null : new TaxCode(OrderData::string($data['taxCode'])),
-            );
             // Initiating subtotals exclude later provider discounts and taxes, so they must match the frozen unit price and quantity.
             $subtotal = $price->multipliedBy($request->quantity());
-            $providedSubtotal = $registry->toMoney($registry->fromDecimal(OrderData::text($data['subtotal']), $currency));
+            $providerSubtotal = $registry->fromDecimal(OrderData::text($data['subtotal']), $currency);
 
-            if ($subtotal->isEqualTo($providedSubtotal) === false) {
+            if ($subtotal->isEqualTo($registry->toMoney($providerSubtotal)) === false) {
                 throw new OrderDataException();
             }
 
-            $providerPriceAmount = $registry->fromMoney($price)->minorAmount();
-            $providerSubtotalAmount = $registry->fromMoney($subtotal)->minorAmount();
-
             if ($data['providerAmounts'] !== [
-                'price' => $providerPriceAmount,
-                'subtotal' => $providerSubtotalAmount,
+                'price' => $providerPrice->minorAmount(),
+                'subtotal' => $providerSubtotal->minorAmount(),
             ]) {
                 throw new OrderDataException();
             }
 
-            $data['price'] = (string) $price->getAmount();
-            $data['subtotal'] = (string) $subtotal->getAmount();
-            $data['description'] = $product->description();
-            $data['sku'] = $product->sku();
-
-            // This rebuilt Product contains no Kirby File handle, so typed access cannot retain live content.
             return new self(
-                data: $data,
-                product: $product,
+                request: $request,
+                variantId: $variantId,
+                name: ProductData::name($data['name']),
+                description: ProductData::optionalString($data['description']),
+                imageUrls: ProductData::imageUrls(OrderData::list($data['images'])),
+                sku: ProductData::optionalString($data['sku'], 500),
+                requiresShipping: OrderData::boolean($data['requiresShipping']),
+                options: ProductData::selectedOptions($request, $variantId, $options),
+                metadata: ProductData::metadata(OrderData::map($data['metadata'])),
+                taxCode: $data['taxCode'] === null ? null : new TaxCode(OrderData::string($data['taxCode'])),
+                stripePriceId: $stripePriceId,
                 price: $price,
                 subtotal: $subtotal,
-                stripeProductId: $stripeProductId,
-                providerPriceAmount: $providerPriceAmount,
-                providerSubtotalAmount: $providerSubtotalAmount,
+                stripeProductId: $data['stripeProductId'] === null ? null : OrderData::nonEmptyString($data['stripeProductId']),
+                providerPriceAmount: $providerPrice->minorAmount(),
+                providerSubtotalAmount: $providerSubtotal->minorAmount(),
             );
         } catch (Throwable) {
             throw new OrderDataException();
@@ -185,67 +167,65 @@ final readonly class OrderLineItemSnapshot
 
     public function productReference(): string
     {
-        return $this->product->request()->reference();
+        return $this->request->reference();
     }
 
     public function quantity(): int
     {
-        return $this->product->request()->quantity();
+        return $this->request->quantity();
     }
 
     public function variantId(): ?string
     {
-        return $this->product->variantId();
+        return $this->variantId;
     }
 
     public function name(): string
     {
-        return $this->product->name();
+        return $this->name;
     }
 
     public function description(): ?string
     {
-        return $this->product->description();
+        return $this->description;
     }
 
     /** @return list<string> */
     public function imageUrls(): array
     {
-        return $this->product->imageUrls();
+        return $this->imageUrls;
     }
 
     public function sku(): ?string
     {
-        return $this->product->sku();
+        return $this->sku;
     }
 
     public function requiresShipping(): bool
     {
-        return $this->product->requiresShipping();
+        return $this->requiresShipping;
     }
 
     /** @return list<SelectedOption> */
     public function options(): array
     {
-        return $this->product->selectedOptions();
+        return $this->options;
     }
 
     /** @return array<string, bool|int|string> */
     public function metadata(): array
     {
-        return $this->product->metadata();
+        return $this->metadata;
     }
 
     public function priceSource(): PriceSource
     {
-        return $this->product->priceSource();
+        return $this->stripePriceId === null ? PriceSource::Kirby : PriceSource::Stripe;
     }
 
     public function stripePriceId(): ?string
     {
-        $price = $this->product->price();
-
-        return $price instanceof StripePriceReference ? $price->priceId() : null;
+        return $this->stripePriceId;
     }
 
     public function stripeProductId(): ?string
@@ -255,7 +235,7 @@ final readonly class OrderLineItemSnapshot
 
     public function taxCode(): ?TaxCode
     {
-        return $this->product->taxCode();
+        return $this->taxCode;
     }
 
     public function currency(): string
@@ -287,6 +267,34 @@ final readonly class OrderLineItemSnapshot
     /** @return array<string, mixed> */
     public function toArray(): array
     {
-        return $this->data;
+        // Keep the canonical key order used by OrderData::map() and existing order fingerprints.
+        return [
+            'currency' => $this->currency(),
+            'description' => $this->description,
+            'images' => $this->imageUrls,
+            'metadata' => $this->metadata,
+            'name' => $this->name,
+            'options' => array_map(static fn(SelectedOption $option): array => [
+                'optionId' => $option->optionId(),
+                'optionName' => $option->optionName(),
+                'valueId' => $option->valueId(),
+                'valueName' => $option->valueName(),
+            ], $this->options),
+            'price' => (string) $this->price->getAmount(),
+            'priceSource' => $this->priceSource()->value,
+            'providerAmounts' => [
+                'price' => $this->providerPriceAmount,
+                'subtotal' => $this->providerSubtotalAmount,
+            ],
+            'quantity' => $this->quantity(),
+            'reference' => $this->productReference(),
+            'requiresShipping' => $this->requiresShipping,
+            'sku' => $this->sku,
+            'stripePriceId' => $this->stripePriceId,
+            'stripeProductId' => $this->stripeProductId,
+            'subtotal' => (string) $this->subtotal->getAmount(),
+            'taxCode' => $this->taxCode?->id(),
+            'variantId' => $this->variantId,
+        ];
     }
 }

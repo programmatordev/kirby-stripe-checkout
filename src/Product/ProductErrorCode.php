@@ -33,6 +33,8 @@ final class ProductErrorCode
 
     public const PRICE_SOURCE_MISMATCH = 'product.price_source_mismatch';
 
+    public const PURCHASE_HOOK_FAILED = 'product.purchase_hook_failed';
+
     public const REQUEST_INVALID = 'product.request_invalid';
 
     public const RESOLUTION_UNAVAILABLE = 'product.resolution_unavailable';

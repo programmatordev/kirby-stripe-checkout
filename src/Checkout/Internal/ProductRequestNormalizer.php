@@ -12,31 +12,47 @@ use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 
 /**
  * Shares reference normalization and checked merging between cart and buy-now input.
- * Cart mutations expose canonical requests for session storage;
- * direct input retains Products for the current Checkout operation.
+ * Cart mutations check the resulting quantity before saving the canonical request.
+ * Direct Checkout runs purchase hooks once all aliases have been merged.
  *
- * @internal The callback is the guarded product-resolution boundary for the operation.
+ * @internal
  */
 final class ProductRequestNormalizer
 {
     public const MAX_ENTRIES = 100;
 
-    /** @param Closure(ProductRequest): Product $resolveProduct */
-    public function __construct(private readonly Closure $resolveProduct) {}
+    /**
+     * @param Closure(ProductRequest): Product $resolveProduct
+     * @param null|Closure(Product): void $acceptCartPurchase
+     */
+    public function __construct(
+        private readonly Closure $resolveProduct,
+        private readonly ?Closure $acceptCartPurchase = null,
+    ) {}
 
-    public function normalize(ProductRequest $request): ProductRequest
+    public function resolveProduct(ProductRequest $request): Product
     {
-        return ($this->resolveProduct)($request)->request();
+        return ($this->resolveProduct)($request);
+    }
+
+    public function acceptCartRequest(Product $product): ProductRequest
+    {
+        // Only the final quantity is a purchase. An incoming alias may still merge into another line.
+        if ($this->acceptCartPurchase !== null) {
+            ($this->acceptCartPurchase)($product);
+        }
+
+        return $product->request();
     }
 
     public function merge(ProductRequest $existing, ProductRequest $incoming): ProductRequest
     {
-        return $this->resolveMergedProduct($existing, $incoming)->request();
+        return $this->acceptCartRequest($this->resolveMergedProduct($existing, $incoming));
     }
 
     public function withQuantity(ProductRequest $existing, int $quantity): ProductRequest
     {
-        return $this->resolveWithQuantity($existing, $quantity)->request();
+        return $this->acceptCartRequest($this->resolveWithQuantity($existing, $quantity));
     }
 
     /** @return non-empty-list<Product> */
@@ -59,7 +75,7 @@ final class ProductRequestNormalizer
                 ? $request->quantity()
                 : ProductRequestData::addQuantities($totalQuantity, $request->quantity());
             // Resolve each submitted locator before comparison so aliases can merge into the same product/options.
-            $product = ($this->resolveProduct)($request);
+            $product = $this->resolveProduct($request);
 
             foreach ($products as $index => $existing) {
                 if (ProductRequestData::sameItem($existing->request(), $product->request())) {
@@ -91,7 +107,7 @@ final class ProductRequestNormalizer
 
     private function resolveWithQuantity(ProductRequest $existing, int $quantity): Product
     {
-        $product = ($this->resolveProduct)(new ProductRequest(
+        $product = $this->resolveProduct(new ProductRequest(
             $existing->reference(),
             $quantity,
             $existing->selectedOptions(),

@@ -60,21 +60,28 @@ final readonly class CheckoutLineItem
 
     private Money $subtotal;
 
-    public function __construct(Product $product, ?StripePrice $stripePrice = null)
-    {
+    public function __construct(
+        Product $product,
+        ?StripePrice $stripePrice = null,
+        Price|StripePriceReference|null $purchasePrice = null,
+    ) {
         $this->productRequest = $product->request();
-        $productPrice = $product->price();
+        $purchasePrice ??= $product->price();
+
+        if (($purchasePrice instanceof Price) !== ($product->priceSource() === PriceSource::Kirby)) {
+            throw new InvalidArgumentException('A purchase must retain the product price source.');
+        }
 
         if (
-            $productPrice instanceof StripePriceReference
-                ? $stripePrice === null || $stripePrice->priceId() !== $productPrice->priceId()
+            $purchasePrice instanceof StripePriceReference
+                ? $stripePrice === null || $stripePrice->priceId() !== $purchasePrice->priceId()
                 : $stripePrice !== null
         ) {
             throw new InvalidArgumentException('A checkout line item requires its matching resolved price source.');
         }
 
-        $this->price = $productPrice instanceof Price
-            ? $productPrice->price()
+        $this->price = $purchasePrice instanceof Price
+            ? $purchasePrice->price()
             : $stripePrice->price();
         $this->quantity = $product->request()->quantity();
         $this->subtotal = $this->price->multipliedBy($this->quantity);
@@ -100,7 +107,7 @@ final readonly class CheckoutLineItem
         $this->priceSource = $product->priceSource();
         $this->stripePriceId = $stripePrice?->priceId();
         $this->stripeProductId = $stripePrice?->productId();
-        $this->taxCode = $productPrice instanceof Price ? $product->taxCode() : null;
+        $this->taxCode = $purchasePrice instanceof Price ? $product->taxCode() : null;
     }
 
     public function productReference(): string

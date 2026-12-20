@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
+use Brick\Money\Money;
 use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
 use Kirby\Filesystem\F;
@@ -16,6 +17,7 @@ use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
+use ProgrammatorDev\StripeCheckout\Product\ProductVariant;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -148,6 +150,36 @@ final class ProductResolverTest extends KirbyTestCase
             'largeVariant001',
             $view->matchVariant(['sizeOption000001' => 'largeValue00001'])?->id(),
         );
+    }
+
+    public function testCartPriceHooksReceiveTheSelectedVariantAndKeepItsCataloguePrice(): void
+    {
+        $page = $this->createMultilingualShirt('Pequeno');
+        $this->kirby->setCurrentLanguage('pt');
+        $this->kirby->extend(['hooks' => [
+            self::PREFIX . '.purchase.price' => function (
+                Money $price,
+                Product $product,
+                ProductVariant $variant,
+                ProductResolutionContext $context,
+            ): Money {
+                if ($context->languageCode() === 'pt' && $product->name() === 'Camisola' && $variant->sku() === 'SHIRT-L') {
+                    return $price->minus(Money::of('4', 'EUR'));
+                }
+
+                return $price;
+            },
+        ]]);
+        $cart = $this->stripeCheckout()->cart();
+        $this->assertNotNull($cart);
+        $cart->add($page->id(), quantity: 2, options: ['sizeOption000001' => 'largeValue00001']);
+        $item = $cart->items()[0];
+        $this->assertSame('24.00', (string) $item->variant()?->price()?->getAmount());
+        $this->assertSame('20.00', (string) $item->price()?->getAmount());
+        $this->assertSame('40.00', (string) $item->subtotal()?->getAmount());
+        $this->assertSame('SHIRT-L', $item->sku());
+        $this->assertTrue($item->requiresShipping());
+        $this->assertSame('Grande', $item->options()[0]->valueName());
     }
 
     public function testExplicitlyTranslatedOptionsKeepDefaultLanguageVariants(): void

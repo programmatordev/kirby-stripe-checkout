@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
+use Brick\Money\Context\CustomContext;
 use Brick\Money\Money;
 use Kirby\Uuid\Uuid;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -112,6 +113,34 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->assertSame('48.00', (string) $line->subtotal()->getAmount());
     }
 
+    public function testExactPurchasePricesWithDifferentScalesCanBeCombinedAndFrozen(): void
+    {
+        $this->restart([]);
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => function (Money $price, ProductRequest $request): Money {
+                return $request->reference() === 'digital'
+                    ? Money::of('8.000', 'EUR', new CustomContext(scale: 3))
+                    : $price;
+            },
+        ]]);
+        $runtime = new RuntimeFactory($this->kirby);
+        $resolver = $runtime->checkoutResolver();
+        $checkout = $resolver->directCheckoutContext([
+            ['reference' => 'digital', 'quantity' => 3],
+            ['reference' => 'shirt'],
+        ]);
+        $preparation = $runtime->checkoutPreparationFactory()->create(
+            uuid: Uuid::generate(),
+            checkout: $checkout,
+            shipping: $resolver->shippingContext('PT'),
+        );
+        $order = $preparation->order();
+
+        $this->assertSame('8.00', (string) $order->lineItems()[0]->price()->getAmount());
+        $this->assertSame('40.00', (string) $order->subtotal()->getAmount());
+        $this->assertTrue($preparation->shipping()?->matches($order));
+    }
+
     public function testStripeLineIsRetrievedOnceThenReusedWithoutReplacingLocalDescriptions(): void
     {
         $this->restart([
@@ -121,11 +150,19 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
                 request: $request,
                 name: 'Local name',
                 requiresShipping: true,
-                price: new StripePriceReference('price_preparation'),
+                price: new StripePriceReference('price_standard'),
                 description: 'Local description',
                 imageUrls: ['https://example.test/local.jpg'],
             )],
         ]);
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => function (
+                StripePriceReference $price,
+                ProductRequest $request,
+            ): StripePriceReference {
+                return $request->quantity() >= 2 ? new StripePriceReference('price_preparation') : $price;
+            },
+        ]]);
         $client = $this->createMock(ClientInterface::class);
         // One call per resolution operation, not another for quote/snapshot creation.
         $client->expects($this->exactly(2))->method('request')->willReturn([
@@ -163,7 +200,10 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         foreach ($operations as $operation) {
             $runtime = new RuntimeFactory($this->kirby);
             $resolver = $runtime->checkoutResolver();
-            $checkout = $resolver->directCheckoutContext([['reference' => 'shirt', 'quantity' => 2]]);
+            $checkout = $resolver->directCheckoutContext([
+                ['reference' => 'shirt'],
+                ['reference' => 'shirt'],
+            ]);
             $preparation = $runtime->checkoutPreparationFactory()->create(
                 uuid: Uuid::generate(),
                 checkout: $checkout,
@@ -191,8 +231,8 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         ]);
         $runtime = new RuntimeFactory($this->kirby);
         $resolver = $runtime->checkoutResolver();
-        $product = $resolver->resolveProduct(new ProductRequest('digital'));
-        $checkout = $resolver->checkoutContext([$resolver->checkoutLineItem($product)], CheckoutSource::Cart);
+        $purchaseItem = $resolver->resolveCartPurchase(new ProductRequest('digital'));
+        $checkout = $resolver->checkoutContext([$resolver->checkoutLineItem($purchaseItem)], CheckoutSource::Cart);
         $preparation = $runtime->checkoutPreparationFactory()->create(
             uuid: Uuid::generate(),
             checkout: $checkout,

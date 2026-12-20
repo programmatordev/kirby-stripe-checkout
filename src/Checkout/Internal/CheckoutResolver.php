@@ -15,9 +15,11 @@ use ProgrammatorDev\StripeCheckout\Configuration\Settings;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\ShippingCountryOptions;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
+use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Internal\GuardedProductResolver;
 use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
 use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
@@ -35,6 +37,8 @@ use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 final class CheckoutResolver
 {
     private ?ProductResolutionContext $context = null;
+
+    private ?PurchaseItem $acceptedPurchaseItem = null;
 
     /** @var array<string, StripePrice>|null */
     private ?array $stripePrices;
@@ -95,36 +99,54 @@ final class CheckoutResolver
         $lineItems = [];
 
         foreach ($products as $product) {
-            $lineItems[] = $this->checkoutLineItem($product);
+            $lineItems[] = $this->checkoutLineItem(PurchaseItem::resolve($product, $this->productContext()));
         }
 
         return $this->checkoutContext($lineItems, CheckoutSource::Direct);
     }
 
-    /** Resolves the price once and retains its provider references with the line. */
-    public function checkoutLineItem(Product $product): CheckoutLineItem
+    public function checkoutLineItem(PurchaseItem $purchaseItem): CheckoutLineItem
     {
-        $productPrice = $product->price();
-        $stripePrice = $productPrice instanceof StripePriceReference
-            ? $this->resolveStripePrice($productPrice)
+        $stripePrice = $purchaseItem->price instanceof StripePriceReference
+            ? $this->resolveStripePrice($purchaseItem->price)
             : null;
 
-        return new CheckoutLineItem($product, $stripePrice);
+        return new CheckoutLineItem(
+            product: $purchaseItem->product,
+            stripePrice: $stripePrice,
+            purchasePrice: $purchaseItem->price,
+        );
     }
 
-    /** Mutation eligibility uses the same fresh pricing boundary as presentation. */
-    public function cartProduct(ProductRequest $request): Product
+    public function acceptCartPurchase(Product $product): void
     {
-        $product = $this->resolveProduct($request);
-        $productPrice = $product->price();
+        $purchaseItem = PurchaseItem::resolve($product, $this->productContext());
 
-        if ($productPrice instanceof StripePriceReference) {
-            // Selection writes check eligibility, not presentation totals.
-            // A cart must remain editable even when its resolved subtotal is unavailable.
-            $this->resolveStripePrice($productPrice);
+        if ($purchaseItem->price instanceof StripePriceReference) {
+            $this->resolveStripePrice($purchaseItem->price);
         }
 
-        return $product;
+        // One mutation changes at most one selection. Its response reuses the accepted price.
+        // A fresh resolver runs the hooks again when the customer submits Checkout.
+        $this->acceptedPurchaseItem = $purchaseItem;
+    }
+
+    public function resolveCartPurchase(ProductRequest $request): PurchaseItem
+    {
+        $acceptedPurchaseItem = $this->acceptedPurchaseItem;
+
+        if ($acceptedPurchaseItem !== null && $acceptedPurchaseItem->matches($request)) {
+            return $acceptedPurchaseItem;
+        }
+
+        $product = $this->resolveProduct($request);
+
+        // A stored Cart selection must never silently become another product.
+        if (ProductRequestData::sameItem($request, $product->request()) === false) {
+            throw new InvalidProductException(ProductErrorCode::RESOLVER_CHANGED_REQUEST);
+        }
+
+        return PurchaseItem::resolve($product, $this->productContext());
     }
 
     /**
