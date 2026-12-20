@@ -98,14 +98,16 @@ final class OrderPageStoreTest extends KirbyTestCase
     public function testCreatesAndQueriesNativeDraftPages(): void
     {
         $page = $this->createOrder();
+        $uuid = $page->uuid();
+        $this->assertNotNull($uuid);
         $api = new StripeCheckout($this->kirby);
         $this->assertTrue($page->isDraft());
-        $this->assertSame($page->uuid()->id(), $page->slug());
+        $this->assertSame($uuid->id(), $page->slug());
         $this->assertSame('ORD-' . strtoupper($page->slug()), $this->value($page, 'orderNumber'));
         $this->assertSame('creating', $this->value($page, 'checkoutStatus'));
         $this->assertSame('32.00', $this->value($page, 'subtotal'));
         $this->assertCount(1, $api->orders()->filterBy('paymentStatus', 'unpaid'));
-        $this->assertSame($page->id(), $api->order($page->uuid()->toString())?->id());
+        $this->assertSame($page->id(), $api->order($uuid->toString())?->id());
         $this->assertNull($api->order($page->id()));
         $this->assertNull($api->order($page->slug()));
         $this->assertNull($api->order('page://missing'));
@@ -145,6 +147,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     public function testPanelProjectionExposesNestedOrderFactsWithoutChangingContent(): void
     {
         $page = $this->createOrder(createdAt: new DateTimeImmutable('2026-01-01T12:00:00Z'));
+        $pageUuid = self::uuidString($page);
         $storedDeliveries = OrderData::list(
             (new OrderPageStore($this->kirby))->data($page)['lifecycleDeliveries'] ?? null,
         );
@@ -184,7 +187,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->assertSame('Stripe-hosted page', $values[$uiModeHandle] ?? null);
             $request = $values[$requestHandle] ?? null;
             $this->assertIsArray($request);
-            $this->assertContains(['path' => 'client_reference_id', 'value' => $page->uuid()->toString()], $request);
+            $this->assertContains(['path' => 'client_reference_id', 'value' => $pageUuid], $request);
             $this->assertContains(['path' => 'mode', 'value' => 'payment'], $request);
             $orderItems = $values[$orderItemsHandle] ?? null;
             $this->assertIsArray($orderItems);
@@ -212,7 +215,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->assertIsArray($delivery);
             $this->assertSame('order.created', $delivery['type'] ?? null);
             $this->assertNotEmpty($delivery['deliveryid'] ?? null);
-            $this->assertSame($page->uuid()->toString(), $delivery['pageuuid'] ?? null);
+            $this->assertSame($pageUuid, $delivery['pageuuid'] ?? null);
             $this->assertSame('01 Jan 2026 12:00:00', $delivery['occurredat'] ?? null);
             $this->assertSame($expectedDeliveryCreatedAt, $delivery['createdat'] ?? null);
             $this->assertSame($expectedDeliveryExpiresAt, $delivery['expiresat'] ?? null);
@@ -322,7 +325,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     public function testPanelDoesNotPresentOpenSessionLinesAsACompletedPurchase(): void
     {
         $page = $this->createOrder(createdAt: new DateTimeImmutable('2026-01-01T12:00:00Z'));
-        $page = (new OrderPageStore($this->kirby))->update($page->uuid()->toString(), static fn(array $data): array => [
+        $page = (new OrderPageStore($this->kirby))->update(self::uuidString($page), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_open',
@@ -385,7 +388,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             requiresShipping: true,
             shippingCountry: 'PT',
         );
-        $page = $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $page = $store->update(self::uuidString($page), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'complete',
             'paymentStatus' => 'paid',
@@ -571,7 +574,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->kirby = $this->environment->app();
         $user = $this->kirby->user('member');
         $this->assertNotNull($user);
-        $userUuid = $user->uuid()->toString();
+        $userUuid = self::uuidString($user);
         $page = $this->createOrder(userUuid: $userUuid);
         $values = $page->panel()->versions()['latest'] ?? null;
         $this->assertIsArray($values);
@@ -611,7 +614,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $syncProps['title'] ?? null,
         );
 
-        $updated = (new OrderPageStore($this->kirby))->update($page->uuid()->toString(), static fn(array $data): array => [
+        $updated = (new OrderPageStore($this->kirby))->update(self::uuidString($page), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_test_dashboard/reference',
@@ -645,7 +648,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             createdAt: new DateTimeImmutable('2026-01-02T12:00:00Z'),
             credentialMode: CredentialMode::Live,
         );
-        $livePage = (new OrderPageStore($this->kirby))->update($livePage->uuid()->toString(), static fn(array $data): array => [
+        $livePage = (new OrderPageStore($this->kirby))->update(self::uuidString($livePage), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_live_dashboard',
@@ -688,30 +691,34 @@ final class OrderPageStoreTest extends KirbyTestCase
             'id' => 'buyer-two',
             'email' => 'two@example.test',
         ]);
-        $owned = $this->createOrder($first->uuid()->toString());
-        $other = $this->createOrder($second->uuid()->toString());
+        $firstUserUuid = self::uuidString($first);
+        $secondUserUuid = self::uuidString($second);
+        $owned = $this->createOrder($firstUserUuid);
+        $ownedPageUuid = self::uuidString($owned);
+        $other = $this->createOrder($secondUserUuid);
         $this->createOrder();
-        $invalid = $this->createOrder($first->uuid()->toString());
+        $invalid = $this->createOrder($firstUserUuid);
         $invalid->version('latest')->update(['subtotal' => 'invalid'], 'default');
 
-        $translated = $this->createOrder($first->uuid()->toString());
+        $translated = $this->createOrder($firstUserUuid);
         // Simulate imported content that bypassed the native protection of the owner field.
         F::write($translated->version('latest')->contentFile('pt'), \Kirby\Data\Txt::encode([
-            'userUuid' => $second->uuid()->toString(),
+            'userUuid' => $secondUserUuid,
         ]));
 
         $api = new StripeCheckout($this->kirby);
         $this->assertSame([$owned->id()], $api->ordersFor($first)->keys());
         $this->assertSame([$other->id()], $api->ordersFor($second)->keys());
-        $this->assertNull($api->orderFor($second, $owned->uuid()->toString()));
-        $this->assertSame($owned->id(), $api->orderFor($first, $owned->uuid()->toString())?->id());
+        $this->assertNull($api->orderFor($second, $ownedPageUuid));
+        $this->assertSame($owned->id(), $api->orderFor($first, $ownedPageUuid)?->id());
     }
 
     public function testCanonicalWritesPreserveCustomFieldsAndRejectRegressions(): void
     {
         $page = $this->createOrder()->update(['internalNote' => 'Keep me']);
+        $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
-        $opened = $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $opened = $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_test',
@@ -721,7 +728,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('Keep me', $this->value($opened, 'internalNote'));
         $this->assertSame('open', $this->value($opened, 'checkoutStatus'));
         $this->expectException(OrderDataException::class);
-        $store->update($opened->uuid()->toString(), static function (array $data): array {
+        $store->update($pageUuid, static function (array $data): array {
             $data['checkoutStatus'] = 'creating';
             unset($data['stripeCheckoutSessionId'], $data['stripeShippingRateIds'], $data['checkoutOpenedAt']);
 
@@ -732,6 +739,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     public function testPersistsAndRehydratesCollectionAndDiscountSnapshots(): void
     {
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $panel = $page->panel();
         $this->assertInstanceOf(OrderPagePanel::class, $panel);
         $reports = $panel->statusReports();
@@ -746,7 +754,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('passive', $reports[3]['theme']);
 
         $store = new OrderPageStore($this->kirby);
-        $updated = $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $updated = $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'complete',
             'paymentStatus' => 'paid',
@@ -927,7 +935,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('positive', $reports[1]['theme']);
 
         $this->expectException(OrderDataException::class);
-        $store->update($updated->uuid()->toString(), static fn(array $data): array => [
+        $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'taxTotal' => '1.00',
         ]);
@@ -937,6 +945,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     {
         $createdAt = new DateTimeImmutable('2026-01-01T12:00:00Z');
         $page = $this->createOrder(createdAt: $createdAt);
+        $pageUuid = self::uuidString($page);
         $amount = Money::of('32.00', 'EUR');
         $payment = Payment::fromSnapshot(new PaymentSnapshot(
             amount: $amount,
@@ -956,7 +965,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             failureMessage: 'The card was declined.',
         ), PaymentStatus::Failed, 'EUR');
         $store = new OrderPageStore($this->kirby);
-        $page = $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $page = $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'complete',
             'paymentStatus' => 'failed',
@@ -995,7 +1004,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $paymentData = $payment->toArray();
         $paymentData['failureMessage'] = null;
         $paymentWithoutMessage = Payment::fromArray($paymentData);
-        $page = $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $page = $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'payment' => $paymentWithoutMessage->toArray(),
         ]);
@@ -1083,7 +1092,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         ], $paymentIntentId);
         $disputes = DisputeCollection::fromSnapshots([$dispute, $unchallengeableDispute], $paymentIntentId, $amount)
             ->observed(null, $createdAt);
-        $page = (new OrderPageStore($this->kirby))->update($page->uuid()->toString(), static fn(array $data): array => [
+        $page = (new OrderPageStore($this->kirby))->update(self::uuidString($page), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'complete',
             'paymentStatus' => 'paid',
@@ -1205,7 +1214,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     public function testStaleOrderPageDoesNotOverwriteCanonicalUpdates(): void
     {
         $old = $this->createOrder();
-        (new OrderPageStore($this->kirby))->update($old->uuid()->toString(), static fn(array $data): array => [
+        (new OrderPageStore($this->kirby))->update(self::uuidString($old), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_test',
@@ -1381,6 +1390,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->kirby = $this->environment->app();
         $this->kirby->setCurrentLanguage('pt');
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $this->assertSame('pt', $this->value($page, 'languageCode'));
         $this->assertSame('New order', $this->value($page, 'note'));
         $this->assertNull($this->value($page, 'stripeCheckoutSessionId'));
@@ -1392,7 +1402,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertArrayNotHasKey('paymentstatus', $page->version('latest')->read('pt'));
         $this->assertArrayHasKey('note', $page->blueprint()->fields());
 
-        $page = (new OrderPageStore($this->kirby))->update($page->uuid()->toString(), static fn(array $data): array => [
+        $page = (new OrderPageStore($this->kirby))->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'creation_uncertain',
             'creationUncertainAt' => $data['createdAt'],
@@ -1406,7 +1416,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             'note' => 'Português',
             'paymentstatus' => 'paid',
         ]));
-        $this->assertNull((new StripeCheckout($this->kirby))->order($page->uuid()->toString()));
+        $this->assertNull((new StripeCheckout($this->kirby))->order($pageUuid));
     }
 
     public function testFormatterAndCustomFieldsFilterRunBeforeCreationWithoutImpersonation(): void
@@ -1490,7 +1500,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     {
         $broken = $this->createOrder();
         $valid = $this->createOrder();
-        $uuid = $broken->uuid()->toString();
+        $uuid = self::uuidString($broken);
         $broken->version('latest')->update(['subtotal' => 'incorrect'], 'default');
         $api = new StripeCheckout($this->kirby);
         $this->assertCount(1, $api->orders());
@@ -1621,7 +1631,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     public function testConcurrentCanonicalWritesReloadAfterTheFirstCommit(): void
     {
         $page = $this->createOrder();
-        $uuid = $page->uuid()->toString();
+        $uuid = self::uuidString($page);
         $process = proc_open([PHP_BINARY, dirname(__DIR__) . '/Support/Order/concurrent-update.php'], [
             ['pipe', 'r'],
             ['pipe', 'w'],
@@ -1711,7 +1721,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $store = new OrderPageStore($this->kirby);
         $input = [...Form::for($page)->toFormValues(), 'note' => 'Pending note'];
         Changes::save($page, $input);
-        $updated = $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $updated = $store->update(self::uuidString($page), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_test',
@@ -1774,7 +1784,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
         $page = $this->createOrder(createdAt: new DateTimeImmutable('2025-01-01T00:00:00Z'));
-        $uuid = $page->uuid()->toString();
+        $uuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
         $cache = $this->kirby->cache('pages');
         $cache->set('order-summary', 'creating');
@@ -1862,8 +1872,10 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->environment = KirbyTestEnvironment::start(options: ['content.uuid' => 'uuid-v4']);
         $this->kirby = $this->environment->app();
         $page = $this->createOrder();
-        $this->assertMatchesRegularExpression('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $page->uuid()->id());
-        $this->assertSame($page->uuid()->id(), $page->slug());
+        $uuid = $page->uuid();
+        $this->assertNotNull($uuid);
+        $this->assertMatchesRegularExpression('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $uuid->id());
+        $this->assertSame($uuid->id(), $page->slug());
     }
 
     public function testDisabledUuidsReportUnavailableUserQueries(): void
@@ -1880,7 +1892,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     {
         $page = $this->createOrder();
         $store = new OrderPageStore($this->kirby);
-        $uuid = $page->uuid()->toString();
+        $uuid = self::uuidString($page);
 
         try {
             $store->update($uuid, static fn(array $data): array => $store->data($store->update($uuid, static fn(array $data): array => $data)));
@@ -1898,7 +1910,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $earlier = '2025-01-01T00:00:00Z';
         $page = $this->createOrder(createdAt: new DateTimeImmutable($earlier));
         $now = OrderData::timestamp(new DateTimeImmutable());
-        $updated = (new OrderPageStore($this->kirby))->update($page->uuid()->toString(), static fn(array $data): array => [
+        $updated = (new OrderPageStore($this->kirby))->update(self::uuidString($page), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_test',
@@ -1937,7 +1949,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->kirby = $this->environment->app();
         $page = $this->createOrder();
         $page->update(['note' => 'Updated']);
-        (new OrderPageStore($this->kirby))->update($page->uuid()->toString(), static fn(array $data): array => [
+        (new OrderPageStore($this->kirby))->update(self::uuidString($page), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'creation_uncertain',
             'creationUncertainAt' => $data['createdAt'],
@@ -1948,6 +1960,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     public function testMissingCanonicalContentCannotBeRecreatedByAnUpdate(): void
     {
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $file = $page->root() . '/stripe-checkout-order.txt';
         F::remove($file);
 
@@ -1956,7 +1969,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             $this->fail('Expected unavailable canonical content.');
         } catch (OrderStorageException) {
             $this->assertFileDoesNotExist($file);
-            $this->assertNull((new StripeCheckout($this->kirby))->order($page->uuid()->toString()));
+            $this->assertNull((new StripeCheckout($this->kirby))->order($pageUuid));
         }
     }
 

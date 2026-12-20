@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Support;
 
 use Kirby\Cms\App;
 use Kirby\Session\Sessions;
+use Kirby\Uuid\Identifiable;
 use PHPUnit\Framework\TestCase;
 
 abstract class KirbyTestCase extends TestCase
@@ -29,6 +30,11 @@ abstract class KirbyTestCase extends TestCase
         }
 
         parent::tearDown();
+    }
+
+    protected static function uuidString(Identifiable $model): string
+    {
+        return $model->uuid()?->toString() ?? self::fail('Expected the test model to have a Kirby UUID.');
     }
 
     protected function manualSessions(): Sessions

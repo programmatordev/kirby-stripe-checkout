@@ -38,7 +38,7 @@ final class OrderIdentityTest extends TestCase
                 Uuid::$generator = static fn(int $length): string => 'custom-order-identity';
             }
 
-            // A regular disposable Page proves the native boundary without adding plugin order storage or relying on its future Page model.
+            // Use a regular Page to compare order identities with Kirby independently of order storage.
             $page = $environment->app()->site()->createChild([
                 'slug' => 'identity-fixture',
                 'template' => 'default',
@@ -47,6 +47,7 @@ final class OrderIdentityTest extends TestCase
                 ],
             ]);
             $nativeUuid = $page->uuid();
+            $this->assertNotNull($nativeUuid);
             $id = $nativeUuid->id();
             $reference = $nativeUuid->toString();
             $attemptToken = AttemptToken::generate(

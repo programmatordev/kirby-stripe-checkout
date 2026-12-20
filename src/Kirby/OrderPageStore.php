@@ -157,12 +157,14 @@ final class OrderPageStore
 
     private function dispatchCreated(OrderPage $page): OrderPage
     {
-        $deliveries = OrderData::list($this->data($page)['lifecycleDeliveries']);
-        // Creation writes and verifies one initial event.
-        // Restore its saved ID rather than generating a different identity for the first delivery.
-        $entry = OrderData::map($deliveries[0]);
-        $event = HookDeliveryLedger::restoreEvent(OrderData::map($entry['event']));
-        (new OrderHookDispatcher($this->kirby))->dispatch($page->uuid()->toString(), $event->deliveryId());
+        /** @var list<array<string, mixed>> $deliveries */
+        $deliveries = $this->data($page)['lifecycleDeliveries'];
+        // Creation saves one event. The ledger has already matched its Page UUID to this order.
+        $eventData = OrderData::map($deliveries[0]['event']);
+        (new OrderHookDispatcher($this->kirby))->dispatch(
+            uuid: OrderData::string($eventData['pageUuid']),
+            deliveryId: OrderData::string($eventData['deliveryId']),
+        );
 
         // Listeners may update custom fields; return the post-hook Page rather than the model read before dispatch and outcome persistence.
         return $this->requirePage($page->id());
@@ -325,11 +327,9 @@ final class OrderPageStore
 
     private function userUuid(User $user): string
     {
-        if (Uuids::enabled() === false) {
-            throw new OrderQueryException(PersistenceErrorCode::USER_UUID_UNAVAILABLE);
-        }
+        $userUuid = $user->uuid() ?? throw new OrderQueryException(PersistenceErrorCode::USER_UUID_UNAVAILABLE);
 
-        return OrderData::uuid($user->uuid()->toString(), 'user');
+        return OrderData::uuid($userUuid->toString(), 'user');
     }
 
     public function requirePage(string $pageId): OrderPage

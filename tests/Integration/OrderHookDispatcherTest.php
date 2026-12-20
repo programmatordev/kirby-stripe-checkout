@@ -62,6 +62,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             },
         ]);
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
         $originalDelivery = $this->entries($page)[0];
         $originalDeadline = OrderData::date($originalDelivery['expiresAt']);
@@ -71,7 +72,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             'programmatordev.stripe-checkout.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 90,
         ]]);
         $page = $store->update(
-            uuid: $page->uuid()->toString(),
+            uuid: $pageUuid,
             reduce: static fn(array $data): array => [
                 ...$data,
                 'checkoutStatus' => 'open',
@@ -94,9 +95,9 @@ final class OrderHookDispatcherTest extends KirbyTestCase
 
         $deliveryId = OrderData::string(OrderData::map($originalDelivery['event'])['deliveryId']);
         $dispatcher = new OrderHookDispatcher($this->kirby);
-        $dispatcher->dispatch(uuid: $page->uuid()->toString(), deliveryId: $deliveryId, attemptedAt: $originalDeadline->modify('-1 second'));
-        $dispatcher->dispatch(uuid: $page->uuid()->toString(), deliveryId: $deliveryId, attemptedAt: $originalDeadline);
-        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($page->uuid()->toString(), $originalDeadline));
+        $dispatcher->dispatch(uuid: $pageUuid, deliveryId: $deliveryId, attemptedAt: $originalDeadline->modify('-1 second'));
+        $dispatcher->dispatch(uuid: $pageUuid, deliveryId: $deliveryId, attemptedAt: $originalDeadline);
+        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($pageUuid, $originalDeadline));
         $page = $store->requirePage($page->id());
         $afterCleanup = [];
 
@@ -124,19 +125,20 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             },
         ], options: ['cache' => ['pages' => ['active' => true]]]);
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
         $before = $store->data($page);
         $entry = $this->entries($page)[0];
         $cache = $this->kirby->cache('pages');
         $cache->set('order-summary', 'unchanged');
         $now = OrderData::date($entry['expiresAt']);
-        $this->assertSame(0, $store->pruneLifecycleDeliveryPayloads($page->uuid()->toString(), $now->modify('-1 second')));
+        $this->assertSame(0, $store->pruneLifecycleDeliveryPayloads($pageUuid, $now->modify('-1 second')));
         $page = $store->requirePage($page->id());
         $this->assertSame($before, $store->data($page));
         $this->assertSame('unchanged', $cache->get('order-summary'));
         $deliveryId = OrderData::string(OrderData::map($entry['event'])['deliveryId']);
-        (new OrderHookDispatcher($this->kirby))->dispatch($page->uuid()->toString(), $deliveryId);
-        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($page->uuid()->toString(), $now));
+        (new OrderHookDispatcher($this->kirby))->dispatch($pageUuid, $deliveryId);
+        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($pageUuid, $now));
         $page = $store->requirePage($page->id());
         $after = $store->data($page);
         $pruned = $this->entries($page)[0];
@@ -149,8 +151,8 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $this->assertSame($entry['expiresAt'], $pruned['expiresAt']);
         $this->assertStringNotContainsString('PRIVATE_SNAPSHOT_CANARY', OrderData::json($pruned));
         $deliveryId = OrderData::string(OrderData::map($pruned['event'])['deliveryId']);
-        (new OrderHookDispatcher($this->kirby))->dispatch($page->uuid()->toString(), $deliveryId);
-        $this->assertSame(0, $store->pruneLifecycleDeliveryPayloads($page->uuid()->toString(), $now->modify('+1 day')));
+        (new OrderHookDispatcher($this->kirby))->dispatch($pageUuid, $deliveryId);
+        $this->assertSame(0, $store->pruneLifecycleDeliveryPayloads($pageUuid, $now->modify('+1 day')));
         $page = $store->requirePage($page->id());
         $this->assertSame($pruned, $this->entries($page)[0]);
         $this->assertSame(1, $calls);
@@ -166,13 +168,14 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             },
         ]);
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
         $before = $this->entries($page)[0];
         $deadline = OrderData::date($before['expiresAt']);
-        $this->assertSame(0, $store->pruneLifecycleDeliveryPayloads($page->uuid()->toString(), $deadline->modify('-1 second')));
+        $this->assertSame(0, $store->pruneLifecycleDeliveryPayloads($pageUuid, $deadline->modify('-1 second')));
         $page = $store->requirePage($page->id());
         $this->assertSame($before, $this->entries($page)[0]);
-        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($page->uuid()->toString(), $deadline));
+        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($pageUuid, $deadline));
         $page = $store->requirePage($page->id());
         $pruned = $this->entries($page)[0];
         $this->assertSame('failed', $pruned['status']);
@@ -180,7 +183,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $this->assertArrayNotHasKey('orderSnapshot', OrderData::map($pruned['event']));
         $deliveryId = OrderData::string(OrderData::map($pruned['event'])['deliveryId']);
         // Even an earlier injected retry clock cannot reconstruct a removed payload.
-        (new OrderHookDispatcher($this->kirby))->dispatch($page->uuid()->toString(), $deliveryId, $deadline->modify('-1 second'));
+        (new OrderHookDispatcher($this->kirby))->dispatch($pageUuid, $deliveryId, $deadline->modify('-1 second'));
         $this->assertSame($pruned, $this->entries($store->requirePage($page->id()))[0]);
         $this->assertSame(1, $calls);
     }
@@ -188,6 +191,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
     public function testFailedPayloadCleanupPreservesTheOriginalRecordForRetry(): void
     {
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
         $before = $store->data($page);
         $deadline = OrderData::date($this->entries($page)[0]['expiresAt']);
@@ -207,7 +211,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         }]]);
 
         try {
-            $store->pruneLifecycleDeliveryPayloads($page->uuid()->toString(), $deadline);
+            $store->pruneLifecycleDeliveryPayloads($pageUuid, $deadline);
             $this->fail('A failed cleanup write must remain retryable.');
         } catch (OrderStorageException $error) {
             $this->assertSame(PersistenceErrorCode::WRITE_FAILED, $error->errorCode());
@@ -216,7 +220,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         }
 
         $this->assertSame($before, $store->data($store->requirePage($page->id())));
-        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($page->uuid()->toString(), $deadline));
+        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($pageUuid, $deadline));
         $page = $store->requirePage($page->id());
         $this->assertNotNull($this->entries($page)[0]['payloadPrunedAt']);
     }
@@ -225,7 +229,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
     {
         $calls = 0;
         $this->restart([
-            'programmatordev.stripe-checkout.order.created' => function (OrderPage $order) use (&$calls): void {
+            'programmatordev.stripe-checkout.order.created' => function (OrderPage $order, LifecycleEvent $lifecycleEvent) use (&$calls): void {
                 $calls++;
 
                 if ($calls === 1) {
@@ -235,14 +239,15 @@ final class OrderHookDispatcherTest extends KirbyTestCase
                 $store = new OrderPageStore($order->kirby());
                 $entry = OrderData::map(OrderData::list($store->data($order)['lifecycleDeliveries'])[0]);
                 // Cleanup can commit while an already admitted listener runs outside the lock.
-                $store->pruneLifecycleDeliveryPayloads($order->uuid()->toString(), OrderData::date($entry['expiresAt']));
+                $store->pruneLifecycleDeliveryPayloads($lifecycleEvent->pageUuid(), OrderData::date($entry['expiresAt']));
             },
         ]);
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $entry = $this->entries($page)[0];
         $deliveryId = OrderData::string(OrderData::map($entry['event'])['deliveryId']);
         $dispatcher = new OrderHookDispatcher($this->kirby);
-        $dispatcher->retryFailed($page->uuid()->toString(), $deliveryId);
+        $dispatcher->retryFailed($pageUuid, $deliveryId);
         $page = (new OrderPageStore($this->kirby))->requirePage($page->id());
         $pruned = $this->entries($page)[0];
         $this->assertSame('delivered', $pruned['status']);
@@ -250,7 +255,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $this->assertNull($pruned['errorCode']);
         $this->assertArrayNotHasKey('orderSnapshot', OrderData::map($pruned['event']));
         $this->assertNotNull($pruned['payloadPrunedAt']);
-        $dispatcher->retryFailed($page->uuid()->toString(), $deliveryId);
+        $dispatcher->retryFailed($pageUuid, $deliveryId);
         $this->assertSame(2, $calls);
     }
 
@@ -264,6 +269,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             },
         ]);
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $entry = $this->entries($page)[0];
         $createdAt = OrderData::date($entry['createdAt']);
         $expiresAt = OrderData::date($entry['expiresAt']);
@@ -272,15 +278,15 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $store = new OrderPageStore($this->kirby);
         $deliveryId = OrderData::string(OrderData::map($entry['event'])['deliveryId']);
 
-        $result = $dispatcher->retryFailed(uuid: $page->uuid()->toString(), deliveryId: $deliveryId, attemptedAt: $expiresAt->modify('-1 second'));
+        $result = $dispatcher->retryFailed(uuid: $pageUuid, deliveryId: $deliveryId, attemptedAt: $expiresAt->modify('-1 second'));
         $this->assertFalse($result->isDelivered());
         $this->assertSame(LifecycleErrorCode::LISTENER_FAILED, $result->errorCode());
         $beforeExpiry = $this->entries($store->requirePage($page->id()))[0];
         $this->assertSame(2, $beforeExpiry['attempts']);
         $this->assertSame($entry['expiresAt'], $beforeExpiry['expiresAt']);
 
-        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed(uuid: $page->uuid()->toString(), deliveryId: $deliveryId, attemptedAt: $expiresAt)->errorCode());
-        $dispatcher->retryFailed(uuid: $page->uuid()->toString(), deliveryId: $deliveryId, attemptedAt: $expiresAt->modify('+1 day'));
+        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed(uuid: $pageUuid, deliveryId: $deliveryId, attemptedAt: $expiresAt)->errorCode());
+        $dispatcher->retryFailed(uuid: $pageUuid, deliveryId: $deliveryId, attemptedAt: $expiresAt->modify('+1 day'));
         $this->assertSame(2, $attempts);
         $this->assertSame($beforeExpiry, $this->entries($store->requirePage($page->id()))[0]);
     }
@@ -295,15 +301,16 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             },
         ]);
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $entry = $this->entries($page)[0];
         $deliveryId = OrderData::string(OrderData::map($entry['event'])['deliveryId']);
         $attemptedAt = OrderData::date($entry['lastAttemptAt'])->modify('+10 seconds');
         $dispatcher = new OrderHookDispatcher($this->kirby);
         $store = new OrderPageStore($this->kirby);
-        $dispatcher->retryFailed(uuid: $page->uuid()->toString(), deliveryId: $deliveryId, attemptedAt: $attemptedAt);
+        $dispatcher->retryFailed(uuid: $pageUuid, deliveryId: $deliveryId, attemptedAt: $attemptedAt);
         $before = $this->entries($store->requirePage($page->id()))[0];
 
-        $dispatcher->retryFailed(uuid: $page->uuid()->toString(), deliveryId: $deliveryId, attemptedAt: $attemptedAt->modify('-5 seconds'));
+        $dispatcher->retryFailed(uuid: $pageUuid, deliveryId: $deliveryId, attemptedAt: $attemptedAt->modify('-5 seconds'));
         $after = $this->entries($store->requirePage($page->id()))[0];
 
         $this->assertSame(3, $calls);
@@ -347,7 +354,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         }]]);
         $this->assertLessThan($expiresAt, new DateTimeImmutable());
         $deliveryId = OrderData::string(OrderData::map($entries[0]['event'])['deliveryId']);
-        $result = (new OrderHookDispatcher($this->kirby))->retryFailed($page->uuid()->toString(), $deliveryId);
+        $result = (new OrderHookDispatcher($this->kirby))->retryFailed(self::uuidString($page), $deliveryId);
         $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $result->errorCode());
 
         $this->assertTrue($delayed);
@@ -442,7 +449,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $page = $this->createOrder();
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
         $this->assertCount(1, $observed);
-        $this->assertSame($page->uuid()->toString(), $observed[0]->pageUuid());
+        $this->assertSame(self::uuidString($page), $observed[0]->pageUuid());
         $this->assertSame('delivered', $this->entries($page)[0]['status']);
     }
 
@@ -485,7 +492,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $store = new OrderPageStore($this->kirby);
         $before = $store->data($page);
         $generator = Uuid::$generator;
-        Uuid::$generator = static fn(): string => $page->uuid()->id();
+        Uuid::$generator = static fn(): string => $page->slug();
 
         try {
             $this->createOrder();
@@ -518,7 +525,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $cache->set('order-summary', 'unchanged');
         $fail = false;
         $event = OrderData::map($entry['event']);
-        (new OrderHookDispatcher($this->kirby))->retryFailed($page->uuid()->toString(), OrderData::text($event['deliveryId']));
+        (new OrderHookDispatcher($this->kirby))->retryFailed(self::uuidString($page), OrderData::text($event['deliveryId']));
         $page = $store->requirePage($page->id());
         $after = $store->data($page);
         $retried = $this->entries($page)[0];
@@ -580,6 +587,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             },
         ]);
         $first = $this->createOrder();
+        $firstPageUuid = self::uuidString($first);
         $second = $this->createOrder();
         $initial = $observed;
         $this->assertCount(2, $initial);
@@ -592,7 +600,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $this->assertNotNull($check);
         $this->assertSame('2', $check->context()['failed']);
         $store = new OrderPageStore($this->kirby);
-        $store->update($first->uuid()->toString(), static fn(array $data): array => [
+        $store->update($firstPageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_test',
@@ -603,8 +611,8 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $dispatcher = new OrderHookDispatcher($this->kirby);
         $event = OrderData::map($entry['event']);
         $deliveryId = OrderData::text($event['deliveryId']);
-        $this->assertTrue($dispatcher->retryFailed($first->uuid()->toString(), $deliveryId)->isDelivered());
-        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed($first->uuid()->toString(), $deliveryId)->errorCode());
+        $this->assertTrue($dispatcher->retryFailed($firstPageUuid, $deliveryId)->isDelivered());
+        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed($firstPageUuid, $deliveryId)->errorCode());
         $this->assertCount(3, $observed);
         $retriedEvent = $observed[2]['event'];
         $this->assertEquals($initial[0]['event'], $retriedEvent);
@@ -629,6 +637,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             },
         ]);
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
         $reduce = static fn(array $data): array => [
             ...OrderData::map($data),
@@ -639,15 +648,15 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         ];
         $events = static fn(array $before, array $after): array => isset($before['stripeCheckoutSessionId']) === false && isset($after['stripeCheckoutSessionId'])
             ? [new LifecycleNotification(LifecycleEventType::SessionCreated)] : [];
-        $store->update($page->uuid()->toString(), $reduce, $events, 'checkout.session.completed', 'evt_test');
-        $page = $store->update($page->uuid()->toString(), $reduce, $events, 'checkout.session.completed', 'evt_test');
+        $store->update($pageUuid, $reduce, $events, 'checkout.session.completed', 'evt_test');
+        $page = $store->update($pageUuid, $reduce, $events, 'checkout.session.completed', 'evt_test');
         $this->assertCount(1, $observed);
         $this->assertCount(2, $this->entries($page));
         $this->assertSame(2, $observed[0]->revision());
         $this->assertSame('evt_test', $observed[0]->triggerId());
         $this->assertSame('checkout.session.completed', $observed[0]->triggerType());
         $this->expectException(OrderDataException::class);
-        $store->update($page->uuid()->toString(), static function (array $data): array {
+        $store->update($pageUuid, static function (array $data): array {
             unset($data['lifecycleDeliveries']);
 
             return $data;
@@ -683,17 +692,18 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         ], $languages);
         $this->kirby->setCurrentLanguage('en');
         $page = $this->createOrder('pt');
+        $pageUuid = self::uuidString($page);
         $this->assertSame('en', $this->kirby->languageCode());
         $entry = $this->entries($page)[0];
         $event = OrderData::map($entry['event']);
-        (new OrderHookDispatcher($this->kirby))->retryFailed($page->uuid()->toString(), OrderData::text($event['deliveryId']));
+        (new OrderHookDispatcher($this->kirby))->retryFailed($pageUuid, OrderData::text($event['deliveryId']));
         $initialLanguages = $observed;
         $this->assertSame(['pt', 'pt'], $initialLanguages);
         $this->assertSame('en', $this->kirby->languageCode());
         $this->assertNull($page->version('latest')->read('pt'));
         $this->kirby->languages(false)->remove('pt');
         $fail = false;
-        $result = (new OrderHookDispatcher($this->kirby))->retryFailed($page->uuid()->toString(), OrderData::text($event['deliveryId']));
+        $result = (new OrderHookDispatcher($this->kirby))->retryFailed($pageUuid, OrderData::text($event['deliveryId']));
         $this->assertTrue($result->isDelivered());
         $this->assertSame(['pt', 'pt', 'en'], $observed);
         $this->assertSame('en', $this->kirby->languageCode());
@@ -710,26 +720,27 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             },
         ]);
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
         $dispatcher = new OrderHookDispatcher($this->kirby);
         $entry = $this->entries($page)[0];
         $deliveryId = OrderData::string(OrderData::map($entry['event'])['deliveryId']);
-        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed($page->uuid()->toString(), $deliveryId)->errorCode());
-        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_FOUND, $dispatcher->retryFailed($page->uuid()->toString(), 'missing-delivery')->errorCode());
+        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed($pageUuid, $deliveryId)->errorCode());
+        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_FOUND, $dispatcher->retryFailed($pageUuid, 'missing-delivery')->errorCode());
         $this->assertSame([$entry], $this->entries($store->requirePage($page->id())));
 
         // Restore the actual initial intent in disposable storage to represent a process exit before automatic admission.
         $page->version('latest')->update(['lifecycleDeliveries' => Yaml::encode($pending)], 'default');
         $before = $store->data($store->requirePage($page->id()));
-        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed($page->uuid()->toString(), $deliveryId)->errorCode());
+        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed($pageUuid, $deliveryId)->errorCode());
         $this->assertSame($before, $store->data($store->requirePage($page->id())));
-        $dispatcher->dispatch($page->uuid()->toString(), $deliveryId);
+        $dispatcher->dispatch($pageUuid, $deliveryId);
         $this->assertSame('delivered', $this->entries($store->requirePage($page->id()))[0]['status']);
 
-        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($page->uuid()->toString(), OrderData::date($entry['expiresAt'])));
+        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads($pageUuid, OrderData::date($entry['expiresAt'])));
         $page = $store->requirePage($page->id());
         $before = $store->data($page);
-        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed($page->uuid()->toString(), $deliveryId)->errorCode());
+        $this->assertSame(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE, $dispatcher->retryFailed($pageUuid, $deliveryId)->errorCode());
         $this->assertSame($before, $store->data($store->requirePage($page->id())));
     }
 
@@ -747,14 +758,14 @@ final class OrderHookDispatcherTest extends KirbyTestCase
                 }
 
                 $user = $order->kirby()->user();
-                $recursiveErrorCode = (new OrderHookDispatcher($order->kirby()))->retryFailed($order->uuid()->toString(), $lifecycleEvent->deliveryId())->errorCode();
+                $recursiveErrorCode = (new OrderHookDispatcher($order->kirby()))->retryFailed($lifecycleEvent->pageUuid(), $lifecycleEvent->deliveryId())->errorCode();
                 (new OrderPageStore($order->kirby()))->updateCustomFields($order->id(), ['note' => 'Manual retry'], null);
             },
         ]);
         $page = $this->createOrder();
         $entry = $this->entries($page)[0];
         $deliveryId = OrderData::string(OrderData::map($entry['event'])['deliveryId']);
-        $result = (new OrderHookDispatcher($this->kirby))->retryFailed($page->uuid()->toString(), $deliveryId);
+        $result = (new OrderHookDispatcher($this->kirby))->retryFailed(self::uuidString($page), $deliveryId);
         $page = (new OrderPageStore($this->kirby))->requirePage($page->id());
         $this->assertTrue($result->isDelivered());
         $this->assertNull($result->errorCode());
@@ -774,7 +785,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
 
                 if ($calls === 2) {
                     // Another admitted process can commit its successful outcome while this listener is still running.
-                    (new OrderPageStore($order->kirby()))->update($order->uuid()->toString(), static function (array $data) use ($lifecycleEvent): array {
+                    (new OrderPageStore($order->kirby()))->update($lifecycleEvent->pageUuid(), static function (array $data) use ($lifecycleEvent): array {
                         /** @var list<array<string, mixed>> $entries */
                         $entries = $data['lifecycleDeliveries'];
 
@@ -797,7 +808,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $page = $this->createOrder();
         $entry = $this->entries($page)[0];
         $deliveryId = OrderData::string(OrderData::map($entry['event'])['deliveryId']);
-        $result = (new OrderHookDispatcher($this->kirby))->retryFailed($page->uuid()->toString(), $deliveryId);
+        $result = (new OrderHookDispatcher($this->kirby))->retryFailed(self::uuidString($page), $deliveryId);
         $this->assertTrue($result->isDelivered());
         $this->assertNull($result->errorCode());
         $page = (new OrderPageStore($this->kirby))->requirePage($page->id());
@@ -850,7 +861,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         }]]);
 
         try {
-            $result = (new OrderHookDispatcher($this->kirby))->retryFailed($page->uuid()->toString(), $deliveryId);
+            $result = (new OrderHookDispatcher($this->kirby))->retryFailed(self::uuidString($page), $deliveryId);
         } finally {
             $this->kirby->extend(['components' => ['storage' => $nativeStorage]]);
         }
@@ -880,7 +891,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         ]]]);
         $page = $this->createOrder();
         $store = new OrderPageStore($this->kirby);
-        $pageUuid = $page->uuid()->toString();
+        $pageUuid = self::uuidString($page);
         $createdAt = OrderData::date($store->data($page)['createdAt']);
         $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
@@ -907,8 +918,9 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             'cleanupUnpaidOrders' => false,
         ]]]);
         $page = $this->createOrder();
+        $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
-        $page = $store->update($page->uuid()->toString(), static function (array $data) use ($checkoutStatus, $paymentStatus): array {
+        $page = $store->update($pageUuid, static function (array $data) use ($checkoutStatus, $paymentStatus): array {
             $data['checkoutStatus'] = $checkoutStatus;
             $data['paymentStatus'] = $paymentStatus;
             $timestamp = match ($checkoutStatus) {
@@ -943,17 +955,17 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $options = $this->kirby->options();
         $policy = new RetentionPolicy((new ConfigurationResolver())->resolve($options)->configurationOrFail()->settings());
         $createdAt = OrderData::date($store->data($page)['createdAt']);
-        $this->assertFalse($store->deleteEligible($page->uuid()->toString(), $policy, $createdAt->modify('+1 day')));
+        $this->assertFalse($store->deleteEligible($pageUuid, $policy, $createdAt->modify('+1 day')));
         $this->assertFalse($store->deleteManually(
-            uuid: $page->uuid()->toString(),
+            uuid: $pageUuid,
             checkedAt: $createdAt->modify('+23 hours 59 minutes 59 seconds'),
         ));
-        $this->assertNotNull($store->order($page->uuid()->toString()));
+        $this->assertNotNull($store->order($pageUuid));
         $this->assertTrue($store->deleteManually(
-            uuid: $page->uuid()->toString(),
+            uuid: $pageUuid,
             checkedAt: $createdAt->modify('+1 day'),
         ));
-        $this->assertNull($store->order($page->uuid()->toString()));
+        $this->assertNull($store->order($pageUuid));
     }
 
     /** @return iterable<string, array{string, string}> */
@@ -981,19 +993,19 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             },
         ]);
         $store = new OrderPageStore($this->kirby);
-        $page = $this->createOrder();
+        $pageUuid = self::uuidString($this->createOrder());
         $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
         $future = new DateTimeImmutable('+8 days');
-        $this->assertFalse($store->deleteEligible($page->uuid()->toString(), $policy, $future));
-        $page = $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $this->assertFalse($store->deleteEligible($pageUuid, $policy, $future));
+        $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'creation_failed',
             'creationFailedAt' => $data['createdAt'],
         ]);
-        $this->assertFalse($store->deleteEligible($page->uuid()->toString(), $policy, new DateTimeImmutable()));
+        $this->assertFalse($store->deleteEligible($pageUuid, $policy, new DateTimeImmutable()));
         $deleted = $manual
-            ? $store->deleteManually(uuid: $page->uuid()->toString(), checkedAt: $future)
-            : $store->deleteEligible($page->uuid()->toString(), $policy, $future);
+            ? $store->deleteManually(uuid: $pageUuid, checkedAt: $future)
+            : $store->deleteEligible($pageUuid, $policy, $future);
         $this->assertTrue($deleted);
         $this->assertNull($observed['found']);
         $this->assertNull($observed['user']);
@@ -1026,7 +1038,8 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         ]);
         $store = new OrderPageStore($this->kirby);
         $page = $this->createOrder();
-        $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $pageUuid = self::uuidString($page);
+        $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'creation_failed',
             'creationFailedAt' => $data['createdAt'],
@@ -1039,7 +1052,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         ]]);
 
         try {
-            $this->assertTrue($store->deleteManually(uuid: $page->uuid()->toString(), checkedAt: $future));
+            $this->assertTrue($store->deleteManually(uuid: $pageUuid, checkedAt: $future));
             $this->assertTrue($committed);
         } catch (OrderStorageException $error) {
             $this->assertFalse($committed);
@@ -1047,7 +1060,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         }
 
         $this->assertSame($committed ? 1 : 0, $deletedNotifications);
-        $this->assertSame($committed, $store->order($page->uuid()->toString()) === null);
+        $this->assertSame($committed, $store->order($pageUuid) === null);
     }
 
     /** @return iterable<string, array{string, bool}> */
@@ -1068,8 +1081,8 @@ final class OrderHookDispatcherTest extends KirbyTestCase
     public function testSuccessfulPaymentDefeatsAnEarlierUnpaidCleanupCandidate(): void
     {
         $store = new OrderPageStore($this->kirby);
-        $page = $this->createOrder();
-        $failed = $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $pageUuid = self::uuidString($this->createOrder());
+        $failed = $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'complete',
             'paymentStatus' => 'failed',
@@ -1087,14 +1100,14 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
         $future = new DateTimeImmutable('+31 days');
         $this->assertTrue($policy->isEligible($store->data($failed), $future));
-        $store->update($page->uuid()->toString(), static fn(array $data): array => [
+        $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'paymentStatus' => 'paid',
             'paidAt' => $data['createdAt'],
         ]);
-        $this->assertFalse($store->deleteEligible($page->uuid()->toString(), $policy, $future));
-        $this->assertFalse($store->deleteManually($page->uuid()->toString()));
-        $this->assertNotNull($store->order($page->uuid()->toString()));
+        $this->assertFalse($store->deleteEligible($pageUuid, $policy, $future));
+        $this->assertFalse($store->deleteManually($pageUuid));
+        $this->assertNotNull($store->order($pageUuid));
     }
 
     #[DataProvider('invalidDeliveries')]
