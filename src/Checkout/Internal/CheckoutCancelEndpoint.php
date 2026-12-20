@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use DateTimeImmutable;
-use InvalidArgumentException;
 use Kirby\Cms\App;
 use Kirby\Http\Response;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
@@ -26,8 +25,6 @@ final class CheckoutCancelEndpoint
 
     private const HTTP_SEE_OTHER = 303;
 
-    private const MISSING_ORDER_REFERENCE_MESSAGE = 'Missing Checkout Order reference.';
-
     public function __construct(private readonly App $kirby) {}
 
     public function respond(): Response
@@ -35,7 +32,8 @@ final class CheckoutCancelEndpoint
         $fallbackUrl = $this->kirby->site()->url();
 
         try {
-            $pageUuid = $this->pageUuid();
+            $query = $this->kirby->request()->url()->query();
+            $pageUuid = OrderData::string($query->get(CheckoutUrlBuilder::ORDER_QUERY_KEY));
             $runtime = new RuntimeFactory($this->kirby);
             $urlBuilder = new CheckoutUrlBuilder($this->kirby);
             $orderPageStore = $runtime->orderPageStore();
@@ -93,28 +91,10 @@ final class CheckoutCancelEndpoint
             }
 
             return $this->redirect($destinationUrl);
-        } catch (InvalidArgumentException|OrderDataException|OrderQueryException) {
+        } catch (OrderDataException|OrderQueryException) {
             // Cancellation is navigation only. Invalid or unavailable local state falls back without exposing Order facts.
             return $this->redirect($fallbackUrl);
         }
-    }
-
-    private function pageUuid(): string
-    {
-        $query = parse_url($this->kirby->request()->url()->toString(), PHP_URL_QUERY);
-
-        if (is_string($query) === false) {
-            throw new InvalidArgumentException(self::MISSING_ORDER_REFERENCE_MESSAGE);
-        }
-
-        parse_str($query, $parameters);
-        $pageUuid = $parameters[CheckoutUrlBuilder::ORDER_QUERY_KEY] ?? null;
-
-        if (is_string($pageUuid) === false) {
-            throw new InvalidArgumentException(self::MISSING_ORDER_REFERENCE_MESSAGE);
-        }
-
-        return OrderData::uuid($pageUuid);
     }
 
     private function redirect(string $location): Response

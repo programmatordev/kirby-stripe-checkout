@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use Kirby\Cms\App;
-use Kirby\Http\Url;
+use Kirby\Http\Uri;
+use Kirby\Toolkit\A;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequestContext;
 
 /**
@@ -54,20 +55,18 @@ final class CheckoutUrlBuilder
 
     public function formResultUrl(string $initiatingUrl, string $reference): string
     {
-        $query = [];
-        parse_str((string) parse_url($initiatingUrl, PHP_URL_QUERY), $query);
-        $query[CheckoutUrlValidator::FORM_RESULT_QUERY_KEY] = $reference;
+        $url = new Uri($initiatingUrl);
+        $url->query()->merge([CheckoutUrlValidator::FORM_RESULT_QUERY_KEY => $reference]);
 
-        return Url::build(['query' => $query], $initiatingUrl);
+        return $url->toString();
     }
 
     public function checkoutResultUrl(string $destinationUrl, string $reference): string
     {
-        $query = [];
-        parse_str((string) parse_url($destinationUrl, PHP_URL_QUERY), $query);
-        $query[CheckoutUrlValidator::RESULT_QUERY_KEY] = $reference;
+        $url = new Uri($destinationUrl);
+        $url->query()->merge([CheckoutUrlValidator::RESULT_QUERY_KEY => $reference]);
 
-        return Url::build(['query' => $query], $destinationUrl);
+        return $url->toString();
     }
 
     public function localizedSiteUrl(?string $languageCode): string
@@ -83,21 +82,17 @@ final class CheckoutUrlBuilder
         return $this->kirby->site()->url($languageCode);
     }
 
-    public static function resultDestinationUrl(string $url): string
+    public static function resultDestinationUrl(Uri $requestUrl): string
     {
-        $query = [];
-        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
-        unset($query[CheckoutUrlValidator::RESULT_QUERY_KEY]);
+        // Compare the destination without changing the request URL shared by templates and snippets.
+        $query = A::without($requestUrl->query()->toArray(), CheckoutUrlValidator::RESULT_QUERY_KEY);
 
-        return Url::build(['query' => $query], $url);
+        return $requestUrl->clone(['query' => $query])->toString();
     }
 
     public static function normalizedDestinationUrl(string $url): string
     {
-        $query = [];
-        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
-
-        return Url::build(['query' => $query], $url);
+        return (new Uri($url))->toString();
     }
 
     private function resultUrl(string $path, SessionRequestContext $context, bool $includeSessionId): string

@@ -791,6 +791,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $stripeCheckout = new StripeCheckout($this->kirby);
         $result = $stripeCheckout->checkoutResult();
         $this->assertNotNull($result);
+        $this->assertSame($location, $this->kirby->request()->url()->toString());
         $this->assertSame($result, $stripeCheckout->checkoutResult());
         $this->assertSame(CheckoutResultReason::HostedCancel, $result->reason());
         $this->assertTrue($result->isAvailable());
@@ -1280,6 +1281,27 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertNull($result->order());
         $this->assertNull($result->checkoutStatus());
         $this->assertNull($result->paymentStatus());
+    }
+
+    public function testArrayReferencesOnCancellationAndReturnFallBackWithoutReadingStripe(): void
+    {
+        $this->assertSame(201, $this->send($this->submission())->code());
+        $parameters = $this->requests[0]['parameters'];
+        $this->assertIsString($parameters['cancel_url']);
+        $this->assertIsString($parameters['success_url']);
+
+        $urls = [
+            str_replace('_stripe_checkout_order=', '_stripe_checkout_order[]=', $parameters['cancel_url']),
+            str_replace('session_id={CHECKOUT_SESSION_ID}', 'session_id[]=cs_test_browser', $parameters['success_url']),
+        ];
+
+        foreach ($urls as $url) {
+            $response = $this->sendNavigation($url);
+            $this->assertSame(303, $response->code());
+            $this->assertSame('https://kirby-stripe-checkout.test/en', $response->headers()['Location'] ?? null);
+        }
+
+        $this->assertCount(1, $this->requests);
     }
 
     public function testMismatchedReturnSessionPerformsNoProviderReadAndExposesNoOrderFacts(): void

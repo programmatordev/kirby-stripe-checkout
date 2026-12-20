@@ -36,15 +36,8 @@ final readonly class CheckoutResultResolver
             return null;
         }
 
-        $requestUrl = $this->kirby->request()->url()->toString();
-        $query = parse_url($requestUrl, PHP_URL_QUERY);
-
-        if (is_string($query) === false) {
-            return null;
-        }
-
-        parse_str($query, $parameters);
-        $reference = $parameters[CheckoutUrlValidator::RESULT_QUERY_KEY] ?? null;
+        $requestUrl = $this->kirby->request()->url();
+        $reference = $requestUrl->query()->get(CheckoutUrlValidator::RESULT_QUERY_KEY);
 
         if (is_string($reference) === false) {
             return null;

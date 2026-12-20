@@ -45,10 +45,9 @@ final class CheckoutBootstrapFactory
         $uiMode = $this->configuration->settings()->uiMode();
         $languageCode = $this->kirby->languageCode();
         // Only a GET URL is a safe browser return target; do not read body or Referer destinations.
-        $requestUrl = $this->kirby->request()->method() === 'GET'
-            ? $this->kirby->request()->url()->toString()
-            : null;
-        $initiatingUrl = $this->requestContextFactory->initiatingUrl($languageCode, $requestUrl);
+        $request = $this->kirby->request();
+        $requestUrl = $request->method() === 'GET' ? $request->url() : null;
+        $initiatingUrl = $this->requestContextFactory->initiatingUrl($languageCode, $requestUrl?->toString());
         $now = new DateTimeImmutable();
         // Apply locally reconciled completion before issuing an action that could bind the stale Cart.
         // Capture saved input without invoking product or shipping resolvers just to render a form.
@@ -64,7 +63,8 @@ final class CheckoutBootstrapFactory
             csrf: $csrf,
             cart: $cart,
         );
-        $formResult = $this->formResult($requestUrl, $now);
+        $reference = $requestUrl?->query()->get(CheckoutUrlValidator::FORM_RESULT_QUERY_KEY);
+        $formResult = is_string($reference) ? $this->formResultStore->find($reference, $now) : null;
         $error = null;
         $submissionInput = null;
         $attempt = null;
@@ -115,24 +115,6 @@ final class CheckoutBootstrapFactory
             error: $error,
             submissionInput: $submissionInput,
         );
-    }
-
-    private function formResult(?string $requestUrl, DateTimeImmutable $checkedAt): ?CheckoutFormResult
-    {
-        if ($requestUrl === null) {
-            return null;
-        }
-
-        $query = parse_url($requestUrl, PHP_URL_QUERY);
-
-        if (is_string($query) === false) {
-            return null;
-        }
-
-        parse_str($query, $parameters);
-        $reference = $parameters[CheckoutUrlValidator::FORM_RESULT_QUERY_KEY] ?? null;
-
-        return is_string($reference) ? $this->formResultStore->find($reference, $checkedAt) : null;
     }
 
     private function requireReadyConfiguration(): void
