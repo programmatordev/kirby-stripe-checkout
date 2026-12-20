@@ -16,6 +16,9 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 /**
  * @internal Shared storage behavior and guards outside Kirby's normal action checks.
  * Standard Page actions use Kirby's rules with OrderPagePermissions.
+ *
+ * Kirby checks the concrete method for BlockCollectionAccess.
+ * Overrides must repeat the attribute to keep collection reads from calling these actions.
  */
 abstract class ProtectedOrderPage extends Page
 {
@@ -58,6 +61,7 @@ abstract class ProtectedOrderPage extends Page
     }
 
     /** @param array<string, mixed> $props */
+    #[BlockCollectionAccess]
     public function createChild(array $props): Page
     {
         // Kirby checks the new child's permissions, not this parent's.
@@ -66,6 +70,7 @@ abstract class ProtectedOrderPage extends Page
     }
 
     /** @param array<string, mixed> $options */
+    #[BlockCollectionAccess]
     public function copy(array $options = []): static
     {
         // Low-level copy() does not run duplicate()'s permission checks.
@@ -73,6 +78,7 @@ abstract class ProtectedOrderPage extends Page
     }
 
     /** @param array<string, mixed>|null $data */
+    #[BlockCollectionAccess]
     public function save(?array $data = null, ?string $languageCode = null, bool $overwrite = false): static
     {
         // Low-level save() bypasses update() and its protected-field checks.
@@ -80,6 +86,7 @@ abstract class ProtectedOrderPage extends Page
     }
 
     /** @param array<string, mixed> $data */
+    #[BlockCollectionAccess]
     public function render(array $data = [], $contentType = 'html', VersionId|string|null $versionId = null): string
     {
         throw new NotFoundException();
@@ -89,6 +96,7 @@ abstract class ProtectedOrderPage extends Page
      * @internal Called only after storage validation, never through ordinary save().
      * @param array<string, mixed> $data
      */
+    #[BlockCollectionAccess]
     final public function persistOrderContent(array $data, string $languageCode = 'default'): static
     {
         return parent::save($data, $languageCode, true);

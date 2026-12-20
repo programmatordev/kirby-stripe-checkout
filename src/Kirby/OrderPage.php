@@ -11,6 +11,7 @@ use Kirby\Data\Yaml;
 use Kirby\Exception\PermissionException;
 use Kirby\Form\Form;
 use Kirby\Panel\Page as PanelPage;
+use Kirby\Toolkit\BlockCollectionAccess;
 use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
@@ -34,6 +35,7 @@ final class OrderPage extends ProtectedOrderPage
     }
 
     /** @internal Used only by the store after reloading and checking eligibility. */
+    #[BlockCollectionAccess]
     public function deleteStoredOrder(): bool
     {
         $this->deletingStoredOrder = true;
@@ -64,6 +66,7 @@ final class OrderPage extends ProtectedOrderPage
      * @param array<string, mixed>|null $input
      * @throws OrderStorageException
      */
+    #[BlockCollectionAccess]
     public function update(?array $input = null, ?string $languageCode = null, bool $validate = false): static
     {
         // Kirby's commit guard runs too late to prevent a denied edit from revealing a storage error.

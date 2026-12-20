@@ -1226,6 +1226,17 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('A later project edit', $this->value($updated, 'note'));
     }
 
+    public function testOrderCollectionReadsCannotInvokeProtectedPageActions(): void
+    {
+        $this->createOrder();
+        $orders = (new StripeCheckout($this->kirby))->orders();
+        $actions = ['copy', 'createChild', 'save', 'render', 'update', 'persistOrderContent', 'deleteStoredOrder'];
+
+        foreach ($actions as $action) {
+            $this->assertSame([null], $orders->pluck($action), $action);
+        }
+    }
+
     #[DataProvider('protectedActions')]
     public function testInternalKirbyUserCannotChangeStructureOrCanonicalFields(string $action, bool $container): void
     {
