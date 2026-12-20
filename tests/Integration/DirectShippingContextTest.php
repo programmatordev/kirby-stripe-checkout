@@ -216,7 +216,7 @@ final class DirectShippingContextTest extends KirbyTestCase
 
         $this->assertSame('pt', $checkout->languageCode());
         $this->assertSame('pt_PT', $checkout->locale());
-        $this->assertSame($user->uuid()->toString(), $checkout->userUuid());
+        $this->assertSame(self::uuidString($user), $checkout->userUuid());
         $this->assertSame(UiMode::Embedded, $checkout->uiMode());
         $this->assertSame(TaxBehavior::Inclusive, $shipping->taxBehavior());
         $this->assertSame('txcd_92010001', $shipping->taxCode());

@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use InvalidArgumentException;
+use Kirby\Cms\Language;
 use Kirby\Cms\Page;
 use Kirby\Cms\PageBlueprint;
 use Kirby\Cms\Site;
-use Kirby\Content\Field;
+use Kirby\Content\Content;
 use Kirby\Content\Version;
 use Kirby\Content\VersionId;
 use Kirby\Exception\InvalidArgumentException as KirbyInvalidArgumentException;
@@ -143,15 +144,16 @@ final class StripeCheckoutPage extends Page
         // Kirby includes its changes-version lock when publishing through the Panel, but removes it again before writing the latest version.
         unset($input['lock']);
 
-        $defaultLanguageCode = $this->kirby()->defaultLanguage()?->code();
-        $targetLanguageCode = $languageCode ?? $this->kirby()->languageCode();
+        $language = Language::ensure($languageCode);
+        // Kirby gives single-language forms a synthetic language code. Settings use null on those sites.
+        $targetLanguageCode = $language->isSingle() ? null : $language->code();
+        $isTranslation = $language->isDefault() === false;
 
         if (array_key_exists('customfields', $input)) {
             try {
                 $input['customfields'] = $this->normalizeCustomFieldStorage(
                     value: $input['customfields'],
-                    defaultLanguageCode: $defaultLanguageCode,
-                    targetLanguageCode: $targetLanguageCode,
+                    isTranslation: $isTranslation,
                 );
             } catch (InvalidArgumentException $error) {
                 throw new KirbyInvalidArgumentException(message: $error->getMessage());
@@ -162,8 +164,7 @@ final class StripeCheckoutPage extends Page
             try {
                 $input['shippingzones'] = $this->normalizeShippingZoneStorage(
                     value: $input['shippingzones'],
-                    defaultLanguageCode: $defaultLanguageCode,
-                    targetLanguageCode: $targetLanguageCode,
+                    isTranslation: $isTranslation,
                 );
             } catch (InvalidArgumentException $error) {
                 throw new KirbyInvalidArgumentException(message: $error->getMessage());
@@ -171,23 +172,22 @@ final class StripeCheckoutPage extends Page
         }
 
         $this->assertProtectedFieldsRemainUnchanged($input);
-        $this->assertOnlySettingsFieldsAreUpdated($input, $languageCode);
+        $this->assertOnlySettingsFieldsAreUpdated($input, $language);
 
         $settingInput = array_intersect_key($input, self::SETTING_FIELDS);
 
         if ($settingInput !== []) {
-            $this->assertSettingUpdates($settingInput, $languageCode);
+            $this->assertSettingUpdates(
+                input: $settingInput,
+                languageCode: $targetLanguageCode,
+                translatedContent: $isTranslation ? $this->content($targetLanguageCode) : null,
+            );
         }
 
         $defaultLanguageInput = array_intersect_key($input, self::DEFAULT_LANGUAGE_FIELDS);
 
-        if (
-            $defaultLanguageInput !== []
-            && $defaultLanguageCode !== null
-            && $targetLanguageCode !== null
-            && $targetLanguageCode !== $defaultLanguageCode
-        ) {
-            // Non-translatable settings belong to Kirby's default language even when the Panel submits them while another language is active.
+        // Kirby drops non-translatable fields from translation writes. Save them separately in the default language.
+        if ($defaultLanguageInput !== [] && $isTranslation) {
             $normalizedDefaultLanguageInput = [];
 
             foreach ($defaultLanguageInput as $field => $value) {
@@ -199,10 +199,10 @@ final class StripeCheckoutPage extends Page
                 ? $this
                 : parent::update($input, $targetLanguageCode, $validate);
 
-            return $page->update($normalizedDefaultLanguageInput, $defaultLanguageCode, $validate);
+            return $page->update($normalizedDefaultLanguageInput, 'default', $validate);
         }
 
-        return parent::update($input, $languageCode, $validate);
+        return parent::update($input, $targetLanguageCode, $validate);
     }
 
     public function changeSlug(string $slug, ?string $languageCode = null): static
@@ -293,19 +293,14 @@ final class StripeCheckoutPage extends Page
     }
 
     /** @param array<string, mixed> $input */
-    private function assertOnlySettingsFieldsAreUpdated(array $input, ?string $languageCode): void
+    private function assertOnlySettingsFieldsAreUpdated(array $input, Language $language): void
     {
-        $allowed = array_fill_keys(
-            array_map('strtolower', array_keys($this->blueprint()->fields())),
-            true,
-        );
-        $stored = $this->version('latest')
-            ->content($languageCode ?? 'default')
-            ->data();
+        $blueprint = $this->blueprint();
+        $stored = $this->version('latest')->content($language)->data();
 
         foreach ($input as $field => $value) {
             if (
-                isset($allowed[$field]) === false
+                $blueprint->field((string) $field) === null
                 && in_array($field, self::STRUCTURAL_FIELDS, true) === false
                 // Kirby publishes the complete changes version.
                 // Preserve unknown legacy fields only when the save does not alter them.
@@ -319,8 +314,11 @@ final class StripeCheckoutPage extends Page
     }
 
     /** @param array<string, mixed> $input */
-    private function assertSettingUpdates(array $input, ?string $languageCode): void
-    {
+    private function assertSettingUpdates(
+        array $input,
+        ?string $languageCode,
+        ?Content $translatedContent,
+    ): void {
         $storedValues = [];
         $candidateValues = [];
 
@@ -329,7 +327,7 @@ final class StripeCheckoutPage extends Page
                 $update = $this->customFieldUpdate(
                     input: $input,
                     field: $field,
-                    languageCode: $languageCode,
+                    translatedContent: $translatedContent,
                 );
                 $storedValues[$name] = $update->storedValue();
                 $candidateValues[$name] = $update->candidateValue();
@@ -341,7 +339,7 @@ final class StripeCheckoutPage extends Page
                 $update = $this->shippingZoneUpdate(
                     input: $input,
                     field: $field,
-                    languageCode: $languageCode,
+                    translatedContent: $translatedContent,
                 );
                 $storedValues[$name] = $update->storedValue();
                 $candidateValues[$name] = $update->candidateValue();
@@ -349,7 +347,11 @@ final class StripeCheckoutPage extends Page
                 continue;
             }
 
-            $storedValues[$name] = $this->fieldValue($name);
+            // Kirby publishes the whole translation, including unchanged PHP-locked destinations.
+            // Compare each setting with the stored value in the language that owns it.
+            $storedValues[$name] = $translatedContent !== null && isset(self::DEFAULT_LANGUAGE_FIELDS[$field]) === false
+                ? $translatedContent->get($name)->value()
+                : $this->fieldValue($name);
             $candidateValues[$name] = array_key_exists($field, $input)
                 ? $input[$field]
                 : $storedValues[$name];
@@ -373,8 +375,8 @@ final class StripeCheckoutPage extends Page
             }
 
             $changed = match ($name) {
-                'customFields' => $this->customFieldStorageChanged($input[$field], $languageCode),
-                'shippingZones' => $this->shippingZoneStorageChanged($input[$field], $languageCode),
+                'customFields' => $this->customFieldStorageChanged($input[$field], $translatedContent),
+                'shippingZones' => $this->shippingZoneStorageChanged($input[$field], $translatedContent),
                 default => $candidate->value($name) !== $stored->value($name),
             };
 
@@ -385,9 +387,7 @@ final class StripeCheckoutPage extends Page
             }
         }
 
-        (new ConfigurationResolver(
-            languageCode: $languageCode ?? $this->kirby()->languageCode(),
-        ))->settings($options, $candidate);
+        (new ConfigurationResolver(languageCode: $languageCode))->settings($options, $candidate);
     }
 
     private function structuralChangeDenied(): PermissionException
@@ -399,27 +399,16 @@ final class StripeCheckoutPage extends Page
 
     private function fieldValue(string $fieldName): mixed
     {
-        $field = $this->content(
-            $this->kirby()->defaultLanguage()?->code(),
-        )->get($fieldName);
-
-        return $field instanceof Field ? $field->value() : null;
+        return $this->content('default')->get($fieldName)->value();
     }
 
-    private function customFieldStorageChanged(mixed $value, ?string $languageCode): bool
+    private function customFieldStorageChanged(mixed $value, ?Content $translatedContent): bool
     {
         $adapter = new CustomFieldStructureAdapter();
-        $defaultLanguageCode = $this->kirby()->defaultLanguage()?->code();
-        $targetLanguageCode = $languageCode ?? $this->kirby()->languageCode();
         $canonical = $adapter->canonical($this->fieldValue('customFields'));
 
-        if (
-            $defaultLanguageCode !== null
-            && $targetLanguageCode !== null
-            && $targetLanguageCode !== $defaultLanguageCode
-        ) {
-            $storedField = $this->content($targetLanguageCode)->get('customFields');
-            $storedValue = $storedField instanceof Field ? $storedField->value() : null;
+        if ($translatedContent !== null) {
+            $storedValue = $translatedContent->get('customFields')->value();
 
             return $adapter->overlay($canonical, $value)
                 !== $adapter->overlay($canonical, $storedValue);
@@ -428,20 +417,13 @@ final class StripeCheckoutPage extends Page
         return $adapter->canonical($value) !== $canonical;
     }
 
-    private function shippingZoneStorageChanged(mixed $value, ?string $languageCode): bool
+    private function shippingZoneStorageChanged(mixed $value, ?Content $translatedContent): bool
     {
         $adapter = new ShippingZoneStructureAdapter();
-        $defaultLanguageCode = $this->kirby()->defaultLanguage()?->code();
-        $targetLanguageCode = $languageCode ?? $this->kirby()->languageCode();
         $canonical = $adapter->canonical($this->fieldValue('shippingZones'));
 
-        if (
-            $defaultLanguageCode !== null
-            && $targetLanguageCode !== null
-            && $targetLanguageCode !== $defaultLanguageCode
-        ) {
-            $storedField = $this->content($targetLanguageCode)->get('shippingZones');
-            $storedValue = $storedField instanceof Field ? $storedField->value() : null;
+        if ($translatedContent !== null) {
+            $storedValue = $translatedContent->get('shippingZones')->value();
 
             return $adapter->overlay($canonical, $value)
                 !== $adapter->overlay($canonical, $storedValue);
@@ -457,20 +439,13 @@ final class StripeCheckoutPage extends Page
     private function customFieldUpdate(
         array $input,
         string $field,
-        ?string $languageCode,
+        ?Content $translatedContent,
     ): SettingUpdate {
         $adapter = new CustomFieldStructureAdapter();
         $canonical = $adapter->canonical($this->fieldValue('customFields'));
-        $defaultLanguageCode = $this->kirby()->defaultLanguage()?->code();
-        $targetLanguageCode = $languageCode ?? $this->kirby()->languageCode();
 
-        if (
-            $defaultLanguageCode !== null
-            && $targetLanguageCode !== null
-            && $targetLanguageCode !== $defaultLanguageCode
-        ) {
-            $storedField = $this->content($targetLanguageCode)->get('customFields');
-            $storedOverlay = $storedField instanceof Field ? $storedField->value() : null;
+        if ($translatedContent !== null) {
+            $storedOverlay = $translatedContent->get('customFields')->value();
             $candidateOverlay = array_key_exists($field, $input)
                 ? $input[$field]
                 : $storedOverlay;
@@ -498,20 +473,13 @@ final class StripeCheckoutPage extends Page
     private function shippingZoneUpdate(
         array $input,
         string $field,
-        ?string $languageCode,
+        ?Content $translatedContent,
     ): SettingUpdate {
         $adapter = new ShippingZoneStructureAdapter();
         $canonical = $adapter->canonical($this->fieldValue('shippingZones'));
-        $defaultLanguageCode = $this->kirby()->defaultLanguage()?->code();
-        $targetLanguageCode = $languageCode ?? $this->kirby()->languageCode();
 
-        if (
-            $defaultLanguageCode !== null
-            && $targetLanguageCode !== null
-            && $targetLanguageCode !== $defaultLanguageCode
-        ) {
-            $storedField = $this->content($targetLanguageCode)->get('shippingZones');
-            $storedOverlay = $storedField instanceof Field ? $storedField->value() : null;
+        if ($translatedContent !== null) {
+            $storedOverlay = $translatedContent->get('shippingZones')->value();
             $candidateOverlay = array_key_exists($field, $input)
                 ? $input[$field]
                 : $storedOverlay;
@@ -535,16 +503,11 @@ final class StripeCheckoutPage extends Page
     /** @return list<array<string, mixed>> */
     private function normalizeCustomFieldStorage(
         mixed $value,
-        ?string $defaultLanguageCode,
-        ?string $targetLanguageCode,
+        bool $isTranslation,
     ): array {
         $adapter = new CustomFieldStructureAdapter();
 
-        if (
-            $defaultLanguageCode !== null
-            && $targetLanguageCode !== null
-            && $targetLanguageCode !== $defaultLanguageCode
-        ) {
+        if ($isTranslation) {
             return $adapter->overlay(
                 $adapter->canonical($this->fieldValue('customFields')),
                 $value,
@@ -557,16 +520,11 @@ final class StripeCheckoutPage extends Page
     /** @return list<array<string, mixed>> */
     private function normalizeShippingZoneStorage(
         mixed $value,
-        ?string $defaultLanguageCode,
-        ?string $targetLanguageCode,
+        bool $isTranslation,
     ): array {
         $adapter = new ShippingZoneStructureAdapter();
 
-        if (
-            $defaultLanguageCode !== null
-            && $targetLanguageCode !== null
-            && $targetLanguageCode !== $defaultLanguageCode
-        ) {
+        if ($isTranslation) {
             return $adapter->overlay(
                 $adapter->canonical($this->fieldValue('shippingZones')),
                 $value,

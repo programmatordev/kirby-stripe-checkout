@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Kirby\Cms\App;
-use Kirby\Content\Field;
 use Kirby\Data\Yaml;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Support\TextValidator;
@@ -31,8 +30,7 @@ final class OptionPresetLibrary
             return [];
         }
 
-        $field = $page->content($this->kirby->defaultLanguage()?->code())->get('optionPresets');
-        $value = $field instanceof Field ? $field->value() : null;
+        $value = $page->content('default')->get('optionPresets')->value();
 
         if ($value === null || $value === '') {
             return [];

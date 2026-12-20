@@ -237,15 +237,12 @@ final class RuntimeFactory
     {
         $page = (new KirbyPageLocator())->find($this->kirby->site(), $reference);
 
-        return $this->productOptionsFactory()->forPage(
-            $page,
-            $this->products()->fields()->options(),
-        );
+        return $this->productOptionsFactory()->forPage($page);
     }
 
-    public function productOptionsFromField(Field $field): ProductOptions
+    public function productOptionsFromField(Page $page, Field $field): ProductOptions
     {
-        return $this->productOptionsFactory()->forField($field);
+        return $this->productOptionsFactory()->forPage($page, $field);
     }
 
     public function productStripePriceFromField(Field $field): ?StripePrice

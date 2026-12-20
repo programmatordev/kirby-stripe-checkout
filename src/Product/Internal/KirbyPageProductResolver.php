@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Product\Internal;
 
 use Kirby\Cms\File;
-use Kirby\Cms\Files;
-use Kirby\Cms\Page;
+use Kirby\Cms\Language;
 use Kirby\Content\Content;
-use Kirby\Content\Field;
 use ProgrammatorDev\StripeCheckout\Configuration\ProductConfiguration;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
@@ -39,13 +37,18 @@ final class KirbyPageProductResolver implements ProductResolverInterface
     ): Product {
         $page = $this->locator->find($context->site(), $request->reference());
         $fields = $this->configuration->fields();
-        $technicalContent = $this->technicalContent($page);
-        $displayContent = $this->displayContent($page, $context->languageCode());
-        $canonical = $this->optionsDefinition($this->field($technicalContent, $fields->options())->value());
-        $localized = $this->localizedOptions(
-            $canonical,
-            $this->field($displayContent, $fields->options())->value(),
-        );
+        $language = Language::ensure($context->languageCode());
+        $technicalContent = $page->content('default');
+        $canonical = $this->optionsDefinition($technicalContent->get($fields->options())->value());
+
+        if ($language->isDefault()) {
+            $displayContent = $technicalContent;
+            $localized = $canonical;
+        } else {
+            $displayContent = $page->content($language->code());
+            $localized = $this->localizedOptions($canonical, $displayContent->get($fields->options())->value());
+        }
+
         $variant = $this->matchedVariant($canonical, $request->selectedOptions());
         $resolvedRequest = new ProductRequest(
             $this->locator->canonicalReference($page),
@@ -75,7 +78,7 @@ final class KirbyPageProductResolver implements ProductResolverInterface
         $name = $this->localizedString($displayContent, $technicalContent, $fields->name());
 
         if ($canonical->options() === []) {
-            $sku = $this->optionalString($this->field($technicalContent, $fields->sku())->value());
+            $sku = $this->optionalString($technicalContent->get($fields->sku())->value());
         } elseif ($variant !== null) {
             $sku = $variant->sku();
         } else {
@@ -155,10 +158,10 @@ final class KirbyPageProductResolver implements ProductResolverInterface
         $imagesByUrl = [];
 
         foreach ($fields as $field) {
-            $files = $this->files($display, $field);
+            $files = $display->get($field)->toFiles();
 
             if ($files->isEmpty() && $display !== $technical) {
-                $files = $this->files($technical, $field);
+                $files = $technical->get($field)->toFiles();
             }
 
             foreach ($files as $file) {
@@ -174,50 +177,14 @@ final class KirbyPageProductResolver implements ProductResolverInterface
         return array_values($imagesByUrl);
     }
 
-    /** @return Files<File> */
-    private function files(Content $content, string $field): Files
-    {
-        // Kirby registers toFiles() as a core Field method at runtime.
-        /** @var Files<File> $files */
-        /** @phpstan-ignore-next-line method.notFound */
-        $files = $this->field($content, $field)->toFiles();
-
-        return $files;
-    }
-
-    private function technicalContent(Page $page): Content
-    {
-        $defaultLanguage = $page->kirby()->defaultLanguage();
-
-        return $defaultLanguage === null
-            ? $page->content()
-            : $page->content($defaultLanguage->code());
-    }
-
-    private function displayContent(Page $page, ?string $languageCode): Content
-    {
-        return $languageCode === null ? $page->content() : $page->content($languageCode);
-    }
-
     private function localizedString(Content $display, Content $technical, string $field): ?string
     {
-        return $this->optionalString($this->field($display, $field)->value())
-            ?? $this->optionalString($this->field($technical, $field)->value());
+        return $this->optionalString($display->get($field)->value())
+            ?? $this->optionalString($technical->get($field)->value());
     }
 
     private function optionalString(mixed $value): ?string
     {
         return is_string($value) && trim($value) !== '' ? trim($value) : null;
-    }
-
-    private function field(Content $content, string $name): Field
-    {
-        $field = $content->get($name);
-
-        if ($field instanceof Field === false) {
-            throw new InvalidProductException(ProductErrorCode::FIELD_INVALID);
-        }
-
-        return $field;
     }
 }

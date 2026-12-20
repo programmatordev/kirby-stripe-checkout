@@ -38,9 +38,12 @@ final class KirbyPageLocator
     public function canonicalReference(Page $page): string
     {
         try {
-            return $page->uuid()->toString();
+            $reference = $page->uuid()?->toString();
         } catch (Throwable $error) {
             throw new ProductNotFoundException($error);
         }
+
+        // A stored cart must still identify the same product after a page move or slug change.
+        return $reference ?? throw new ProductNotFoundException();
     }
 }

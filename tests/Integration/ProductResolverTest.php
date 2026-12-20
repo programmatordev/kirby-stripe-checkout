@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Kirby\Cms\Page;
-use Kirby\Content\Field;
 use Kirby\Data\Yaml;
 use Kirby\Filesystem\F;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
@@ -48,15 +47,14 @@ final class ProductResolverTest extends KirbyTestCase
             'requiresShipping' => 'yes',
             'sku' => 'SIMPLE-1',
         ]);
+        $pageUuid = self::uuidString($page);
+        $references = [$page->id(), $pageUuid];
         $plugin = $this->stripeCheckout();
 
-        foreach ([$page, $page->id(), $page->uuid()->toString()] as $reference) {
-            $product = $plugin->resolveProduct(new ProductRequest(
-                $reference instanceof Page ? $reference->id() : $reference,
-                2,
-            ));
+        foreach ($references as $reference) {
+            $product = $plugin->resolveProduct(new ProductRequest($reference, 2));
 
-            $this->assertSame($page->uuid()->toString(), $product->request()->reference());
+            $this->assertSame($pageUuid, $product->request()->reference());
             $this->assertSame(2, $product->request()->quantity());
             $this->assertSame('Simple product', $product->name());
             $this->assertTrue($product->requiresShipping());
@@ -77,48 +75,36 @@ final class ProductResolverTest extends KirbyTestCase
         ])->changeStatus('unlisted');
 
         $this->assertSame(
-            $unlisted->uuid()->toString(),
+            self::uuidString($unlisted),
             $plugin->resolveProduct(new ProductRequest($unlisted->id()))
                 ->request()
                 ->reference(),
         );
     }
 
-    public function testVariantResolutionUsesTechnicalFactsAndLocalizedLabels(): void
+    public function testProductResolutionRequiresACanonicalPageUuid(): void
     {
-        $this->restart(
-            [
-                self::PREFIX => [
-                    'settings' => [
-                        'currency' => 'EUR',
-                        'defaultRequiresShipping' => false,
-                    ],
+        $this->restart([
+            'content.uuid' => false,
+            self::PREFIX => [
+                'settings' => [
+                    'currency' => 'EUR',
+                    'defaultRequiresShipping' => false,
                 ],
             ],
-            [
-                ['code' => 'en', 'default' => true, 'locale' => 'en_US', 'name' => 'English'],
-                ['code' => 'pt', 'locale' => 'pt_PT', 'name' => 'Português'],
-            ],
-        );
-        $page = $this->publishedProduct('shirt', [
-            'title' => 'Shirt',
-            'price' => '20',
-            'requiresShipping' => 'no',
-            'options' => self::variantFixture(),
         ]);
-        $page = $page->update([
-            'title' => 'Camisola',
-            'options' => [
-                'options' => [[
-                    'id' => 'sizeOption000001',
-                    'label' => 'Tamanho',
-                    'values' => [
-                        ['id' => 'smallValue00001', 'label' => 'Pequeno'],
-                        ['id' => 'largeValue00001', 'label' => 'Grande'],
-                    ],
-                ]],
-            ],
-        ], 'pt');
+        $page = $this->publishedProduct('without-uuid', [
+            'title' => 'Product without UUID',
+            'price' => '16',
+        ]);
+
+        $this->expectException(ProductNotFoundException::class);
+        $this->stripeCheckout()->resolveProduct(new ProductRequest($page->id()));
+    }
+
+    public function testVariantResolutionUsesTechnicalFactsAndLocalizedLabels(): void
+    {
+        $page = $this->createMultilingualShirt(smallLabel: 'Pequeno');
         $this->kirby->setCurrentLanguage('pt');
         $request = new ProductRequest(
             $page->id(),
@@ -164,6 +150,27 @@ final class ProductResolverTest extends KirbyTestCase
         );
     }
 
+    public function testExplicitlyTranslatedOptionsKeepDefaultLanguageVariants(): void
+    {
+        $page = $this->createMultilingualShirt(smallLabel: '');
+        $this->kirby->setCurrentLanguage('en');
+        /** @phpstan-ignore-next-line method.notFound */
+        $view = $page->content('pt')->get('options')->toProductOptions();
+
+        $this->assertInstanceOf(ProductOptions::class, $view);
+        $this->assertSame('Tamanho', $view->options()[0]->name());
+        $this->assertSame('Small', $view->options()[0]->values()[0]->name());
+        $this->assertSame('Grande', $view->options()[0]->values()[1]->name());
+        $this->assertFalse($view->variants()[0]->enabled());
+
+        $largeVariant = $view->matchVariant(['sizeOption000001' => 'largeValue00001']);
+        $this->assertNotNull($largeVariant);
+        $this->assertSame('largeVariant001', $largeVariant->id());
+        $this->assertSame('SHIRT-L', $largeVariant->sku());
+        $this->assertSame('24.00', $largeVariant->price()?->getAmount()->toString());
+        $this->assertTrue($largeVariant->requiresShipping());
+    }
+
     public function testProductOptionsFieldConverterUsesTheCallingField(): void
     {
         $this->restart([
@@ -190,13 +197,15 @@ final class ProductResolverTest extends KirbyTestCase
         $this->assertInstanceOf(ProductOptions::class, $fieldView);
         $this->assertSame($configuredView->toArray(), $fieldView->toArray());
         $this->assertSame('Size', $fieldView->options()[0]->name());
+
+        /** @phpstan-ignore-next-line method.notFound */
+        $this->assertSame([], $page->options()->toProductOptions()->options());
     }
 
     public function testProductOptionsFieldConverterRequiresAPageField(): void
     {
         $field = $this->kirby->site()->content()->get('options');
 
-        $this->assertInstanceOf(Field::class, $field);
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage('product.field_invalid');
 
@@ -320,7 +329,7 @@ final class ProductResolverTest extends KirbyTestCase
                 'filename' => 'image-' . $index . '.jpg',
                 'source' => $source,
             ]);
-            $references[] = $file->uuid()->toString();
+            $references[] = self::uuidString($file);
         }
 
         $page = $page->update(['productImages' => Yaml::encode($references)]);
@@ -331,7 +340,7 @@ final class ProductResolverTest extends KirbyTestCase
         $this->assertStringEndsWith('/image-8.jpg', $product->imageUrls()[7]);
         $this->assertTrue($product->metadata()['imagesTruncated'] ?? false);
         $this->assertNotNull($product->image());
-        $this->assertSame($references[0], $product->image()->uuid()->toString());
+        $this->assertSame($references[0], self::uuidString($product->image()));
         $this->assertSame($product->imageUrls()[0], $product->image()->url());
     }
 
@@ -504,6 +513,59 @@ final class ProductResolverTest extends KirbyTestCase
             $this->assertSame('product.resolver_failed', $error->errorCode());
             $this->assertInstanceOf(\RuntimeException::class, $error->getPrevious());
         }
+    }
+
+    private function createMultilingualShirt(string $smallLabel): Page
+    {
+        $this->restart(
+            [
+                self::PREFIX => [
+                    'settings' => [
+                        'currency' => 'EUR',
+                        'defaultRequiresShipping' => false,
+                    ],
+                ],
+            ],
+            [
+                [
+                    'code' => 'en',
+                    'default' => true,
+                    'locale' => 'en_US',
+                    'name' => 'English',
+                ],
+                [
+                    'code' => 'pt',
+                    'locale' => 'pt_PT',
+                    'name' => 'Português',
+                ],
+            ],
+        );
+        $page = $this->publishedProduct('shirt', [
+            'title' => 'Shirt',
+            'price' => '20',
+            'requiresShipping' => 'no',
+            'options' => self::variantFixture(),
+        ]);
+
+        return $page->update([
+            'title' => 'Camisola',
+            'options' => [
+                'options' => [[
+                    'id' => 'sizeOption000001',
+                    'label' => 'Tamanho',
+                    'values' => [
+                        [
+                            'id' => 'smallValue00001',
+                            'label' => $smallLabel,
+                        ],
+                        [
+                            'id' => 'largeValue00001',
+                            'label' => 'Grande',
+                        ],
+                    ],
+                ]],
+            ],
+        ], 'pt');
     }
 
     /** @param array<string, mixed> $content */

@@ -7,7 +7,6 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use Brick\Money\Money;
 use DateTimeImmutable;
 use Kirby\Cms\Page;
-use Kirby\Content\Field;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
@@ -370,9 +369,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
             $this->assertSame('tax.code_invalid', $error->errorCode());
         }
 
-        $field = $page->content()->get('taxCode');
-        $this->assertInstanceOf(Field::class, $field);
-        $this->assertSame('txcd_test', $field->value());
+        $this->assertSame('txcd_test', $page->content()->get('taxCode')->value());
     }
 
     public function testProductClassificationUsesOnlyTheConfiguredCredentialCatalogue(): void

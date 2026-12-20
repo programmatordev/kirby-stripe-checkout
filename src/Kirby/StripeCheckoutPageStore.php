@@ -7,7 +7,6 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 use InvalidArgumentException;
 use Kirby\Cms\App;
 use Kirby\Cms\Page;
-use Kirby\Content\Field;
 use Kirby\Data\Yaml;
 use ProgrammatorDev\StripeCheckout\Configuration\PageSettings;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
@@ -183,9 +182,7 @@ final class StripeCheckoutPageStore
 
     private function fieldValue(Page $page, string $fieldName, string $language = 'default'): mixed
     {
-        $field = $page->content($language)->get($fieldName);
-
-        return $field instanceof Field ? $field->value() : null;
+        return $page->content($language)->get($fieldName)->value();
     }
 
     /** @return list<array<string, mixed>>|null */
@@ -200,14 +197,8 @@ final class StripeCheckoutPageStore
         try {
             $adapter = new CustomFieldStructureAdapter();
             $canonical = $adapter->canonical($canonicalValue);
-            $defaultLanguageCode = $this->kirby->defaultLanguage()?->code();
-            $currentLanguageCode = $this->kirby->languageCode();
 
-            if (
-                $defaultLanguageCode !== null
-                && $currentLanguageCode !== null
-                && $currentLanguageCode !== $defaultLanguageCode
-            ) {
+            if ($this->kirby->language()?->isDefault() === false) {
                 $localized = $adapter->localized(
                     $canonical,
                     $this->fieldValue($page, 'customFields', 'current'),
@@ -238,14 +229,8 @@ final class StripeCheckoutPageStore
         try {
             $adapter = new ShippingZoneStructureAdapter();
             $canonical = $adapter->canonical($canonicalValue);
-            $defaultLanguageCode = $this->kirby->defaultLanguage()?->code();
-            $currentLanguageCode = $this->kirby->languageCode();
 
-            if (
-                $defaultLanguageCode !== null
-                && $currentLanguageCode !== null
-                && $currentLanguageCode !== $defaultLanguageCode
-            ) {
+            if ($this->kirby->language()?->isDefault() === false) {
                 $localized = $adapter->localized(
                     $canonical,
                     $this->fieldValue($page, 'shippingZones', 'current'),

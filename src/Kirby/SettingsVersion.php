@@ -57,11 +57,13 @@ final class SettingsVersion extends Version
     {
         $latest = $this->model->version('latest')->read($language);
 
-        // Initial native Page creation may establish blueprint defaults.
-        // Once content exists, both pending saves and publication retain its shadows.
-        if ($latest === null) {
+        // Only initial Page creation may establish blueprint defaults.
+        // New translations leave locked fields unset so they can inherit the default language's values.
+        if ($latest === null && Language::ensure($language)->isDefault()) {
             return $fields;
         }
+
+        $latest ??= [];
 
         /** @var array<string, mixed> $options */
         $options = $this->model->kirby()->options();

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Product\Internal;
 
 use Closure;
+use Kirby\Cms\Language;
 use Kirby\Cms\Page;
-use Kirby\Content\Content;
 use Kirby\Content\Field;
 use ProgrammatorDev\StripeCheckout\Configuration\ProductConfiguration;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
@@ -42,44 +42,29 @@ final class ProductOptionsFactory
         private readonly ?Closure $taxCodeValidator = null,
     ) {}
 
-    public function forPage(Page $page, string $field): ProductOptions
+    public function forPage(Page $page, ?Field $field = null): ProductOptions
     {
-        $languageCode = $this->context->languageCode();
-        $content = $languageCode === null
-            ? $page->content()
-            : $page->content($languageCode);
+        $fields = $this->configuration->fields();
+        $language = Language::ensure($this->context->languageCode());
+        $technicalContent = $page->content('default');
 
-        return $this->fromField($this->field($content, $field), $page, $languageCode);
-    }
+        // The calling field can come from a different language than the current request.
+        // Only the default language owns variant IDs, prices and availability.
+        $fieldName = $field?->key() ?? $fields->options();
+        $technicalValue = $technicalContent->get($fieldName)->value();
 
-    public function forField(Field $field): ProductOptions
-    {
-        $page = $field->parent();
-
-        if ($page instanceof Page === false) {
-            throw new InvalidProductException(ProductErrorCode::FIELD_INVALID);
+        if ($field === null && $language->isDefault() === false) {
+            $field = $page->content($language->code())->get($fieldName);
         }
 
-        return $this->fromField($field, $page, $this->context->languageCode());
-    }
-
-    private function fromField(Field $field, Page $page, ?string $languageCode): ProductOptions
-    {
-        $defaultLanguage = $page->kirby()->defaultLanguage();
-        $isTranslation = $defaultLanguage !== null
-            && $languageCode !== null
-            && $defaultLanguage->code() !== $languageCode;
-        // Translations may change names, but the default language owns IDs and commerce facts.
-        $technical = $isTranslation
-            ? $this->technicalContentValue($page, $field->key())
-            : $field->value();
-        $translated = $isTranslation ? $field->value() : null;
-        $technicalContent = $this->technicalContent($page);
-        $fields = $this->configuration->fields();
+        $displayValue = $field?->value() ?? $technicalValue;
 
         try {
-            $canonical = $this->schema->canonical($technical);
-            $localized = $this->schema->localized($canonical, $translated);
+            $canonical = $this->schema->canonical($technicalValue);
+            // Kirby falls back to default content for missing translations, so avoid parsing the same YAML twice.
+            $localized = $displayValue === $technicalValue
+                ? $canonical
+                : $this->schema->localized($canonical, $displayValue);
         } catch (Throwable $error) {
             throw new InvalidProductException(ProductErrorCode::OPTIONS_INVALID, $error);
         }
@@ -151,30 +136,5 @@ final class ProductOptionsFactory
         }
 
         return ($this->stripePriceResolver)($reference);
-    }
-
-    private function technicalContentValue(Page $page, string $field): mixed
-    {
-        return $this->field($this->technicalContent($page), $field)->value();
-    }
-
-    private function technicalContent(Page $page): Content
-    {
-        $defaultLanguage = $page->kirby()->defaultLanguage();
-
-        return $defaultLanguage === null
-            ? $page->content()
-            : $page->content($defaultLanguage->code());
-    }
-
-    private function field(Content $content, string $name): Field
-    {
-        $field = $content->get($name);
-
-        if ($field instanceof Field === false) {
-            throw new InvalidProductException(ProductErrorCode::FIELD_INVALID);
-        }
-
-        return $field;
     }
 }

@@ -96,7 +96,7 @@ App::plugin(
                     throw new InvalidProductException(ProductErrorCode::FIELD_INVALID);
                 }
 
-                return (new RuntimeFactory($page->kirby()))->productOptionsFromField($field);
+                return (new RuntimeFactory($page->kirby()))->productOptionsFromField($page, $field);
             },
             'toProductStripePrice' => function (Field $field): ?StripePrice {
                 $page = $field->parent();

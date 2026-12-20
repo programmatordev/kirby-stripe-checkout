@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Product\Internal;
 
 use Kirby\Content\Content;
-use Kirby\Content\Field;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Configuration\ProductFields;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
@@ -37,7 +36,7 @@ final class ProductCommerceResolver
     ): Price|StripePriceReference {
         if ($context->priceSource() === PriceSource::Stripe) {
             $priceId = $variant?->stripePriceId();
-            $priceId ??= $this->optionalString($this->field($content, $fields->stripePrice())->value());
+            $priceId ??= $this->optionalString($content->get($fields->stripePrice())->value());
 
             if ($priceId === null) {
                 throw new InvalidProductException(ProductErrorCode::PRICE_MISSING);
@@ -47,7 +46,7 @@ final class ProductCommerceResolver
         }
 
         $amount = $variant?->price();
-        $amount ??= $this->optionalString($this->field($content, $fields->price())->value());
+        $amount ??= $this->optionalString($content->get($fields->price())->value());
         $currency = $context->settings()->currency();
 
         if ($amount === null || $currency === null) {
@@ -70,7 +69,7 @@ final class ProductCommerceResolver
         ProductResolutionContext $context,
     ): bool {
         $shipping = $variant?->shippingOverride();
-        $shipping ??= $this->shippingValue($this->field($content, $fields->requiresShipping())->value());
+        $shipping ??= $this->shippingValue($content->get($fields->requiresShipping())->value());
         $shipping ??= $context->settings()->defaultRequiresShipping();
 
         if ($shipping === null) {
@@ -91,7 +90,7 @@ final class ProductCommerceResolver
             return null;
         }
 
-        $value = $variant?->taxCodeId() ?? $this->field($content, $fields->taxCode())->value();
+        $value = $variant?->taxCodeId() ?? $content->get($fields->taxCode())->value();
 
         // Omission delegates to Stripe's account preset; never invent a code.
         // https://docs.stripe.com/tax/products-prices-tax-codes-tax-behavior
@@ -121,16 +120,5 @@ final class ProductCommerceResolver
     private function optionalString(mixed $value): ?string
     {
         return is_string($value) && trim($value) !== '' ? trim($value) : null;
-    }
-
-    private function field(Content $content, string $name): Field
-    {
-        $field = $content->get($name);
-
-        if ($field instanceof Field === false) {
-            throw new InvalidProductException(ProductErrorCode::FIELD_INVALID);
-        }
-
-        return $field;
     }
 }

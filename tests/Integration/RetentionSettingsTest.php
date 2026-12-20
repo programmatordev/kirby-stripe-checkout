@@ -237,9 +237,11 @@ final class RetentionSettingsTest extends KirbyTestCase
             $this->assertFalse($content['cleanupunpaidorders']);
             $this->assertSame('no', $content['defaultrequiresshipping']);
             $this->assertSame(21.0, $content['incompleteorderretentiondays']);
-            $fields = Fields::for($page)->fill($content);
-            $this->assertTrue($fields->field('cleanupIncompleteOrders')->toFormValue());
-            $this->assertFalse($fields->field('cleanupUnpaidOrders')->toFormValue());
+
+            // Kirby passes unknown fields through unchanged, which could hide a missing toggle.
+            $values = Fields::for($page)->fill($content, passthrough: false)->toFormValues();
+            $this->assertTrue($values['cleanupincompleteorders']);
+            $this->assertFalse($values['cleanupunpaidorders']);
         }
 
         $this->assertSame($before, $page->version('latest')->read('default'));

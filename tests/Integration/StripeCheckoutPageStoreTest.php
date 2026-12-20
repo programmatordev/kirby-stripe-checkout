@@ -7,7 +7,6 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use Closure;
 use Kirby\Api\Controller\Changes;
 use Kirby\Cms\Page;
-use Kirby\Content\Field;
 use Kirby\Data\Yaml;
 use Kirby\Exception\NotFoundException;
 use Kirby\Exception\PermissionException;
@@ -151,24 +150,7 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
 
     public function testTechnicalSettingsAreWrittenToTheDefaultLanguage(): void
     {
-        $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(
-            languages: [
-                [
-                    'code' => 'en',
-                    'default' => true,
-                    'locale' => 'en_US',
-                    'name' => 'English',
-                ],
-                [
-                    'code' => 'pt',
-                    'locale' => 'pt_PT',
-                    'name' => 'Português',
-                ],
-            ],
-        );
-        $this->kirby = $this->environment->app();
-
+        $this->restartWithLanguages();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $this->kirby->setCurrentLanguage('pt');
         $page = $page->update([
@@ -205,12 +187,7 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
 
     public function testCheckoutDestinationsRemainTranslated(): void
     {
-        $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(languages: [
-            ['code' => 'en', 'default' => true, 'locale' => 'en_GB', 'name' => 'English'],
-            ['code' => 'pt', 'locale' => 'pt_PT', 'name' => 'Português'],
-        ]);
-        $this->kirby = $this->environment->app();
+        $this->restartWithLanguages();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $this->kirby->setCurrentLanguage('pt');
         $page = $page->update([
@@ -231,14 +208,102 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         $this->assertNull((new StripeCheckoutPageStore($this->kirby))->settings()->successDestination());
     }
 
+    public function testPublishingATranslationPreservesTheDestinationStoredBeforeAPhpLock(): void
+    {
+        $this->restartWithLanguages();
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $page = $page->update(['successDestination' => '/thank-you'], 'en');
+        $page->update(['successDestination' => '/obrigado'], 'pt');
+
+        $this->kirby = $this->kirby->clone([
+            'options' => [self::PREFIX => ['settings' => ['successDestination' => '/locked']]],
+        ]);
+        $this->kirby->impersonate('kirby');
+        $this->kirby->setCurrentLanguage('pt');
+        $store = new StripeCheckoutPageStore($this->kirby);
+        $page = $store->page();
+        $this->assertNotNull($page);
+
+        Changes::publish($page, ['cancelDestination' => '/cancelar']);
+
+        $page = $store->page();
+        $this->assertNotNull($page);
+        $this->assertSame('/cancelar', $this->languageFieldValue($page, 'cancelDestination', 'pt'));
+        $this->assertSame('/obrigado', $this->languageFieldValue($page, 'successDestination', 'pt'));
+        $this->assertSame('/thank-you', $this->languageFieldValue($page, 'successDestination', 'en'));
+        $this->assertSame('/locked', $this->settings()->successDestination());
+
+        // The English value is still a change when explicitly updating Portuguese.
+        $this->kirby->setCurrentLanguage('en');
+        $this->expectException(PermissionException::class);
+        $page->update(['successDestination' => '/thank-you'], 'pt');
+    }
+
+    public function testFirstTranslationDoesNotStoreThePhpLockedDestinationFromThePanel(): void
+    {
+        $this->restartWithLanguages([
+            self::PREFIX => ['settings' => ['successDestination' => '/locked']],
+        ]);
+        $store = new StripeCheckoutPageStore($this->kirby);
+        $page = $store->initialize();
+        $this->kirby->setCurrentLanguage('pt');
+
+        Changes::publish($page, [
+            'successDestination' => '/locked',
+            'cancelDestination' => '/cancelar',
+        ]);
+
+        $translation = $store->page()?->version('latest')->read('pt');
+        $this->assertNotNull($translation);
+        $this->assertSame('/cancelar', $translation['canceldestination']);
+        $this->assertArrayNotHasKey('successdestination', $translation);
+    }
+
+    public function testLanguageShortcutsPreserveCustomFieldsAndShippingZones(): void
+    {
+        $this->restartWithLanguages();
+        $store = new StripeCheckoutPageStore($this->kirby);
+        $page = $store->initialize();
+        $this->kirby->setCurrentLanguage('pt');
+
+        $customField = [
+            'id' => 'field00000000001',
+            'label' => 'Reference',
+            'type' => 'text',
+        ];
+        $zone = [
+            'name' => 'Worldwide',
+            'scope' => 'fallback',
+            'options' => [[
+                'key' => 'standard',
+                'label' => 'Standard delivery',
+                'amount' => '4.90',
+            ]],
+        ];
+        $page = $page->update([
+            'currency' => 'EUR',
+            'customFields' => [$customField],
+            'shippingZones' => [$zone],
+        ], 'default');
+
+        $this->kirby->setCurrentLanguage('en');
+        $settings = $store->settings();
+        $this->assertSame('Reference', $settings->customFields()[0]['label'] ?? null);
+        $this->assertSame('Worldwide', $settings->shippingZones()[0]['name'] ?? null);
+
+        $page->update([
+            'customFields' => [[...$customField, 'label' => 'Gift message']],
+            'shippingZones' => [[...$zone, 'name' => 'International']],
+        ], 'current');
+
+        $settings = $store->settings();
+        $this->assertSame('Gift message', $settings->customFields()[0]['label'] ?? null);
+        $this->assertSame('International', $settings->shippingZones()[0]['name'] ?? null);
+    }
+
     public function testOptionPresetsRemainOwnedByTheDefaultLanguage(): void
     {
-        $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(languages: [
-            ['code' => 'en', 'default' => true, 'locale' => 'en_US', 'name' => 'English'],
-            ['code' => 'pt', 'locale' => 'pt_PT', 'name' => 'Português'],
-        ]);
-        $this->kirby = $this->environment->app();
+        $this->restartWithLanguages();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $this->kirby->setCurrentLanguage('pt');
         $page = $page->update(['optionPresets' => [[
@@ -453,6 +518,23 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         $this->assertSame('', $this->fieldValue($page, 'variantPresets'));
     }
 
+    public function testLegacyFieldsAreProtectedInTheCurrentLanguageWhenNoLanguageIsSpecified(): void
+    {
+        $this->restartWithLanguages();
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $latest = $page->version('latest');
+        $latest->save(['projectReference' => 'store-en'], 'en');
+        $latest->save(['projectReference' => 'store-pt'], 'pt');
+        $this->kirby->setCurrentLanguage('pt');
+
+        $page = $page->update(['projectReference' => 'store-pt']);
+        $this->assertSame('store-pt', $this->languageFieldValue($page, 'projectReference', 'pt'));
+
+        $this->expectException(PermissionException::class);
+        $this->expectExceptionMessage('Only plugin-owned');
+        $page->update(['projectReference' => 'store-en']);
+    }
+
     public function testModelRejectsUnknownFields(): void
     {
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
@@ -650,6 +732,29 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         return $this->kirby->site()->stripeCheckout()->settings();
     }
 
+    /** @param array<string, mixed> $options */
+    private function restartWithLanguages(array $options = []): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            options: $options,
+            languages: [
+                [
+                    'code' => 'en',
+                    'default' => true,
+                    'locale' => 'en_GB',
+                    'name' => 'English',
+                ],
+                [
+                    'code' => 'pt',
+                    'locale' => 'pt_PT',
+                    'name' => 'Português',
+                ],
+            ],
+        );
+        $this->kirby = $this->environment->app();
+    }
+
     /** @param array<string, mixed> $content */
     private function restartWithDraftPage(string $template, array $content): void
     {
@@ -689,8 +794,6 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         string $fieldName,
         ?string $languageCode,
     ): mixed {
-        $field = $page->content($languageCode)->get($fieldName);
-
-        return $field instanceof Field ? $field->value() : null;
+        return $page->content($languageCode)->get($fieldName)->value();
     }
 }
