@@ -1,0 +1,13 @@
+label: programmatordev.stripe-checkout.product.shipping.label
+help: programmatordev.stripe-checkout.product.shipping.help
+type: select
+translate: false
+default: inherit
+# Kirby treats plain option labels as literal text. Use '*' to resolve translation keys.
+options:
+  inherit:
+    '*': programmatordev.stripe-checkout.product.shipping.inherit
+  'yes':
+    '*': programmatordev.stripe-checkout.product.shipping.yes
+  'no':
+    '*': programmatordev.stripe-checkout.product.shipping.no

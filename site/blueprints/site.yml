@@ -1,11 +1,11 @@
 title: Site
 
-sections:
+fields:
   storefront:
     label: Storefront fixtures
-    type: pages
+    type: pagelist
     status: listed
-    templates:
+    blueprints:
       - home
       - products
       - checkout

@@ -1,0 +1,4 @@
+label: programmatordev.stripe-checkout.product.images.label
+help: programmatordev.stripe-checkout.product.images.help
+type: filepicker
+multiple: true

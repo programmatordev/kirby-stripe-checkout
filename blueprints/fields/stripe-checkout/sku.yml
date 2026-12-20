@@ -1,0 +1,4 @@
+label: programmatordev.stripe-checkout.product.sku.label
+help: programmatordev.stripe-checkout.product.sku.help
+type: text
+translate: false

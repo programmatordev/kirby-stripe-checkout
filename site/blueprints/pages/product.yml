@@ -4,26 +4,23 @@ options:
   changeTemplate: false
   move: false
 
-columns:
-  main:
-    width: 1/1
-    fields:
-      price:
-        extends: fields/stripe-checkout/price
-      stripePrice:
-        extends: fields/stripe-checkout/stripe-price
-      taxCode:
-        extends: fields/stripe-checkout/tax-code
-      description:
-        extends: fields/stripe-checkout/description
-      productImages:
-        extends: fields/stripe-checkout/images
-      sku:
-        extends: fields/stripe-checkout/sku
-      requiresShipping:
-        extends: fields/stripe-checkout/requires-shipping
-      options:
-        extends: fields/stripe-checkout/options
-      developmentFixture:
-        type: hidden
-        default: true
+fields:
+  price:
+    extends: fields/stripe-checkout/price
+  stripePrice:
+    extends: fields/stripe-checkout/stripe-price
+  taxCode:
+    extends: fields/stripe-checkout/tax-code
+  description:
+    extends: fields/stripe-checkout/description
+  productImages:
+    extends: fields/stripe-checkout/images
+  sku:
+    extends: fields/stripe-checkout/sku
+  requiresShipping:
+    extends: fields/stripe-checkout/requires-shipping
+  options:
+    extends: fields/stripe-checkout/options
+  developmentFixture:
+    type: hidden
+    default: true

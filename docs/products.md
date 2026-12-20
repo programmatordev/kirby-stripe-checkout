@@ -33,9 +33,9 @@ fields:
     extends: fields/stripe-checkout/options
 ```
 
-Each blueprint defines one field and can be placed in any tab, section, or column. The field handle is chosen by the developer; the natural handles above match the plugin's default mapping. `productImages` deliberately avoids Kirby's existing `$page->images()` method. Omit fields the store does not use. The plugin does not add a product currency because every product uses the configured store currency.
+Define each field once in the root `fields` map. If you use tabs or columns, reference the fields by name in the layout. The handles above match the plugin's default mapping. `productImages` deliberately avoids Kirby's existing `$page->images()` method. Omit fields the store does not use. The plugin does not add a product currency because every product uses the configured store currency.
 
-The complete reusable set is `name`, `price`, `stripe-price`, `description`, `images`, `sku`, `requires-shipping`, and `options`, all below `fields/stripe-checkout/`. The Page title is the default product name. If a separate name field is needed, extend `fields/stripe-checkout/name` under the chosen handle and map `products.fields.name` to it.
+The complete reusable set is `name`, `price`, `stripe-price`, `tax-code`, `description`, `images`, `sku`, `requires-shipping`, and `options`, all below `fields/stripe-checkout/`. The Page title is the default product name. If a separate name field is needed, extend `fields/stripe-checkout/name` under the chosen handle and map `products.fields.name` to it.
 
 Including both price fields lets the store switch its configured price source without changing the blueprint. Both fields remain visible in the Panel, but only the active source is editable. The inactive value is preserved and ignored. Stores that will never switch can include only the relevant field.
 
@@ -86,8 +86,9 @@ The image fields are read in order and duplicate URLs are removed. The first eig
 For Kirby prices with Automatic Tax enabled, add this optional field to your product blueprint:
 
 ```yaml
-taxCode:
-  extends: fields/stripe-checkout/tax-code
+fields:
+  taxCode:
+    extends: fields/stripe-checkout/tax-code
 ```
 
 Select a classification from the searchable Stripe catalogue; the field stores only its `txcd_...` ID. Use `products.fields.taxCode` to map an existing field instead. The default language owns this technical value. Each variant can override it in its drawer; an empty override uses the product default. A custom product resolver can supply another effective classification with `taxCode: new TaxCode($id)`.

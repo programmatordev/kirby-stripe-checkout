@@ -5,28 +5,17 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Kirby\Cms\App;
-use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 
 /**
- * Builds independently reusable product field blueprints.
+ * Builds the product fields that depend on the current store settings.
  *
  * @internal
  */
 final class ProductBlueprint
 {
-    /** @return array<string, mixed> */
-    public static function name(App $kirby): array
-    {
-        return [
-            'label' => 'programmatordev.stripe-checkout.product.name.label',
-            'help' => 'programmatordev.stripe-checkout.product.name.help',
-            'type' => 'text',
-        ];
-    }
-
     /** @return array<string, mixed> */
     public static function price(App $kirby): array
     {
@@ -99,77 +88,17 @@ final class ProductBlueprint
     }
 
     /** @return array<string, mixed> */
-    public static function description(App $kirby): array
-    {
-        return [
-            'label' => 'programmatordev.stripe-checkout.product.description.label',
-            'help' => 'programmatordev.stripe-checkout.product.description.help',
-            'type' => 'textarea',
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    public static function taxCode(App $kirby): array
-    {
-        return [
-            'label' => 'programmatordev.stripe-checkout.product.taxCode.label',
-            'help' => 'programmatordev.stripe-checkout.product.taxCode.help',
-            'translate' => false,
-            'type' => 'stripe-checkout-tax-code',
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    public static function images(App $kirby): array
-    {
-        return [
-            'label' => 'programmatordev.stripe-checkout.product.images.label',
-            'help' => 'programmatordev.stripe-checkout.product.images.help',
-            'multiple' => true,
-            'type' => 'files',
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    public static function sku(App $kirby): array
-    {
-        return [
-            'label' => 'programmatordev.stripe-checkout.product.sku.label',
-            'help' => 'programmatordev.stripe-checkout.product.sku.help',
-            'translate' => false,
-            'type' => 'text',
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    public static function requiresShipping(App $kirby): array
-    {
-        return [
-            'label' => 'programmatordev.stripe-checkout.product.shipping.label',
-            'help' => 'programmatordev.stripe-checkout.product.shipping.help',
-            'default' => 'inherit',
-            'empty' => false,
-            'options' => [
-                'inherit' => ['*' => 'programmatordev.stripe-checkout.product.shipping.inherit'],
-                'yes' => ['*' => 'programmatordev.stripe-checkout.product.shipping.yes'],
-                'no' => ['*' => 'programmatordev.stripe-checkout.product.shipping.no'],
-            ],
-            'translate' => false,
-            'type' => 'select',
-        ];
-    }
-
-    /** @return array<string, mixed> */
     public static function options(App $kirby): array
     {
         try {
             $settings = (new RuntimeFactory($kirby))->settings();
-            $currency = $settings->currency();
-
-            if ($currency === null) {
-                throw new ConfigurationException(ConfigurationErrorCode::REQUIRED_MISSING, 'settings.currency');
-            }
         } catch (ConfigurationException) {
+            return self::configurationWarning();
+        }
+
+        $currency = $settings->currency();
+
+        if ($currency === null) {
             return self::configurationWarning();
         }
 

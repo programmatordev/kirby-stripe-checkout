@@ -4,9 +4,9 @@ options:
   changeTemplate: false
   delete: false
 
-sections:
+fields:
   products:
-    type: pages
+    type: pagelist
     status: listed
-    templates:
+    blueprints:
       - product

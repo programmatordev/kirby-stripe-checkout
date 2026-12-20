@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
-use ProgrammatorDev\StripeCheckout\Kirby\ProductBlueprint;
+use Kirby\Blueprint\Blueprint;
+use Kirby\Form\Field\SelectField;
+use Kirby\Form\Form;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
@@ -23,8 +25,8 @@ final class ProductBlueprintTest extends KirbyTestCase
                 ],
             ],
         ]);
-        $price = ProductBlueprint::price($this->kirby);
-        $options = ProductBlueprint::options($this->kirby);
+        $price = Blueprint::load('fields/stripe-checkout/price');
+        $options = Blueprint::load('fields/stripe-checkout/options');
 
         $this->assertSame('EUR', $price['after'] ?? null);
         $this->assertSame('text', $price['type'] ?? null);
@@ -34,7 +36,7 @@ final class ProductBlueprintTest extends KirbyTestCase
             'stripe-checkout-options',
             $options['type'] ?? null,
         );
-        $stripePrice = ProductBlueprint::stripePrice($this->kirby);
+        $stripePrice = Blueprint::load('fields/stripe-checkout/stripe-price');
         $this->assertSame('stripe-checkout-price', $stripePrice['type'] ?? null);
         $this->assertTrue($stripePrice['disabled'] ?? false);
         $this->assertTrue($stripePrice['sourceInactive'] ?? false);
@@ -52,8 +54,8 @@ final class ProductBlueprintTest extends KirbyTestCase
             ],
         ]);
 
-        $price = ProductBlueprint::price($this->kirby);
-        $stripePrice = ProductBlueprint::stripePrice($this->kirby);
+        $price = Blueprint::load('fields/stripe-checkout/price');
+        $stripePrice = Blueprint::load('fields/stripe-checkout/stripe-price');
 
         $this->assertSame('text', $price['type'] ?? null);
         $this->assertTrue($price['disabled'] ?? false);
@@ -71,36 +73,54 @@ final class ProductBlueprintTest extends KirbyTestCase
             ],
         ]);
 
-        $price = ProductBlueprint::price($this->kirby);
+        $price = Blueprint::load('fields/stripe-checkout/price');
         $this->assertSame('text', $price['type'] ?? null);
         $this->assertTrue($price['disabled'] ?? false);
-        $stripePrice = ProductBlueprint::stripePrice($this->kirby);
+        $stripePrice = Blueprint::load('fields/stripe-checkout/stripe-price');
         $this->assertSame('info', $stripePrice['type'] ?? null);
         $this->assertSame('warning', $stripePrice['theme'] ?? null);
     }
 
-    public function testProductFieldsAreIndependentBlueprints(): void
+    public function testProjectCanRenameTheShippingFieldAndKeepItsStoredValues(): void
     {
-        $this->assertSame('text', ProductBlueprint::name($this->kirby)['type'] ?? null);
-        $this->assertSame('textarea', ProductBlueprint::description($this->kirby)['type'] ?? null);
-        $this->assertSame('files', ProductBlueprint::images($this->kirby)['type'] ?? null);
-        $this->assertSame('text', ProductBlueprint::sku($this->kirby)['type'] ?? null);
-        $this->assertSame('select', ProductBlueprint::requiresShipping($this->kirby)['type'] ?? null);
-        $stripePrice = ProductBlueprint::stripePrice($this->kirby);
-        $this->assertSame('stripe-checkout-price', $stripePrice['type'] ?? null);
-        $this->assertTrue($stripePrice['disabled'] ?? false);
+        $this->environment->workspace()->writePageBlueprint('product', [
+            'title' => 'Product',
+            'fields' => [
+                'delivery' => [
+                    'extends' => 'fields/stripe-checkout/requires-shipping',
+                    'label' => 'Physical product',
+                ],
+            ],
+        ]);
+        $page = $this->kirby->site()->createChild([
+            'slug' => 'product',
+            'template' => 'product',
+            'content' => ['delivery' => 'no'],
+        ]);
+        $form = Form::for($page);
+        $delivery = $form->field('delivery');
+
+        $this->assertInstanceOf(SelectField::class, $delivery);
+        $this->assertSame('Physical product', $delivery->label());
+        $this->assertFalse($delivery->translate());
+        $this->assertEqualsCanonicalizing(['inherit', 'yes', 'no'], $delivery->optionValues());
+        $this->assertSame('no', $form->toStoredValues()['delivery']);
     }
 
     public function testIncompleteSettingsOnlyReplaceDependentFieldsWithAWarning(): void
     {
-        $price = ProductBlueprint::price($this->kirby);
-        $options = ProductBlueprint::options($this->kirby);
+        $price = Blueprint::load('fields/stripe-checkout/price');
+        $options = Blueprint::load('fields/stripe-checkout/options');
 
         $this->assertSame('info', $price['type'] ?? null);
         $this->assertSame('warning', $price['theme'] ?? null);
         $this->assertSame('info', $options['type'] ?? null);
         $this->assertSame('warning', $options['theme'] ?? null);
-        $this->assertSame('textarea', ProductBlueprint::description($this->kirby)['type'] ?? null);
+        $this->assertSame('textarea', Blueprint::load('fields/stripe-checkout/description')['type'] ?? null);
+
+        $stripePrice = Blueprint::load('fields/stripe-checkout/stripe-price');
+        $this->assertSame('stripe-checkout-price', $stripePrice['type'] ?? null);
+        $this->assertTrue($stripePrice['disabled'] ?? false);
     }
 
     public function testSettingsPresetsAreCopiedIntoTheOptionsFieldDefinition(): void
@@ -121,7 +141,7 @@ final class ProductBlueprintTest extends KirbyTestCase
                 'values' => ['Small', 'Large'],
             ]],
         ]]]);
-        $options = ProductBlueprint::options($this->kirby);
+        $options = Blueprint::load('fields/stripe-checkout/options');
 
         $this->assertSame([
             [

@@ -1,0 +1,4 @@
+label: programmatordev.stripe-checkout.product.taxCode.label
+help: programmatordev.stripe-checkout.product.taxCode.help
+type: stripe-checkout-tax-code
+translate: false

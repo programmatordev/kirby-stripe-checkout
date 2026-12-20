@@ -42,7 +42,7 @@ final class PluginRegistrationTest extends KirbyTestCase
             'stripe-price' => 'stripe-checkout-price',
             'tax-code' => 'stripe-checkout-tax-code',
             'description' => 'textarea',
-            'images' => 'files',
+            'images' => 'filepicker',
             'sku' => 'text',
             'requires-shipping' => 'select',
             'options' => 'stripe-checkout-options',

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Brick\Money\Money;
 use Composer\InstalledVersions;
+use Kirby\Blueprint\Blueprint;
 use Kirby\Cms\App;
 use Kirby\Content\Field;
 use Kirby\Filesystem\Dir;
@@ -16,7 +17,6 @@ use ProgrammatorDev\StripeCheckout\Kirby\OptionsField;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrdersPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderStatusField;
-use ProgrammatorDev\StripeCheckout\Kirby\ProductBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\SettingsBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\ShippingZonesField;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPage;
@@ -157,20 +157,22 @@ try {
     }
 
     $productBlueprints = [
-        'fields/stripe-checkout/name' => [ProductBlueprint::class, 'name'],
-        'fields/stripe-checkout/price' => [ProductBlueprint::class, 'price'],
-        'fields/stripe-checkout/stripe-price' => [ProductBlueprint::class, 'stripePrice'],
-        'fields/stripe-checkout/tax-code' => [ProductBlueprint::class, 'taxCode'],
-        'fields/stripe-checkout/description' => [ProductBlueprint::class, 'description'],
-        'fields/stripe-checkout/images' => [ProductBlueprint::class, 'images'],
-        'fields/stripe-checkout/sku' => [ProductBlueprint::class, 'sku'],
-        'fields/stripe-checkout/requires-shipping' => [ProductBlueprint::class, 'requiresShipping'],
-        'fields/stripe-checkout/options' => [ProductBlueprint::class, 'options'],
+        'name',
+        'price',
+        'stripe-price',
+        'tax-code',
+        'description',
+        'images',
+        'sku',
+        'requires-shipping',
+        'options',
     ];
 
-    foreach ($productBlueprints as $name => $definition) {
-        if (($blueprints[$name] ?? null) !== $definition) {
-            throw new RuntimeException('The package did not register its individual product fields.');
+    foreach ($productBlueprints as $name) {
+        $blueprint = Blueprint::load('fields/stripe-checkout/' . $name);
+
+        if (isset($blueprint['type']) === false) {
+            throw new RuntimeException('The installed product field could not be loaded: ' . $name);
         }
     }
 
