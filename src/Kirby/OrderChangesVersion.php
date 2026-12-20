@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Kirby\Cms\Language;
+use Kirby\Content\Version;
 use Kirby\Toolkit\BlockCollectionAccess;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 
@@ -42,5 +43,28 @@ final class OrderChangesVersion extends OrderVersion
 
         // Read the same language; Kirby's content() supplies default-language fallback without copying canonical fields into a translation.
         return [...$customFields, ...$protectedFields];
+    }
+
+    #[BlockCollectionAccess]
+    public function unlock(Language|string $language = 'default', bool $force = false): void
+    {
+        // parent::unlock() would write the live ledger from our read() directly to storage,
+        // bypassing prepareFieldsBeforeWrite(). A native Version reads only the stored pending fields.
+        (new Version($this->model, $this->id))->unlock($language, $force);
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     * @return array<string, mixed>
+     */
+    protected function prepareFieldsBeforeWrite(array $fields, Language $language): array
+    {
+        /** @var array<string, mixed> $fields */
+        $fields = parent::prepareFieldsBeforeWrite($fields, $language);
+
+        // Kirby merges read() into subsequent saves. A pending copy of the ledger would survive housekeeping.
+        unset($fields['lifecycledeliveries']);
+
+        return $fields;
     }
 }

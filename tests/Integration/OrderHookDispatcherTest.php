@@ -8,6 +8,7 @@ use Brick\Money\Money;
 use Closure;
 use DateInterval;
 use DateTimeImmutable;
+use Kirby\Api\Controller\Changes;
 use Kirby\Cms\App;
 use Kirby\Cms\Language;
 use Kirby\Cms\ModelWithContent;
@@ -156,6 +157,30 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $page = $store->requirePage($page->id());
         $this->assertSame($pruned, $this->entries($page)[0]);
         $this->assertSame(1, $calls);
+    }
+
+    public function testPanelSavesAndUnlockKeepLifecyclePayloadsOutOfPendingChanges(): void
+    {
+        $page = $this->createOrder();
+        $store = new OrderPageStore($this->kirby);
+        $expiresAt = OrderData::date($this->entries($page)[0]['expiresAt']);
+        $language = Language::ensure('default');
+
+        Changes::save($page, ['note' => 'First edit']);
+        Changes::save($store->requirePage($page->id()), ['note' => 'Second edit']);
+
+        // The changes version overlays current order facts, so only a storage read reveals a leftover copy.
+        $pending = $page->storage()->read(VersionId::changes(), $language);
+        $this->assertArrayHasKey('lock', $pending);
+        $this->assertArrayNotHasKey('lifecycledeliveries', $pending);
+
+        Changes::unlock($store->requirePage($page->id()));
+        $this->assertSame(1, $store->pruneLifecycleDeliveryPayloads(self::uuidString($page), $expiresAt));
+
+        $pending = $page->storage()->read(VersionId::changes(), $language);
+        $this->assertSame('Second edit', $pending['note'] ?? null);
+        $this->assertArrayNotHasKey('lock', $pending);
+        $this->assertArrayNotHasKey('lifecycledeliveries', $pending);
     }
 
     public function testExpiredFailedPayloadCanBePrunedWithoutReenablingReplay(): void
