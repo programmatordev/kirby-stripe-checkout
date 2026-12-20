@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
-use Kirby\Cms\Api;
+use Kirby\Api\Api;
 use Kirby\Cms\App;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Form\Field\StringField;

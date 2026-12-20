@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use InvalidArgumentException;
 use Kirby\Exception\InvalidArgumentException as KirbyInvalidArgumentException;
+use Kirby\Form\Field\InfoField;
 use Kirby\Form\Field\InputField;
 use Kirby\Reflection\Attributes\Prop;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
@@ -20,6 +21,9 @@ use ProgrammatorDev\StripeCheckout\Product\Internal\ProductOptionsSchema;
  */
 final class OptionsField extends InputField
 {
+    #[Prop(export: false)]
+    protected ?string $configurationWarning = null;
+
     #[Prop(export: false)]
     protected ?string $currency = null;
 
@@ -38,6 +42,19 @@ final class OptionsField extends InputField
     /** @return array<string, mixed> */
     public function props(): array
     {
+        if ($this->configurationWarning !== null) {
+            return (new InfoField(
+                model: $this->model(),
+                name: $this->name(),
+                label: $this->label,
+                help: $this->help,
+                text: $this->configurationWarning,
+                theme: 'warning',
+                width: $this->width(),
+                when: $this->when(),
+            ))->props();
+        }
+
         /** @var array<string, mixed> $props */
         $props = parent::props();
         $runtime = new RuntimeFactory($this->kirby());
@@ -69,6 +86,11 @@ final class OptionsField extends InputField
     /** @return list<array<string, mixed>> */
     public function api(): array
     {
+        // Kirby resolves field routes independently of the warning shown in the Panel.
+        if ($this->configurationWarning !== null) {
+            return [];
+        }
+
         return [
             ...StripePriceField::catalogueRoutes('prices'),
             ...TaxCodeField::catalogueRoutes('tax-codes'),

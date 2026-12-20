@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use InvalidArgumentException;
+use Kirby\Blueprint\PageBlueprint;
 use Kirby\Cms\Language;
 use Kirby\Cms\Page;
-use Kirby\Cms\PageBlueprint;
 use Kirby\Cms\Site;
 use Kirby\Content\Content;
 use Kirby\Content\Version;
@@ -69,28 +69,29 @@ final class StripeCheckoutPage extends Page
         'unpaidorderretentiondays' => 'unpaidOrderRetentionDays',
     ];
 
+    // Language ownership is fixed even when the current user's blueprint omits the Settings tab.
     private const DEFAULT_LANGUAGE_FIELDS = [
-        'pricesource' => 'priceSource',
-        'currency' => 'currency',
-        'defaultrequiresshipping' => 'defaultRequiresShipping',
-        'uimode' => 'uiMode',
-        'billingaddresscollection' => 'billingAddressCollection',
-        'individualnamecollection' => 'individualNameCollection',
-        'businessnamecollection' => 'businessNameCollection',
-        'phonenumbercollection' => 'phoneNumberCollection',
-        'taxidcollection' => 'taxIdCollection',
-        'termsofserviceconsent' => 'termsOfServiceConsent',
-        'promotionsconsent' => 'promotionsConsent',
-        'allowpromotioncodes' => 'allowPromotionCodes',
-        'automatictax' => 'automaticTax',
-        'taxbehavior' => 'taxBehavior',
-        'shippingtaxbehavior' => 'shippingTaxBehavior',
-        'shippingtaxcode' => 'shippingTaxCode',
-        'cleanupincompleteorders' => 'cleanupIncompleteOrders',
-        'incompleteorderretentiondays' => 'incompleteOrderRetentionDays',
-        'cleanupunpaidorders' => 'cleanupUnpaidOrders',
-        'unpaidorderretentiondays' => 'unpaidOrderRetentionDays',
-        'optionpresets' => 'optionPresets',
+        'pricesource' => true,
+        'currency' => true,
+        'defaultrequiresshipping' => true,
+        'uimode' => true,
+        'billingaddresscollection' => true,
+        'individualnamecollection' => true,
+        'businessnamecollection' => true,
+        'phonenumbercollection' => true,
+        'taxidcollection' => true,
+        'termsofserviceconsent' => true,
+        'promotionsconsent' => true,
+        'allowpromotioncodes' => true,
+        'automatictax' => true,
+        'taxbehavior' => true,
+        'shippingtaxbehavior' => true,
+        'shippingtaxcode' => true,
+        'cleanupincompleteorders' => true,
+        'incompleteorderretentiondays' => true,
+        'cleanupunpaidorders' => true,
+        'unpaidorderretentiondays' => true,
+        'optionpresets' => true,
     ];
 
     private const STRUCTURAL_FIELDS = [
@@ -188,18 +189,12 @@ final class StripeCheckoutPage extends Page
 
         // Kirby drops non-translatable fields from translation writes. Save them separately in the default language.
         if ($defaultLanguageInput !== [] && $isTranslation) {
-            $normalizedDefaultLanguageInput = [];
-
-            foreach ($defaultLanguageInput as $field => $value) {
-                unset($input[$field]);
-                $normalizedDefaultLanguageInput[self::DEFAULT_LANGUAGE_FIELDS[$field]] = $value;
-            }
-
-            $page = $input === []
+            $translatedInput = array_diff_key($input, $defaultLanguageInput);
+            $page = $translatedInput === []
                 ? $this
-                : parent::update($input, $targetLanguageCode, $validate);
+                : parent::update($translatedInput, $targetLanguageCode, $validate);
 
-            return $page->update($normalizedDefaultLanguageInput, 'default', $validate);
+            return $page->update($defaultLanguageInput, 'default', $validate);
         }
 
         return parent::update($input, $targetLanguageCode, $validate);

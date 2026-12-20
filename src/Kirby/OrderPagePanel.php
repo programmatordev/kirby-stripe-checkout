@@ -11,7 +11,7 @@ use Kirby\Cms\Language;
 use Kirby\Form\Fields;
 use Kirby\Panel\Page;
 use Kirby\Panel\Panel;
-use Kirby\Panel\Ui\Buttons\ViewButtons;
+use Kirby\Panel\Ui\Button\ViewButtons;
 use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;

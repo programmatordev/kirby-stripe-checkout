@@ -241,16 +241,17 @@ final class TaxCodeFieldTest extends KirbyTestCase
         $this->assertFalse(Form::for($page)->fields()->field('options')->toArray()['automaticTax']);
     }
 
-    public function testInactiveMalformedContentDoesNotBlockNativeFormValidation(): void
+    public function testInvalidUtf8TaxCodeIsRejectedOnlyWhenActive(): void
     {
-        $page = $this->restart(automaticTax: false)->update(['taxCode' => 'retained_malformed_code']);
-        $form = Form::for($page);
-        $field = $form->fields()->field('taxCode');
+        // An unknown ID still passes field validation because catalogue membership is checked during product resolution.
+        $taxCode = "invalid\xff";
+        $activeForm = Form::for($this->restart(automaticTax: true))->fill(['taxCode' => $taxCode]);
+        $this->assertArrayHasKey('taxcode', $activeForm->errors());
 
-        $this->assertInstanceOf(TaxCodeField::class, $field);
-        $this->assertTrue($field->isDisabled());
-        $this->assertTrue($form->isValid());
-        $this->assertSame('retained_malformed_code', $field->toFormValue());
+        $page = $this->restart(automaticTax: false)->update(['taxCode' => $taxCode]);
+        $inactiveForm = Form::for($page);
+        $this->assertTrue($inactiveForm->isValid());
+        $this->assertSame($taxCode, $inactiveForm->toStoredValues()['taxcode']);
     }
 
     public function testDiagnosticsReportCacheFactsWithoutRefreshing(): void

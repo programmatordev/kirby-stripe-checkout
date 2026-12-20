@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
-use Kirby\Cms\Api;
+use Kirby\Api\Api;
 use Kirby\Cms\App;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Form\Field\StringField;
@@ -59,13 +59,7 @@ final class StripePriceField extends StringField
 
         try {
             $runtime = new RuntimeFactory($this->kirby());
-            $settings = $runtime->settings();
-            $currency = $settings->currency();
-
-            if ($currency === null) {
-                throw new InvalidArgumentException(self::MISSING_CURRENCY_MESSAGE);
-            }
-
+            $currency = self::currency($runtime);
             $state = $runtime->stripePriceCatalogue()->cached($currency);
             $selected = $this->selected(
                 $state->items(),

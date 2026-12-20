@@ -9,7 +9,6 @@ use Kirby\Content\Field;
 use Kirby\Exception\PermissionException;
 use Kirby\Form\Fields;
 use Kirby\Panel\Panel;
-use Kirby\Panel\Ui\Buttons\ViewButton;
 use Kirby\Panel\View;
 use ProgrammatorDev\StripeCheckout\Kirby\PluginPermissions;
 use ProgrammatorDev\StripeCheckout\Kirby\SettingsBlueprint;

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
+use Kirby\Api\Controller\Changes;
 use Kirby\Blueprint\Blueprint;
+use Kirby\Data\Yaml;
 use Kirby\Form\Field\SelectField;
 use Kirby\Form\Form;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
@@ -65,6 +67,39 @@ final class ProductBlueprintTest extends KirbyTestCase
         $this->assertTrue($stripePrice['required'] ?? false);
     }
 
+    public function testInactiveKirbyPriceIsPreservedWhenSavingAnUnrelatedSkuChange(): void
+    {
+        $this->restart([
+            self::PREFIX => [
+                'settings' => [
+                    'currency' => 'EUR',
+                    'defaultRequiresShipping' => false,
+                    'priceSource' => 'stripe',
+                ],
+            ],
+        ]);
+        $this->writeProductBlueprint();
+
+        // Kirby skips validation on draft updates, so the SKU edit must target a published product.
+        $page = $this->kirby->site()->createChild([
+            'slug' => 'product',
+            'template' => 'product',
+            'content' => [
+                'title' => 'Product',
+                'stripePrice' => 'price_reference',
+                'sku' => 'original',
+            ],
+        ])->changeStatus('unlisted');
+        $page = $page->update(['price' => '19,90']);
+
+        Changes::publish($page, ['sku' => 'updated']);
+
+        $content = $this->kirby->site()->findPageOrDraft('product')?->version()->read();
+        $this->assertNotNull($content);
+        $this->assertSame('updated', $content['sku'] ?? null);
+        $this->assertSame('19,90', $content['price'] ?? null);
+    }
+
     public function testOnlyTheActivePriceFieldShowsAnIncompleteConfigurationWarning(): void
     {
         $this->restart([
@@ -109,18 +144,56 @@ final class ProductBlueprintTest extends KirbyTestCase
 
     public function testIncompleteSettingsOnlyReplaceDependentFieldsWithAWarning(): void
     {
-        $price = Blueprint::load('fields/stripe-checkout/price');
-        $options = Blueprint::load('fields/stripe-checkout/options');
+        $this->writeProductBlueprint();
+        $page = $this->kirby->site()->createChild(['slug' => 'product', 'template' => 'product']);
+        $fields = Form::for($page)->toProps();
 
-        $this->assertSame('info', $price['type'] ?? null);
-        $this->assertSame('warning', $price['theme'] ?? null);
-        $this->assertSame('info', $options['type'] ?? null);
-        $this->assertSame('warning', $options['theme'] ?? null);
-        $this->assertSame('textarea', Blueprint::load('fields/stripe-checkout/description')['type'] ?? null);
+        $this->assertSame('info', $fields['price']['type']);
+        $this->assertSame('warning', $fields['price']['theme']);
+        $this->assertSame('info', $fields['options']['type']);
+        $this->assertSame('warning', $fields['options']['theme']);
+        $this->assertSame('textarea', $fields['description']['type']);
+        $this->assertSame('stripe-checkout-price', $fields['stripeprice']['type']);
+        $this->assertTrue($fields['stripeprice']['disabled']);
+    }
 
-        $stripePrice = Blueprint::load('fields/stripe-checkout/stripe-price');
-        $this->assertSame('stripe-checkout-price', $stripePrice['type'] ?? null);
-        $this->assertTrue($stripePrice['disabled'] ?? false);
+    public function testSavingATranslatedDescriptionWithIncompleteSettingsKeepsProductDataInherited(): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(languages: [
+            ['code' => 'en', 'default' => true, 'locale' => 'en_US', 'name' => 'English'],
+            ['code' => 'pt', 'locale' => 'pt_PT', 'name' => 'Português'],
+        ]);
+        $this->kirby = $this->environment->app();
+        $this->writeProductBlueprint();
+        $page = $this->kirby->site()->createChild([
+            'slug' => 'product',
+            'template' => 'product',
+            'content' => [
+                'price' => '19.90',
+                'stripePrice' => 'price_reference',
+                'options' => Yaml::encode(['options' => [[
+                    'id' => 'sizeOption',
+                    'label' => 'Size',
+                    'values' => [['id' => 'smallValue', 'label' => 'Small']],
+                ]]]),
+            ],
+        ]);
+
+        $this->kirby->setCurrentLanguage('pt');
+        Changes::publish($page, ['description' => 'Produto']);
+
+        // content('pt') merges in the English defaults and would hide which values were actually saved.
+        $translation = $this->kirby->site()->findPageOrDraft('product')?->version()->read('pt');
+        $this->assertNotNull($translation);
+        $this->assertSame('Produto', $translation['description'] ?? null);
+        $this->assertArrayNotHasKey('price', $translation);
+        $this->assertArrayNotHasKey('stripeprice', $translation);
+        $this->assertSame(['options' => [[
+            'id' => 'sizeOption',
+            'label' => '',
+            'values' => [['id' => 'smallValue', 'label' => '']],
+        ]]], Yaml::decode($translation['options']));
     }
 
     public function testSettingsPresetsAreCopiedIntoTheOptionsFieldDefinition(): void
@@ -152,6 +225,20 @@ final class ProductBlueprintTest extends KirbyTestCase
                 ]],
             ],
         ], $options['presets'] ?? null);
+    }
+
+    private function writeProductBlueprint(): void
+    {
+        $this->environment->workspace()->writePageBlueprint('product', [
+            'title' => 'Product',
+            'fields' => [
+                'price' => ['extends' => 'fields/stripe-checkout/price'],
+                'stripePrice' => ['extends' => 'fields/stripe-checkout/stripe-price'],
+                'sku' => ['extends' => 'fields/stripe-checkout/sku'],
+                'options' => ['extends' => 'fields/stripe-checkout/options'],
+                'description' => ['extends' => 'fields/stripe-checkout/description'],
+            ],
+        ]);
     }
 
     /** @param array<string, mixed> $options */
