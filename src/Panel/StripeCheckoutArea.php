@@ -120,22 +120,7 @@ final class StripeCheckoutArea
                     },
                 ],
             ],
-            'menu' => static function (array $areas = [], array $permissions = []) use ($kirby): bool {
-                // Kirby calls menu callbacks with context while building the menu, then without arguments while normalizing the active area view.
-                if ($permissions === []) {
-                    return self::canRead($kirby);
-                }
-
-                $plugin = $permissions[PluginPermissions::CATEGORY] ?? [];
-
-                if (is_array($plugin) === false) {
-                    return false;
-                }
-
-                return ($plugin['settings.read'] ?? false) === true
-                    || ($plugin['orders.read'] ?? false) === true
-                    || ($plugin['diagnostics.read'] ?? false) === true;
-            },
+            'menu' => static fn(): bool => self::canRead($kirby),
             'requests' => OperationalRequests::definition($kirby),
             'views' => [[
                 'pattern' => 'stripe-checkout',
@@ -151,6 +136,7 @@ final class StripeCheckoutArea
     /** @return array<string, mixed> */
     public static function view(App $kirby): array
     {
+        // Kirby can show a custom panel.menu entry without calling the area's menu callback.
         self::requireRead($kirby);
 
         try {

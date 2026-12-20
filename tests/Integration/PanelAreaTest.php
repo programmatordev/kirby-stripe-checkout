@@ -50,32 +50,25 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertTrue($admin->for(PluginPermissions::CATEGORY, 'housekeeping.run'));
     }
 
-    public function testMenuUsesReadPermissionsWithoutChangingAreaAccess(): void
+    public function testMenuHidesTheAreaWithoutReadPermission(): void
     {
-        $area = $this->area();
-        $menu = $area['menu'];
+        $this->restartWithPermissions(['settings.update' => true]);
+        $panel = $this->kirby->panel();
 
-        $this->assertFalse($menu([], [PluginPermissions::CATEGORY => [
-            'settings.read' => false,
-            'orders.read' => false,
-            'diagnostics.read' => false,
-        ]]));
-        $this->assertTrue($menu([], [PluginPermissions::CATEGORY => [
-            'settings.read' => true,
-            'orders.read' => false,
-            'diagnostics.read' => false,
-        ]]));
-        $this->assertTrue($menu([], [PluginPermissions::CATEGORY => [
-            'settings.read' => false,
-            'orders.read' => true,
-            'diagnostics.read' => false,
-        ]]));
-        $this->assertTrue($menu([], [PluginPermissions::CATEGORY => [
-            'settings.read' => false,
-            'orders.read' => false,
-            'diagnostics.read' => true,
-        ]]));
-        $this->assertSame(['stripe-checkout'], array_column($area['views'], 'pattern'));
+        $this->assertNull($panel->menu('site')->item('stripe-checkout'));
+        $this->expectException(PermissionException::class);
+        $this->view();
+    }
+
+    public function testMenuShowsTheAreaWithAnyReadPermission(): void
+    {
+        $readPermissions = ['settings.read', 'orders.read', 'diagnostics.read'];
+
+        foreach ($readPermissions as $permission) {
+            $this->restartWithPermissions([$permission => true]);
+
+            $this->assertNotNull($this->kirby->panel()->menu('site')->item('stripe-checkout'), $permission);
+        }
     }
 
     public function testOrderSyncButtonIsHiddenWithoutReconcilePermission(): void
@@ -817,7 +810,6 @@ final class PanelAreaTest extends KirbyTestCase
     /**
      * @return array{
      *   buttons: array<string, callable>,
-     *   menu: callable(array<mixed>, array<mixed>): bool,
      *   views: array{0: array{pattern: string, action: callable(): array<string, mixed>}}
      * }
      */
@@ -825,7 +817,6 @@ final class PanelAreaTest extends KirbyTestCase
     {
         /** @var array{
          *   buttons: array<string, callable>,
-         *   menu: callable(array<mixed>, array<mixed>): bool,
          *   views: array{0: array{pattern: string, action: callable(): array<string, mixed>}}
          * } $area
          */
