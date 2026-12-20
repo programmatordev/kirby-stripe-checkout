@@ -87,8 +87,9 @@ App::plugin(
             'stripe-checkout-orders' => OrdersSection::definition(),
             'stripe-checkout-overview' => OverviewSection::definition(),
         ],
+        // Kirby binds these closures to the calling Field, so they must remain non-static even though we only use $field.
         'fieldMethods' => [
-            'toProductOptions' => static function (Field $field): ProductOptions {
+            'toProductOptions' => function (Field $field): ProductOptions {
                 $page = $field->parent();
 
                 if ($page instanceof Page === false) {
@@ -97,7 +98,7 @@ App::plugin(
 
                 return (new RuntimeFactory($page->kirby()))->productOptionsFromField($field);
             },
-            'toProductStripePrice' => static function (Field $field): ?StripePrice {
+            'toProductStripePrice' => function (Field $field): ?StripePrice {
                 $page = $field->parent();
 
                 if ($page instanceof Page === false) {
