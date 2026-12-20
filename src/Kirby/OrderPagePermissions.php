@@ -4,29 +4,29 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
-use Kirby\Cms\PagePermissions;
+use Kirby\Guards\PagePermissions;
 
 /** @internal Blueprint customization must not remove commerce permissions. */
 final class OrderPagePermissions extends PagePermissions
 {
-    public function can(string $action, bool $default = false): bool
+    public function setting(string $action, ?bool $default = null): ?bool
     {
-        $kirby = $this->model->kirby();
+        // Use the Guard's user so plugin and native permissions agree during impersonation.
+        $permissions = $this->user->role()->permissions();
 
+        // Kirby maps publishing to changeStatus. Resolve protected actions before its blanket grant to the internal user.
         return match ($action) {
-            // Only the internal impersonation identity may create records;
-            // an ordinary administrator must still use the controlled flow.
-            'create' => $kirby->user()?->isKirby() === true,
-            'read', 'access', 'list' => PluginPermissions::allows($kirby, 'orders.read'),
+            'create' => $this->user->isKirby(),
+            'read', 'access', 'list' => $permissions->for(PluginPermissions::CATEGORY, 'orders.read'),
             'update' => $this->model instanceof OrderPage
-                && PluginPermissions::allows($kirby, 'orders.read')
-                && PluginPermissions::allows($kirby, 'orders.update')
-                && parent::can($action, $default),
+                && $permissions->for(PluginPermissions::CATEGORY, 'orders.read')
+                && $permissions->for(PluginPermissions::CATEGORY, 'orders.update')
+                && parent::setting($action, $default),
             'delete' => $this->model instanceof OrderPage
                 && $this->model->isDeletingStoredOrder()
-                && $kirby->user()?->isKirby() === true,
+                && $this->user->isKirby(),
             'changeSlug', 'changeStatus', 'changeTemplate', 'changeTitle', 'duplicate', 'move', 'sort', 'preview' => false,
-            default => parent::can($action, $default),
+            default => parent::setting($action, $default),
         };
     }
 }

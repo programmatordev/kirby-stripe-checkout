@@ -1218,7 +1218,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     }
 
     #[DataProvider('protectedActions')]
-    public function testAdminCannotChangeStructureOrCanonicalFields(string $action, bool $container): void
+    public function testInternalKirbyUserCannotChangeStructureOrCanonicalFields(string $action, bool $container): void
     {
         $page = $container ? (new OrderPageStore($this->kirby))->initialize() : $this->createOrder();
         $this->expectException($action === 'sort' ? LogicException::class : PermissionException::class);
@@ -1227,11 +1227,10 @@ final class OrderPageStoreTest extends KirbyTestCase
             'title' => $page->changeTitle('Other'),
             'slug' => $page->changeSlug('other'),
             'status' => $page->changeStatus('unlisted'),
+            'publish' => $page->publish(),
             'delete' => $page->delete(),
             'copy' => $page->copy(),
             'duplicate' => $page->duplicate('duplicate'),
-            'template' => $page->changeTemplate('default'),
-            'move' => $page->move(new Page(['slug' => 'destination'])),
             'sort' => $page->changeNum(1),
             'child' => $page->createChild(['slug' => 'child']),
             'canonical' => $page->update(['paymentStatus' => 'paid']),
@@ -1243,11 +1242,95 @@ final class OrderPageStoreTest extends KirbyTestCase
     /** @return iterable<string, array{string, bool}> */
     public static function protectedActions(): iterable
     {
-        $actions = ['title', 'slug', 'status', 'delete', 'copy', 'duplicate', 'template', 'move', 'sort', 'child', 'canonical', 'save'];
+        $actions = ['title', 'slug', 'status', 'publish', 'delete', 'copy', 'duplicate', 'sort', 'child', 'canonical', 'save'];
 
         foreach ($actions as $action) {
             yield 'order ' . $action => [$action, false];
             yield 'container ' . $action => [$action, true];
+        }
+    }
+
+    #[DataProvider('protectedBlueprintActions')]
+    public function testCustomBlueprintsCannotRemoveOrderProtection(string $user, string $action): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            users: [[
+                'id' => 'admin',
+                'email' => 'admin@example.test',
+                'role' => 'admin',
+            ]],
+            impersonate: $user,
+            beforeApp: static function (TestWorkspace $workspace): void {
+                // Allow both templates and a real move destination so unrelated Kirby rules cannot mask a missing guard.
+                $templates = ['stripe-checkout-order', 'stripe-checkout-orders'];
+                $workspace->writePageBlueprint('default', ['title' => 'Default']);
+                $workspace->writePageBlueprint('destination', ['fields' => ['orders' => [
+                    'type' => 'pagelist',
+                    'templates' => $templates,
+                ]]]);
+
+                foreach ($templates as $template) {
+                    $workspace->writePageBlueprint($template, ['options' => [
+                        'create' => true,
+                        'changeSlug' => true,
+                        'changeStatus' => true,
+                        'changeTemplate' => ['default'],
+                        'delete' => true,
+                        'move' => true,
+                    ]]);
+                }
+            },
+        );
+        $this->kirby = $this->environment->app();
+        $destination = Page::create([
+            'slug' => 'destination',
+            'template' => 'destination',
+            'isDraft' => true,
+        ]);
+        $pages = [$this->createOrder(), (new OrderPageStore($this->kirby))->initialize()];
+
+        foreach ($pages as $page) {
+            $contentFile = $page->version()->contentFile();
+
+            try {
+                match ($action) {
+                    'create' => Page::create([
+                        'slug' => 'manual',
+                        'template' => $page->intendedTemplate()->name(),
+                        'parent' => $page->parent(),
+                        'isDraft' => true,
+                    ]),
+                    'template' => $page->changeTemplate('default'),
+                    'move' => $page->move($destination),
+                    'delete' => $page->delete(true),
+                    'status' => $page->changeStatus('unlisted'),
+                    'slug' => $page->changeSlug('other'),
+                    default => $this->fail('Unknown action'),
+                };
+                $this->fail('A custom blueprint allowed ' . $action);
+            } catch (PermissionException) {
+                if ($action === 'create') {
+                    $this->assertNull($page->parentModel()->clone()->findPageOrDraft('manual'));
+                } else {
+                    $this->assertFileExists($contentFile);
+                }
+            }
+        }
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function protectedBlueprintActions(): iterable
+    {
+        yield 'Panel administrator create' => ['admin', 'create'];
+        yield 'Panel administrator status' => ['admin', 'status'];
+        yield 'Panel administrator slug' => ['admin', 'slug'];
+
+        $actions = ['template', 'move', 'delete'];
+
+        foreach ($actions as $action) {
+            yield 'Panel administrator ' . $action => ['admin', $action];
+            yield 'internal impersonation ' . $action => ['kirby', $action];
         }
     }
 
@@ -1436,6 +1519,30 @@ final class OrderPageStoreTest extends KirbyTestCase
         }
     }
 
+    public function testNativePageApiRequiresOrderReadPermission(): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            options: ['api.allowImpersonation' => true],
+            roles: [['name' => 'staff']],
+            users: [[
+                'id' => 'staff',
+                'email' => 'staff@example.test',
+                'role' => 'staff',
+            ]],
+        );
+        $this->kirby = $this->environment->app();
+        $order = $this->createOrder();
+        $kirby = $this->kirby->clone();
+        $kirby->impersonate('staff');
+        $store = new OrderPageStore($kirby);
+        $this->assertFalse($store->initialize()->isAccessible());
+        $this->assertFalse($store->requirePage($order->id())->isListable());
+
+        $this->expectException(NotFoundException::class);
+        $kirby->api()->call('pages/' . str_replace('/', '+', $order->id()), 'GET');
+    }
+
     public function testPermissionsDoNotRestrictTrustedQueriesButDoRestrictEdits(): void
     {
         $this->environment->close();
@@ -1456,14 +1563,70 @@ final class OrderPageStoreTest extends KirbyTestCase
         );
         $this->kirby = $this->environment->app();
         $page = $this->createOrder();
-        $this->assertTrue($page->permissions()->can('read'));
-        $this->assertFalse($page->permissions()->can('update'));
+        $this->assertTrue($page->isAccessible());
         $this->assertSame('reader', $this->kirby->user()?->id());
+
+        try {
+            Changes::save($page, ['note' => 'Denied']);
+            $this->fail('Read-only users cannot save pending edits.');
+        } catch (PermissionException) {
+            $this->assertFalse($page->version('changes')->exists());
+        }
+
         $this->kirby->impersonate(null);
-        $this->assertFalse($page->permissions()->can('read'));
+        $this->assertFalse($page->isReadable());
         $this->assertCount(1, (new StripeCheckout($this->kirby))->orders());
         $this->expectException(PermissionException::class);
         $page->update(['note' => 'Denied']);
+    }
+
+    #[DataProvider('orderEditorPermissions')]
+    public function testPublishingCustomFieldsRequiresOrderAndPagePermissions(
+        bool $canReadOrders,
+        bool $canUpdatePages,
+        bool $canPublish,
+    ): void {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            roles: [[
+                'name' => 'editor',
+                'permissions' => [
+                    'programmatordev.stripe-checkout' => [
+                        'orders.read' => $canReadOrders,
+                        'orders.update' => true,
+                    ],
+                    'pages' => ['update' => $canUpdatePages],
+                ],
+            ]],
+            users: [[
+                'id' => 'editor',
+                'email' => 'editor@example.test',
+                'role' => 'editor',
+            ]],
+            impersonate: 'editor',
+        );
+        $this->kirby = $this->environment->app();
+        $page = $this->createOrder();
+
+        try {
+            Changes::publish($page, ['note' => 'Gift wrap']);
+            $published = true;
+        } catch (PermissionException) {
+            $published = false;
+        }
+
+        $this->assertSame($canPublish, $published);
+        $saved = (new OrderPageStore($this->kirby))->requirePage($page->id());
+        $this->assertSame($canPublish ? 'Gift wrap' : null, $this->value($saved, 'note'));
+        $this->assertFalse($saved->version('changes')->exists());
+    }
+
+    /** @return iterable<string, array{bool, bool, bool}> */
+    public static function orderEditorPermissions(): iterable
+    {
+        yield 'authorized editor' => [true, true, true];
+        yield 'order update without order read' => [false, true, false];
+        yield 'native Page updates disabled' => [true, false, false];
     }
 
     public function testConcurrentCanonicalWritesReloadAfterTheFirstCommit(): void

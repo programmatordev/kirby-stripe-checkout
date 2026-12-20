@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Kirby\Cms\Page;
-use Kirby\Cms\PagePermissions;
 use Kirby\Content\VersionId;
 use Kirby\Exception\NotFoundException;
 use Kirby\Exception\PermissionException;
+use Kirby\Guards\PageGuards;
+use Kirby\Toolkit\BlockCollectionAccess;
 use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 
@@ -42,9 +43,18 @@ abstract class ProtectedOrderPage extends Page
         return $created;
     }
 
-    public function permissions(): PagePermissions
+    public function guards(): PageGuards
     {
-        return new OrderPagePermissions($this);
+        return OrderPageGuards::for($this);
+    }
+
+    #[BlockCollectionAccess]
+    public function publish(): static
+    {
+        // Direct publish() moves the draft on disk without running changeStatus()'s guards.
+        $this->guards()->ensureExecutable('publish');
+
+        return parent::publish();
     }
 
     /** @param array<string, mixed> $props */
