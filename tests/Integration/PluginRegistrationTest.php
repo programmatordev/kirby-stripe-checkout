@@ -24,7 +24,7 @@ final class PluginRegistrationTest extends KirbyTestCase
         // Plugin::version() prefers Composer's installed version over the fallback declared in index.php.
         $declaredVersion = new ReflectionProperty($plugin, 'version');
 
-        $this->assertSame('0.7.0', $declaredVersion->getValue($plugin));
+        $this->assertSame('1.0.0-beta.1', $declaredVersion->getValue($plugin));
     }
 
     public function testProductBlueprintsCanBeLoadedByTheirPublicNames(): void

@@ -59,10 +59,7 @@ final class StripeApiCheckoutSessionGatewayTest extends KirbyTestCase
             },
         );
         ApiRequestor::setHttpClient($client);
-        $stripeClient = (new StripeApiClientFactory())->create(
-            new StripeConfiguration('sk_test_gateway', null, null),
-            '0.7.0',
-        );
+        $stripeClient = (new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_gateway', null, null));
         $request = new SessionRequest([
             'currency' => 'eur',
             'line_items' => [['price' => 'price_standard', 'quantity' => 1]],

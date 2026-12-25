@@ -20,7 +20,7 @@ final class StripeApiClientFactoryTest extends TestCase
         $globalRetries = Stripe::getMaxNetworkRetries();
         $client = (new StripeApiClientFactory())->create(
             new StripeConfiguration('rk_test_operation', null, null),
-            '0.7.0',
+            '1.0.0-beta.1',
         );
 
         $this->assertSame('rk_test_operation', $client->getApiKey());
@@ -29,7 +29,7 @@ final class StripeApiClientFactoryTest extends TestCase
         $this->assertSame([
             'name' => 'programmatordev/kirby-stripe-checkout',
             'url' => 'https://github.com/programmatordev/kirby-stripe-checkout',
-            'version' => '0.7.0',
+            'version' => '1.0.0-beta.1',
         ], $client->getAppInfo());
         $this->assertSame($globalKey, Stripe::getApiKey());
         $this->assertSame($globalVersion, Stripe::getApiVersion());

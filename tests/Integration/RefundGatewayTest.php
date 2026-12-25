@@ -22,7 +22,7 @@ final class RefundGatewayTest extends KirbyTestCase
             '{"object":"list","has_more":false,"data":[]}', 200, [],
         ]);
         ApiRequestor::setHttpClient($http);
-        $client = (new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_refunds', null, null), '0.7.0');
+        $client = (new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_refunds', null, null));
         $this->assertSame([], (new StripeApiRefundGateway($client))->allForPaymentIntent('pi_test'));
     }
 
@@ -47,7 +47,7 @@ final class RefundGatewayTest extends KirbyTestCase
             ], JSON_THROW_ON_ERROR), 200, []];
         });
         ApiRequestor::setHttpClient($http);
-        $client = (new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_refunds', null, null), '0.7.0');
+        $client = (new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_refunds', null, null));
 
         try {
             (new StripeApiRefundGateway($client))->allForPaymentIntent('pi_test');

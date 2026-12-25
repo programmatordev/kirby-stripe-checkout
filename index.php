@@ -164,5 +164,5 @@ App::plugin(
         ],
         'siteMethods' => require __DIR__ . '/config/site-methods.php',
     ],
-    version: '0.7.0',
+    version: '1.0.0-beta.1',
 );

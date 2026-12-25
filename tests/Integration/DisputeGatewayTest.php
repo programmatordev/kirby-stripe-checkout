@@ -22,7 +22,7 @@ final class DisputeGatewayTest extends KirbyTestCase
             '{"object":"list","has_more":false,"data":[]}', 200, [],
         ]);
         ApiRequestor::setHttpClient($http);
-        $client = (new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_disputes', null, null), '0.7.0');
+        $client = (new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_disputes', null, null));
         $this->assertSame([], (new StripeApiDisputeGateway($client))->allForPaymentIntent('pi_test'));
     }
 
@@ -47,7 +47,7 @@ final class DisputeGatewayTest extends KirbyTestCase
             ], JSON_THROW_ON_ERROR), 200, []];
         });
         ApiRequestor::setHttpClient($http);
-        $client = (new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_disputes', null, null), '0.7.0');
+        $client = (new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_disputes', null, null));
 
         try {
             (new StripeApiDisputeGateway($client))->allForPaymentIntent('pi_test');
