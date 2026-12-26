@@ -54,7 +54,7 @@ final class CartMutator
 
             foreach ($entries as $index => $entry) {
                 if (ProductRequestData::sameItem($entry->request(), $request)) {
-                    $request = $requestNormalizer->merge($entry->request(), $request);
+                    $request = ProductRequestNormalizer::merge($entry->request(), $request);
                     $entries[$index] = new CartEntry($entry->id(), $requestNormalizer->acceptCartRequest($product, $request));
 
                     return $this->changed($current, $entries, $current->shippingCountry());

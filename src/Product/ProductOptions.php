@@ -64,7 +64,7 @@ final class ProductOptions
         $variantIds = [];
         $variantSelections = [];
         $optionIds = array_keys($valuesByOption);
-        sort($optionIds);
+        sort($optionIds, SORT_STRING);
 
         foreach ($variants as $variant) {
             if ($variant instanceof ProductVariant === false || isset($variantIds[$variant->id()])) {
@@ -173,7 +173,7 @@ final class ProductOptions
     /** @param array<string, string> $selectedOptions */
     private function findVariant(array $selectedOptions): ?ProductVariant
     {
-        ksort($selectedOptions);
+        ksort($selectedOptions, SORT_STRING);
 
         foreach ($this->variants as $variant) {
             if ($variant->selectedOptions() === $selectedOptions) {

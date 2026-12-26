@@ -50,8 +50,7 @@ final class CheckoutSubmissionParser
         }
 
         $cartRevision = null;
-        $items = [];
-        $shippingCountry = null;
+        $directSelection = null;
 
         if ($checkoutSource === CheckoutSource::Cart) {
             $cartRevision = $body['revision'] ?? null;
@@ -70,14 +69,15 @@ final class CheckoutSubmissionParser
             if ($shippingCountry !== null && is_string($shippingCountry) === false) {
                 throw new CheckoutInputException(ShippingErrorCode::COUNTRY_INVALID);
             }
+
+            $directSelection = new DirectSelection($items, $shippingCountry);
         }
 
         return new CheckoutSubmissionInput(
             checkoutSource: $checkoutSource,
             attemptToken: new AttemptToken($attemptToken),
             cartRevision: $cartRevision,
-            items: $items,
-            shippingCountry: $shippingCountry,
+            directSelection: $directSelection,
         );
     }
 

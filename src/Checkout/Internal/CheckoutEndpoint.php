@@ -98,21 +98,30 @@ final class CheckoutEndpoint
             if ($htmlResponse && $authorization !== null) {
                 try {
                     $attempt = $authorization->attempt();
-                    $retryInput = $submission !== null && $httpFailure->requiresExistingAction()
-                        ? $submission->retryInput()
-                        : null;
+                    $retryInput = null;
+
+                    if ($submission !== null && $httpFailure->requiresExistingAction()) {
+                        $retryInput = $submission->retryInput();
+                    } elseif ($submission === null && $attempt->boundAt() !== null) {
+                        // A retry can fail validation while the original Stripe Session is still payable.
+                        // For Hosted Direct, the form result store verifies the submitted choices against the first binding.
+                        $retryInput = $attempt->acceptedInput() ?? $authorization->input();
+                    }
+
+                    // Return the error to the submitting tab, even when another tab won the Cart submission.
+                    // The form result expires with the winning attempt's browser state.
                     $reference = $runtime->checkoutFormResultStore()->save(
                         error: $httpFailure->error(),
                         attempt: $attempt,
                         retryInput: $retryInput,
                         savedAt: $acceptedAt,
-                        expiresAt: BrowserAttemptStore::retainedUntil($attempt),
+                        expiresAt: BrowserAttemptStore::retainedUntil($submission?->attempt() ?? $attempt),
                     );
                     $location = (new CheckoutUrlBuilder($this->kirby))->formResultUrl($attempt->initiatingUrl(), $reference);
 
                     return $this->redirect($location);
                 } catch (Throwable) {
-                    // If native result storage fails, do not redirect without a retrievable error.
+                    // Preserve the original HTTP failure if session storage fails before a safe redirect.
                 }
             }
 

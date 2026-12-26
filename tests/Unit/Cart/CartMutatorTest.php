@@ -12,7 +12,7 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutationException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutator;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
@@ -277,24 +277,22 @@ final class CartMutatorTest extends TestCase
 
     public function testCartAndDirectSelectionsProduceTheSameCanonicalCollection(): void
     {
-        $inputs = [
-            ['reference' => 'shirt', 'quantity' => 2, 'selectedOptions' => ['size' => 'large', 'colour' => 'blue']],
-            ['reference' => 'other'],
-            ['reference' => 'page://shirt', 'quantity' => 3, 'selectedOptions' => ['colour' => 'blue', 'size' => 'large']],
+        $requests = [
+            new ProductRequest('page://shirt', 2, ['size' => 'large', 'colour' => 'blue']),
+            new ProductRequest('other'),
+            new ProductRequest('page://shirt', 3, ['colour' => 'blue', 'size' => 'large']),
         ];
 
-        foreach ($inputs as $input) {
-            $this->cart->add(ProductRequestData::parse($input), $this->requestNormalizer);
+        foreach ($requests as $request) {
+            $this->cart->add($request, $this->requestNormalizer);
         }
 
-        $before = $this->store->read();
-        $direct = $this->requestNormalizer->normalizeDirectInput($inputs);
+        $directSelection = new DirectSelection($requests);
 
         $this->assertEquals(
-            array_map(static fn(PurchaseItem $purchaseItem): ProductRequest => $purchaseItem->request, $direct),
-            array_map(static fn(CartEntry $entry): ProductRequest => $entry->request(), $before->entries()),
+            $directSelection->items,
+            array_map(static fn(CartEntry $entry): ProductRequest => $entry->request(), $this->store->read()->entries()),
         );
-        $this->assertSame($before, $this->store->read());
     }
 
     /**

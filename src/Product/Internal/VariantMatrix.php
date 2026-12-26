@@ -63,7 +63,7 @@ final class VariantMatrix
     /** @param array<string, string> $selectedOptions */
     public static function optionCombinationKey(array $selectedOptions): string
     {
-        ksort($selectedOptions);
+        ksort($selectedOptions, SORT_STRING);
 
         return implode('|', array_map(
             static fn(string $optionId, string $valueId): string => $optionId . ':' . $valueId,

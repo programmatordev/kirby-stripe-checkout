@@ -23,6 +23,7 @@ final readonly class BrowserAttempt
         private string $initiatingUrl,
         private int $issuedAt,
         private ?string $bindingFingerprint = null,
+        private ?string $directFingerprint = null,
         private ?int $boundAt = null,
         private ?CheckoutSubmissionInput $acceptedInput = null,
     ) {}
@@ -57,6 +58,13 @@ final readonly class BrowserAttempt
         return $this->acceptedInput;
     }
 
+    public function conflictsWithDirectInput(CheckoutSubmissionInput $input): bool
+    {
+        // Cart choices are already identified by the Cart ID and revision in the browser context.
+        // A Direct match still needs the resolved binding to verify the purchase.
+        return $this->directFingerprint !== null && $this->directFingerprint !== $input->directFingerprint();
+    }
+
     public function bind(
         AttemptBinding $binding,
         CheckoutSubmissionInput $acceptedInput,
@@ -77,7 +85,9 @@ final readonly class BrowserAttempt
             initiatingUrl: $this->initiatingUrl,
             issuedAt: $this->issuedAt,
             bindingFingerprint: $binding->fingerprint(),
+            directFingerprint: $acceptedInput->directFingerprint(),
             boundAt: $boundAt,
+            // Only Embedded resume and Cart winner recovery need the original submission on the attempt.
             acceptedInput: $this->context->uiMode() === UiMode::Embedded || $this->context->checkoutSource() === CheckoutSource::Cart
                 ? $acceptedInput
                 : null,
@@ -87,14 +97,13 @@ final readonly class BrowserAttempt
     /** @return array<string, mixed> */
     public function toArray(): array
     {
-        // Embedded resume and Cart-level winner recovery need the exact normalized accepted input.
-        // Unused actions and accepted hosted Direct actions keep the raw transport token only in the browser.
         return [
             'pageUuid' => OrderData::pageUuid($this->token->orderUuid()),
             'context' => $this->context->toArray(),
             'initiatingUrl' => $this->initiatingUrl,
             'issuedAt' => $this->issuedAt,
             'bindingFingerprint' => $this->bindingFingerprint,
+            'directFingerprint' => $this->directFingerprint,
             'boundAt' => $this->boundAt,
             'acceptedInput' => $this->acceptedInput?->toSessionData(),
         ];
@@ -130,10 +139,10 @@ final readonly class BrowserAttempt
         }
 
         $bindingFingerprint = $data['bindingFingerprint'];
+        $directFingerprint = $data['directFingerprint'] ?? null;
         $boundAt = $data['boundAt'];
         $acceptedInputData = $data['acceptedInput'];
         $context = BrowserAttemptContext::fromArray($data['context'] ?? null);
-        $retainsAcceptedInput = $context->uiMode() === UiMode::Embedded || $context->checkoutSource() === CheckoutSource::Cart;
 
         if ($bindingFingerprint !== null && (is_string($bindingFingerprint) === false || $bindingFingerprint === '')) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
@@ -148,15 +157,20 @@ final readonly class BrowserAttempt
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
-        if ($bindingFingerprint === null && $acceptedInputData !== null) {
+        $isBoundDirect = $bindingFingerprint !== null && $context->checkoutSource() === CheckoutSource::Direct;
+
+        if ($isBoundDirect && (is_string($directFingerprint) === false || $directFingerprint === '')) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
-        if ($bindingFingerprint !== null && $retainsAcceptedInput && $acceptedInputData === null) {
+        if ($isBoundDirect === false && $directFingerprint !== null) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
-        if ($retainsAcceptedInput === false && $acceptedInputData !== null) {
+        $requiresAcceptedInput = $bindingFingerprint !== null
+            && ($context->uiMode() === UiMode::Embedded || $context->checkoutSource() === CheckoutSource::Cart);
+
+        if ($requiresAcceptedInput !== ($acceptedInputData !== null)) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
@@ -172,12 +186,17 @@ final readonly class BrowserAttempt
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
+        if ($acceptedInput !== null && $acceptedInput->directFingerprint() !== $directFingerprint) {
+            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
+        }
+
         return new self(
             token: $token,
             context: $context,
             initiatingUrl: $initiatingUrl,
             issuedAt: $issuedAt,
             bindingFingerprint: $bindingFingerprint,
+            directFingerprint: $directFingerprint,
             boundAt: $boundAt,
             acceptedInput: $acceptedInput,
         );

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use Brick\Money\Money;
+use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductPriceSourceMismatchException;
@@ -42,10 +44,13 @@ final readonly class PurchaseItem
         public array $imageUrls,
     ) {}
 
-    public static function select(Product $product, ProductRequest $request): self
+    public static function select(Product $product, ProductRequest $request, bool $fromSavedCart = false): self
     {
         if ($product->reference() !== $request->reference()) {
-            throw new InvalidProductException(ProductErrorCode::RESOLVER_CHANGED_REQUEST);
+            // A saved Cart line was canonical when accepted. A mismatch now means the catalogue changed.
+            throw $fromSavedCart
+                ? new InvalidProductException(ProductErrorCode::RESOLVER_CHANGED_REQUEST)
+                : new CheckoutInputException(SelectionErrorCode::INVALID);
         }
 
         $variant = $product->variantForPurchase($request->selectedOptions());

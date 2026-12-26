@@ -21,6 +21,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionParser;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
@@ -63,14 +64,22 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
     public function testDirectSubmissionBindsCanonicalFactsWithoutCreatingAnOrderOrQuotingShipping(): void
     {
-        $body = [...$this->bootstrapData(), 'items' => [['reference' => 'size-alias', 'quantity' => 2, 'options' => (object) ['size' => 'large']]], 'shippingCountry' => 'PT'];
+        $body = [
+            ...$this->bootstrapData(),
+            'items' => [
+                // These distinct option IDs compare equal numerically. Their order must not affect merging or retries.
+                ['reference' => 'sized-shirt', 'options' => (object) ['01' => 'large', '001' => 'blue']],
+                ['reference' => 'sized-shirt', 'options' => (object) ['001' => 'blue', '01' => 'large']],
+            ],
+            'shippingCountry' => 'PT',
+        ];
         $this->request($body);
         $acceptedAt = new DateTimeImmutable();
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
         $lineItem = $submission->checkout()->items()[0];
         $this->assertSame('sized-shirt', $lineItem->productReference());
         $this->assertSame(2, $lineItem->quantity());
-        $this->assertSame(['size' => 'large'], $lineItem->productRequest()->selectedOptions());
+        $this->assertSame(['001' => 'blue', '01' => 'large'], $lineItem->productRequest()->selectedOptions());
         $this->assertSame('20.00', (string) $submission->checkout()->subtotal()->getAmount());
         $this->assertSame('PT', $submission->shipping()->shippingCountry());
         $this->assertSame($acceptedAt->getTimestamp(), $submission->attempt()->boundAt());
@@ -78,10 +87,14 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
         $state = json_encode($this->kirby->session()->data()->get(BrowserAttemptStore::KEY), JSON_THROW_ON_ERROR);
         $this->assertStringNotContainsString('sized-shirt', $state);
-        $this->assertStringNotContainsString('size-alias', $state);
+        $this->assertStringNotContainsString($body['attemptToken'], $state);
         $this->assertStringNotContainsString('sk_test_server', $state);
 
-        $body['items'] = [['reference' => 'sized-shirt', 'quantity' => 2, 'options' => (object) ['size' => 'large']]];
+        $body['items'] = [[
+            'reference' => 'sized-shirt',
+            'quantity' => 2,
+            'options' => (object) ['001' => 'blue', '01' => 'large'],
+        ]];
         $this->request($body);
         $duplicate = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt->modify('+1 minute'));
         $this->assertSame($submission->binding()->fingerprint(), $duplicate->binding()->fingerprint());
@@ -170,7 +183,31 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         yield 'Direct' => [CheckoutSource::Direct];
     }
 
-    public function testDirectAliasesArePricedTogetherAfterCanonicalization(): void
+    public function testDirectAliasIsRejectedBeforePurchaseHooksAndLeavesTheTokenAvailable(): void
+    {
+        $validated = [];
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => function (ProductRequest $request) use (&$validated): void {
+                $validated[] = $request->reference();
+            },
+        ]]);
+        $body = $this->bootstrapData();
+        $this->request([...$body, 'items' => [['reference' => 'alias']]]);
+        $factory = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory();
+
+        try {
+            $factory->create(CheckoutSubmissionParser::parse($this->kirby), new DateTimeImmutable());
+            $this->fail('A Direct submission must use the product reference returned by the resolver.');
+        } catch (CheckoutInputException $error) {
+            $this->assertSame(SelectionErrorCode::INVALID, $error->errorCode());
+        }
+
+        $this->request([...$body, 'items' => [['reference' => 'shirt']]]);
+        $factory->create(CheckoutSubmissionParser::parse($this->kirby), new DateTimeImmutable());
+        $this->assertSame(['shirt'], $validated);
+    }
+
+    public function testDirectDuplicatesArePricedTogether(): void
     {
         $this->kirby->extend(['hooks' => [
             'programmatordev.stripe-checkout.purchase.price' => [
@@ -185,7 +222,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             ],
         ]]);
         $this->request([...$this->bootstrapData(), 'items' => [
-            ['reference' => 'alias'],
+            ['reference' => 'shirt'],
             ['reference' => 'shirt', 'quantity' => 2],
         ]]);
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
@@ -200,7 +237,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->assertSame('24.00', (string) $submission->checkout()->subtotal()->getAmount());
     }
 
-    public function testDirectAliasesCannotBypassAQuantityLimit(): void
+    public function testDirectDuplicatesCannotBypassAQuantityLimit(): void
     {
         $this->kirby->extend(['hooks' => [
             'programmatordev.stripe-checkout.purchase.validate' => function (ProductRequest $request): void {
@@ -210,10 +247,10 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             },
         ]]);
         $this->expectException(ProductUnavailableException::class);
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
-            ['reference' => 'alias'],
-            ['reference' => 'shirt', 'quantity' => 2],
-        ]);
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest('shirt'),
+            new ProductRequest('shirt', 2),
+        ]));
     }
 
     #[DataProvider('cartOverrides')]
@@ -278,13 +315,23 @@ final class CheckoutSubmissionTest extends KirbyTestCase
     #[DataProvider('changedPurchases')]
     public function testAnAcceptedActionCannotBeRetargeted(string $change): void
     {
-        $body = [...$this->bootstrapData(), 'items' => [['reference' => 'shirt']], 'shippingCountry' => 'PT'];
+        $body = [
+            ...$this->bootstrapData(),
+            'items' => [['reference' => 'shirt'], ['reference' => 'book']],
+            'shippingCountry' => 'PT',
+        ];
         $this->request($body);
         $acceptedAt = new DateTimeImmutable();
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
 
         if ($change === 'country') {
             $body['shippingCountry'] = 'ES';
+        } elseif ($change === 'quantity') {
+            $body['items'][0]['quantity'] = 2;
+        } elseif ($change === 'options') {
+            $body['items'][0]['options'] = (object) ['size' => 'large'];
+        } elseif ($change === 'order') {
+            $body['items'] = array_reverse($body['items']);
         } elseif ($change === 'price') {
             $this->price = '12.00';
         } elseif ($change === 'purchase price') {
@@ -292,7 +339,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
                 'programmatordev.stripe-checkout.purchase.price' => fn(): Money => Money::of('8.00', 'EUR'),
             ]]);
         } else {
-            $body['items'] = [['reference' => 'other']];
+            $body['items'][0]['reference'] = 'other';
         }
 
         $this->request($body);
@@ -302,6 +349,10 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             $this->fail('An accepted purchase must remain bound.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
+
+            if (in_array($change, ['price', 'purchase price'], true) === false) {
+                $this->assertSame(['shirt', 'book'], $this->resolved);
+            }
         }
 
         /** @var array{attempts: array<string, array{bindingFingerprint: string}>} $state */
@@ -314,6 +365,9 @@ final class CheckoutSubmissionTest extends KirbyTestCase
     public static function changedPurchases(): iterable
     {
         yield 'country' => ['country'];
+        yield 'quantity' => ['quantity'];
+        yield 'options' => ['options'];
+        yield 'order' => ['order'];
         yield 'price' => ['price'];
         yield 'purchase price' => ['purchase price'];
         yield 'selection' => ['selection'];
@@ -423,9 +477,10 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $body = [...$this->bootstrapData(json: false), 'items' => [['reference' => 'shirt', 'quantity' => '2', 'options' => ['size' => 'large']]], 'shippingCountry' => ''];
         $this->request(http_build_query($body), headers: ['Content-Type' => 'application/x-www-form-urlencoded', 'X-CSRF' => null]);
         $input = CheckoutSubmissionParser::parse($this->kirby);
-        $this->assertSame(2, $input->items()[0]->quantity());
-        $this->assertSame(['size' => 'large'], $input->items()[0]->selectedOptions());
-        $this->assertNull($input->shippingCountry());
+        $directSelection = $input->directSelection();
+        $this->assertSame(2, $directSelection->items[0]->quantity());
+        $this->assertSame(['size' => 'large'], $directSelection->items[0]->selectedOptions());
+        $this->assertNull($directSelection->shippingCountry);
     }
 
     /** @param array<string, mixed> $changes */
@@ -602,11 +657,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
                     $this->resolved[] = $reference;
                     $this->onResolve?->__invoke();
                     $price = new Price(Money::of($this->price, 'EUR'));
-                    $reference = match ($reference) {
-                        'alias' => 'shirt',
-                        'size-alias' => 'sized-shirt',
-                        default => $reference,
-                    };
+                    $reference = $reference === 'alias' ? 'shirt' : $reference;
 
                     return new Product(
                         reference: $reference,
@@ -614,7 +665,10 @@ final class CheckoutSubmissionTest extends KirbyTestCase
                         requiresShipping: $reference === 'physical',
                         price: $price,
                         productOptions: $reference === 'sized-shirt'
-                            ? ProductFixture::singleVariant([new SelectedOption('size', 'Size', 'large', 'Large')], $price, false, 'large')
+                            ? ProductFixture::singleVariant([
+                                new SelectedOption('01', 'Size', 'large', 'Large'),
+                                new SelectedOption('001', 'Colour', 'blue', 'Blue'),
+                            ], $price, false, 'large-blue')
                             : new ProductOptions([], []),
                     );
                 }],

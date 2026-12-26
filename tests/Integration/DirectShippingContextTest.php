@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\CartErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Exception\MoneyException;
 use ProgrammatorDev\StripeCheckout\Money\MoneyErrorCode;
@@ -38,11 +39,11 @@ final class DirectShippingContextTest extends KirbyTestCase
     public function testDirectInputBuildsTheSharedCheckoutAndShippingContexts(): void
     {
         $runtime = new RuntimeFactory($this->kirby);
-        $checkout = $runtime->checkoutResolver()->directCheckoutContext([
-            ['reference' => 'digital', 'quantity' => 2],
-            ['reference' => 'physical', 'quantity' => 2],
-            ['reference' => 'physical'],
-        ]);
+        $checkout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest('digital', 2),
+            new ProductRequest('physical', 2),
+            new ProductRequest('physical'),
+        ]));
         $shipping = $runtime->checkoutResolver()->directShippingContext('PT');
         $quote = $runtime->checkoutResolver()->resolveShippingQuote($checkout, $shipping);
 
@@ -63,9 +64,9 @@ final class DirectShippingContextTest extends KirbyTestCase
     public function testMissingCountryUsesTheNormalQuoteOutcome(): void
     {
         $runtime = new RuntimeFactory($this->kirby);
-        $checkout = $runtime->checkoutResolver()->directCheckoutContext([
-            ['reference' => 'physical'],
-        ]);
+        $checkout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest('physical'),
+        ]));
         $shipping = $runtime->checkoutResolver()->directShippingContext();
         $quote = $runtime->checkoutResolver()->resolveShippingQuote($checkout, $shipping);
 
@@ -93,10 +94,10 @@ final class DirectShippingContextTest extends KirbyTestCase
                 return $request->quantity() >= 3 ? Money::of('8', 'EUR') : $price;
             },
         ]]);
-        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
-            ['reference' => 'product-alias'],
-            ['reference' => 'canonical-product', 'quantity' => 2],
-        ]);
+        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest('canonical-product'),
+            new ProductRequest('canonical-product', 2),
+        ]));
 
         $this->assertEquals([
             new ProductRequest('canonical-product', 3),
@@ -128,10 +129,10 @@ final class DirectShippingContextTest extends KirbyTestCase
         ]]);
 
         $this->expectException(ProductUnavailableException::class);
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
-            ['reference' => 'limited-product'],
-            ['reference' => 'limited-product', 'quantity' => 2],
-        ]);
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest('limited-product'),
+            new ProductRequest('limited-product', 2),
+        ]));
     }
 
     #[DataProvider('invalidShippingCountries')]
@@ -158,9 +159,9 @@ final class DirectShippingContextTest extends KirbyTestCase
     public function testDigitalOnlyDirectInputSkipsShippingResolution(): void
     {
         $runtime = new RuntimeFactory($this->kirby);
-        $checkout = $runtime->checkoutResolver()->directCheckoutContext([
-            ['reference' => 'digital'],
-        ]);
+        $checkout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest('digital'),
+        ]));
 
         $this->assertNull($runtime->checkoutResolver()->resolveShippingQuote(
             $checkout,
@@ -174,9 +175,9 @@ final class DirectShippingContextTest extends KirbyTestCase
         $cart = (new StripeCheckout($this->kirby))->cart();
         $this->assertNotNull($cart);
         $cart->add('physical', 2)->updateShippingCountry('PT');
-        $directCheckout = $runtime->checkoutResolver()->directCheckoutContext([
-            ['reference' => 'physical', 'quantity' => 2],
-        ]);
+        $directCheckout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest('physical', 2),
+        ]));
         $directQuote = $runtime->checkoutResolver()->resolveShippingQuote(
             $directCheckout,
             $runtime->checkoutResolver()->directShippingContext('PT'),
@@ -212,7 +213,7 @@ final class DirectShippingContextTest extends KirbyTestCase
         ]);
         $this->kirby->impersonate($user->id());
         $runtime = new RuntimeFactory($this->kirby);
-        $checkout = $runtime->checkoutResolver()->directCheckoutContext([['reference' => 'physical']]);
+        $checkout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest('physical')]));
         $shipping = $runtime->checkoutResolver()->directShippingContext('PT');
 
         $this->assertSame('pt', $checkout->languageCode());
@@ -267,9 +268,9 @@ final class DirectShippingContextTest extends KirbyTestCase
         ]);
         ApiRequestor::setHttpClient($client);
 
-        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
-            ['reference' => 'stripe-product', 'quantity' => 2],
-        ]);
+        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest('stripe-product', 2),
+        ]));
 
         $this->assertSame('25.00', (string) $checkout->items()[0]->price()->getAmount());
         $this->assertSame('50.00', (string) $checkout->subtotal()->getAmount());
@@ -287,10 +288,10 @@ final class DirectShippingContextTest extends KirbyTestCase
         ]]);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
-                ['reference' => 'first'],
-                ['reference' => 'second'],
-            ]);
+            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+                new ProductRequest('first'),
+                new ProductRequest('second'),
+            ]));
             self::fail('The aggregate amount should exceed supported provider units.');
         } catch (MoneyException $error) {
             $this->assertSame(MoneyErrorCode::AMOUNT_OVERFLOW, $error->errorCode());

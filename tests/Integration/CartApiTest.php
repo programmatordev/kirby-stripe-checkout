@@ -701,6 +701,24 @@ final class CartApiTest extends KirbyTestCase
         }
     }
 
+    public function testSavedCartItemBecomesUnavailableWhenItsReferenceResolvesToAnotherProduct(): void
+    {
+        $reference = 'shirt';
+        $this->restart(['programmatordev.stripe-checkout' => [
+            'products' => ['resolver' => static function () use (&$reference): Product {
+                return new Product($reference, 'Product', false, new Price(Money::of('10', 'EUR')));
+            }],
+        ]]);
+        $original = $this->cart()->add('shirt');
+
+        $reference = 'replacement';
+        $cart = $this->cart();
+
+        $this->assertSame('cart.product_unavailable', $cart->errors()[0]->code());
+        $this->assertNull($cart->items()[0]->product());
+        $this->assertSame($original->revision(), $cart->revision());
+    }
+
     public function testChangedPricesAndDeletedProductsAreResolvedWithoutChangingRevision(): void
     {
         $page = $this->product();
@@ -958,8 +976,7 @@ final class CartApiTest extends KirbyTestCase
                     checkoutSource: CheckoutSource::Cart,
                     attemptToken: new AttemptToken($submissionData['attemptToken']),
                     cartRevision: $submissionData['revision'] ?? null,
-                    items: [],
-                    shippingCountry: null,
+                    directSelection: null,
                 ),
                 acceptedAt: new DateTimeImmutable(),
             );

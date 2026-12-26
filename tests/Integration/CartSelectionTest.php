@@ -6,11 +6,13 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Kirby\Uuid\Uuid;
 use PHPUnit\Framework\Attributes\DataProvider;
-use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutator;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
+use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
+use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
+use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\Cart\InMemoryCartStore;
@@ -42,10 +44,11 @@ final class CartSelectionTest extends KirbyTestCase
         $cart = new CartMutator($store, Uuid::generate(...));
         $first = $cart->add(new ProductRequest($page->id(), 2), $requestNormalizer);
         $merged = $cart->add(new ProductRequest($pageUuid, 3), $requestNormalizer);
-        $purchaseItems = $requestNormalizer->normalizeDirectInput([
-            ['reference' => $page->id(), 'quantity' => 2],
-            ['reference' => $pageUuid, 'quantity' => 3],
-        ]);
+        $resolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
+        $checkout = $resolver->directCheckoutContext(new DirectSelection([
+            new ProductRequest($pageUuid, 2),
+            new ProductRequest($pageUuid, 3),
+        ]));
 
         $this->assertCount(1, $merged->entries());
         $this->assertSame($first->entries()[0]->id(), $merged->entries()[0]->id());
@@ -54,10 +57,12 @@ final class CartSelectionTest extends KirbyTestCase
         $this->assertMatchesRegularExpression($pattern, $merged->id());
         $this->assertMatchesRegularExpression($pattern, $merged->entries()[0]->id());
         $this->assertNotSame($first->revision(), $merged->revision());
-        $this->assertEquals(
-            array_map(static fn(CartEntry $entry): ProductRequest => $entry->request(), $merged->entries()),
-            array_map(static fn(PurchaseItem $purchaseItem): ProductRequest => $purchaseItem->request, $purchaseItems),
-        );
+        $this->assertCount(1, $checkout->items());
+        $this->assertEquals($merged->entries()[0]->request(), $checkout->items()[0]->productRequest());
+
+        $this->expectException(CheckoutInputException::class);
+        $this->expectExceptionMessage(SelectionErrorCode::INVALID);
+        $resolver->directCheckoutContext(new DirectSelection([new ProductRequest($page->id())]));
     }
 
     /** @return iterable<string, array{string|bool, string}> */

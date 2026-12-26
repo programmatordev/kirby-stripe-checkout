@@ -8,6 +8,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutBootstrap;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -29,8 +30,7 @@ final class SubmissionFieldsSnippetTest extends KirbyTestCase
                 checkoutSource: CheckoutSource::Direct,
                 attemptToken: $attemptToken,
                 cartRevision: null,
-                items: [new ProductRequest('shirt', 2, ['size' => 'large'])],
-                shippingCountry: 'PT',
+                directSelection: new DirectSelection([new ProductRequest('shirt', 2, ['size' => 'large'])], 'PT'),
             ),
         );
         $html = $this->kirby->snippet(

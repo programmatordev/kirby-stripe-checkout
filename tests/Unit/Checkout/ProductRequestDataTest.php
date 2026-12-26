@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Unit\Checkout;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
 use ProgrammatorDev\StripeCheckout\Product\Product;
@@ -183,38 +184,27 @@ final class ProductRequestDataTest extends TestCase
 
     public function testDirectInputRejectsTooManyRawItemsEvenWhenTheyWouldMerge(): void
     {
-        $calls = 0;
-        $requestNormalizer = $this->requestNormalizer($calls);
-
         try {
-            $requestNormalizer->normalizeDirectInput(array_fill(0, 101, ['reference' => 'shirt']));
+            ProductRequestData::parseList(array_fill(0, 101, ['reference' => 'shirt']));
             $this->fail('Expected line limit.');
         } catch (CheckoutInputException $error) {
             $this->assertSame('selection.line_limit_exceeded', $error->errorCode());
         }
 
-        $this->assertSame(0, $calls);
-        $merged = $requestNormalizer->normalizeDirectInput(array_fill(0, 100, ['reference' => 'shirt']));
-        $this->assertCount(1, $merged);
-        $this->assertSame(100, $merged[0]->request->quantity());
+        $merged = new DirectSelection(ProductRequestData::parseList(array_fill(0, 100, ['reference' => 'shirt'])));
+        $this->assertCount(1, $merged->items);
+        $this->assertSame(100, $merged->items[0]->quantity());
 
         $distinct = array_map(static fn(int $i): array => ['reference' => 'product-' . $i], range(1, 100));
-        $this->assertCount(100, $requestNormalizer->normalizeDirectInput($distinct));
+        $this->assertCount(100, ProductRequestData::parseList($distinct));
     }
 
     #[DataProvider('invalidDirectInputs')]
-    public function testDirectInputValidatesTheWholeBodyBeforeResolution(mixed $input): void
+    public function testDirectInputRejectsInvalidLists(mixed $input): void
     {
-        $calls = 0;
-
-        try {
-            $this->requestNormalizer($calls)->normalizeDirectInput($input);
-            $this->fail('Expected invalid direct input.');
-        } catch (CheckoutInputException $error) {
-            $this->assertSame('selection.invalid', $error->errorCode());
-        }
-
-        $this->assertSame(0, $calls);
+        $this->expectException(CheckoutInputException::class);
+        $this->expectExceptionMessage('selection.invalid');
+        ProductRequestData::parseList($input);
     }
 
     /** @return iterable<string, array{mixed}> */
@@ -229,12 +219,11 @@ final class ProductRequestDataTest extends TestCase
 
     public function testDirectInputCannotOverflowAcrossDifferentProducts(): void
     {
-        $calls = 0;
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage('selection.quantity_invalid');
-        $this->requestNormalizer($calls)->normalizeDirectInput([
-            ['reference' => 'shirt', 'quantity' => PHP_INT_MAX],
-            ['reference' => 'other'],
+        new DirectSelection([
+            new ProductRequest('shirt', PHP_INT_MAX),
+            new ProductRequest('other'),
         ]);
     }
 
@@ -253,19 +242,10 @@ final class ProductRequestDataTest extends TestCase
 
     public function testDirectMergedQuantitiesAreCheckedForOverflow(): void
     {
-        $calls = 0;
         $this->expectException(CheckoutInputException::class);
-        $this->requestNormalizer($calls)->normalizeDirectInput([
-            ['reference' => 'shirt', 'quantity' => PHP_INT_MAX],
-            ['reference' => 'shirt'],
+        new DirectSelection([
+            new ProductRequest('shirt', PHP_INT_MAX),
+            new ProductRequest('shirt'),
         ]);
-    }
-
-    private function requestNormalizer(int &$calls): ProductRequestNormalizer
-    {
-        return new ProductRequestNormalizer(static function (string $reference) use (&$calls): Product {
-            $calls++;
-            return new Product($reference, 'Product', false, new StripePriceReference('price_fixture'));
-        });
     }
 }

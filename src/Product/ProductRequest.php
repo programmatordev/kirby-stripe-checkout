@@ -39,7 +39,8 @@ final readonly class ProductRequest
             $normalized[ProductData::identifier($optionId)] = ProductData::identifier($valueId);
         }
 
-        ksort($normalized);
+        // Distinct IDs such as "01" and "001" must sort identically regardless of submission order.
+        ksort($normalized, SORT_STRING);
         $this->selectedOptions = $normalized;
     }
 

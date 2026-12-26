@@ -14,6 +14,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContext;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormResultStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -109,8 +110,7 @@ final class CheckoutFormResultStoreTest extends KirbyTestCase
             checkoutSource: CheckoutSource::Direct,
             attemptToken: $attempt->token(),
             cartRevision: null,
-            items: [new ProductRequest('shirt')],
-            shippingCountry: null,
+            directSelection: new DirectSelection([new ProductRequest('shirt')]),
         );
     }
 }

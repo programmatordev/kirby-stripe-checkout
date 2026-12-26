@@ -94,7 +94,7 @@ final readonly class AttemptBinding
         );
     }
 
-    /** @param array<array-key, ProductRequest> $items Canonical output from ProductRequestNormalizer. */
+    /** @param array<array-key, ProductRequest> $items Merged canonical product requests. */
     public static function direct(
         array $items,
         string $contextFingerprint,

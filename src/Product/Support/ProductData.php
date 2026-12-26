@@ -82,7 +82,7 @@ final class ProductData
             $optionValues[$selectedOption->optionId()] = $selectedOption->valueId();
         }
 
-        ksort($optionValues);
+        ksort($optionValues, SORT_STRING);
 
         if ($optionValues !== $requestedOptions) {
             throw new InvalidProductException(ProductErrorCode::SELECTED_OPTIONS_INVALID);

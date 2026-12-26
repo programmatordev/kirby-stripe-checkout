@@ -74,17 +74,17 @@ final class CheckoutResolver
         return $this->productResolver->resolve($reference, $this->productContext());
     }
 
-    /** Resolves untrusted cartless product input into the shared trusted context. */
-    public function directCheckoutContext(mixed $items): CheckoutContext
+    public function directCheckoutContext(DirectSelection $selection): CheckoutContext
     {
-        return $this->directCheckoutContextFromRequests(ProductRequestData::parseList($items));
-    }
+        $products = [];
+        $purchaseItems = [];
 
-    /** @param non-empty-list<ProductRequest> $requests Parsed at the owning input boundary. */
-    public function directCheckoutContextFromRequests(array $requests): CheckoutContext
-    {
-        $purchaseItems = (new ProductRequestNormalizer($this->resolveProduct(...)))
-            ->normalizeDirectRequests($requests);
+        // Check every selection before invoking the first purchase hook.
+        foreach ($selection->items as $request) {
+            $product = $products[$request->reference()] ??= $this->resolveProduct($request->reference());
+            $purchaseItems[] = PurchaseItem::select($product, $request);
+        }
+
         $lineItems = [];
 
         foreach ($purchaseItems as $purchaseItem) {
@@ -126,7 +126,7 @@ final class CheckoutResolver
 
         $product = $this->resolveProduct($request->reference());
 
-        return PurchaseItem::select($product, $request)->applyHooks($this->productContext());
+        return PurchaseItem::select($product, $request, fromSavedCart: true)->applyHooks($this->productContext());
     }
 
     /**

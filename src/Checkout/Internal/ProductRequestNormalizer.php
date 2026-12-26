@@ -5,15 +5,11 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use Closure;
-use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
-use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 
 /**
- * Shares reference normalization and checked merging between cart and buy-now input.
- * Cart mutations check the resulting quantity before saving the canonical request.
- * Direct Checkout runs purchase hooks once all aliases have been merged.
+ * Resolves Cart selections and shares checked quantity merging with Direct Checkout.
  *
  * @internal
  */
@@ -55,7 +51,7 @@ final class ProductRequestNormalizer
         return $request;
     }
 
-    public function merge(ProductRequest $existing, ProductRequest $incoming): ProductRequest
+    public static function merge(ProductRequest $existing, ProductRequest $incoming): ProductRequest
     {
         return new ProductRequest(
             reference: $existing->reference(),
@@ -68,52 +64,6 @@ final class ProductRequestNormalizer
     {
         $product = $this->resolveProduct($existing->reference());
 
-        if ($product->reference() !== $existing->reference()) {
-            throw new CheckoutInputException(SelectionErrorCode::INVALID);
-        }
-
         return $this->acceptCartRequest($product, new ProductRequest($existing->reference(), $quantity, $existing->selectedOptions()));
-    }
-
-    /** @return non-empty-list<PurchaseItem> */
-    public function normalizeDirectInput(mixed $items): array
-    {
-        return $this->normalizeDirectRequests(ProductRequestData::parseList($items));
-    }
-
-    /**
-     * @param non-empty-list<ProductRequest> $requests Parsed at the owning input boundary.
-     * @return non-empty-list<PurchaseItem>
-     */
-    public function normalizeDirectRequests(array $requests): array
-    {
-        $products = [];
-        $canonicalRequests = [];
-        $totalQuantity = 0;
-
-        foreach ($requests as $request) {
-            $totalQuantity = $totalQuantity === 0
-                ? $request->quantity()
-                : ProductRequestData::addQuantities($totalQuantity, $request->quantity());
-
-            $product = $products[$request->reference()] ??= $this->resolveProduct($request->reference());
-            $products[$product->reference()] ??= $product;
-            $request = $this->canonicalRequest($product, $request);
-
-            foreach ($canonicalRequests as $index => $existing) {
-                if (ProductRequestData::sameItem($existing, $request)) {
-                    $canonicalRequests[$index] = $this->merge($existing, $request);
-                    continue 2;
-                }
-            }
-
-            $canonicalRequests[] = $request;
-        }
-
-        // Aliases share catalogue facts. Only the combined quantity reaches purchase hooks.
-        return array_map(
-            static fn(ProductRequest $request): PurchaseItem => PurchaseItem::select($products[$request->reference()], $request),
-            $canonicalRequests,
-        );
     }
 }

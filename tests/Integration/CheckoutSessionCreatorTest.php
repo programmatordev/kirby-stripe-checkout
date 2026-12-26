@@ -23,6 +23,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutPreparationFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionCreator;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutUrlBuilder;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\InitiatingShippingSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestBuilder;
@@ -702,9 +703,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->kirby->extend(['hooks' => [
             'programmatordev.stripe-checkout.purchase.price' => fn(): Money => Money::of('16.00', 'EUR'),
         ]]);
-        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
-            ['reference' => $productPage->id(), 'quantity' => 2],
-        ]);
+        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest(self::uuidString($productPage), 2),
+        ]));
         $binding = AttemptBinding::direct(
             items: [$checkout->items()[0]->productRequest()],
             contextFingerprint: hash('sha256', 'checkout-context'),

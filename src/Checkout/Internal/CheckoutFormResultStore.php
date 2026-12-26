@@ -37,9 +37,14 @@ final class CheckoutFormResultStore
         return SessionWriteLock::run($this->session, function () use ($error, $attempt, $retryInput, $savedAt, $expiresAt): string {
             $results = $this->current($savedAt->getTimestamp());
 
+            // A changed retry cannot supply its own replacement fields.
+            if ($retryInput !== null && $attempt->conflictsWithDirectInput($retryInput)) {
+                $retryInput = $this->originalDirectInput($attempt, $results);
+            }
+
             if (count($results) >= self::MAX_RESULTS) {
-                foreach ($results as $hash => $resultData) {
-                    if (CheckoutFormResult::fromArray($resultData)->retryInput() === null) {
+                foreach ($results as $hash => $result) {
+                    if ($result->retryInput() === null) {
                         unset($results[$hash]);
                         break;
                     }
@@ -56,16 +61,36 @@ final class CheckoutFormResultStore
                 $hash = hash('sha256', $reference);
             } while (array_key_exists($hash, $results));
 
-            $results[$hash] = (new CheckoutFormResult(
+            $results[$hash] = new CheckoutFormResult(
                 error: $error,
                 context: CheckoutFormResultContext::fromAttempt($attempt),
                 retryInput: $retryInput,
                 expiresAt: $expiresAt,
-            ))->toArray();
+            );
             $this->write($results);
 
             return $reference;
         });
+    }
+
+    /** @param array<string, CheckoutFormResult> $results */
+    private function originalDirectInput(BrowserAttempt $attempt, array $results): CheckoutSubmissionInput
+    {
+        foreach ($results as $result) {
+            $input = $result->retryInput();
+
+            if ($input === null || $input->attemptToken()->value() !== $attempt->token()->value()) {
+                continue;
+            }
+
+            if ($attempt->conflictsWithDirectInput($input) === false) {
+                return $input;
+            }
+        }
+
+        // JSON responses and redirects to Stripe leave no retry fields here.
+        // Redirecting without them would issue a fresh action for a potentially payable purchase.
+        throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
     }
 
     public function find(string $reference, DateTimeImmutable $checkedAt): ?CheckoutFormResult
@@ -80,17 +105,14 @@ final class CheckoutFormResultStore
 
         return SessionWriteLock::run($this->session, function () use ($hash, $checkedAt): ?CheckoutFormResult {
             $results = $this->current($checkedAt->getTimestamp());
-            $resultData = $results[$hash] ?? null;
+            // Prune expired results on lookup while keeping the matching result available across page refreshes.
+            $this->write($results);
 
-            if ($resultData === null) {
-                return null;
-            }
-
-            return CheckoutFormResult::fromArray($resultData);
+            return $results[$hash] ?? null;
         });
     }
 
-    /** @return array<string, array<string, mixed>> */
+    /** @return array<string, CheckoutFormResult> */
     private function current(int $checkedAt): array
     {
         $payload = $this->session->data()->get(self::KEY);
@@ -116,21 +138,19 @@ final class CheckoutFormResultStore
                     continue;
                 }
 
-                $results[$hash] = $result->toArray();
+                $results[$hash] = $result;
             }
         }
-
-        $this->write($results);
 
         return $results;
     }
 
-    /** @param array<string, array<string, mixed>> $results */
+    /** @param array<string, CheckoutFormResult> $results */
     private function write(array $results): void
     {
         $this->session->data()->set(self::KEY, [
             'schema' => self::SCHEMA_VERSION,
-            'results' => $results,
+            'results' => array_map(static fn(CheckoutFormResult $result): array => $result->toArray(), $results),
         ]);
     }
 }

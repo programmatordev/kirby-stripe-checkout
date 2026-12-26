@@ -55,7 +55,7 @@ final class ProductVariant
             throw new InvalidProductException(ProductErrorCode::OPTIONS_INVALID);
         }
 
-        ksort($normalized);
+        ksort($normalized, SORT_STRING);
         $this->selectedOptions = $normalized;
         $this->sku = ProductData::optionalString($sku, 500);
     }

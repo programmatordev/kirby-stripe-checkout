@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
@@ -88,11 +89,11 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->kirby->setCurrentLanguage('pt');
         $runtime = new RuntimeFactory($this->kirby);
         $resolver = $runtime->checkoutResolver();
-        $checkout = $resolver->directCheckoutContext([
-            ['reference' => 'shirt', 'quantity' => 1, 'selectedOptions' => ['size' => 'large']],
-            ['reference' => 'shirt', 'quantity' => 2, 'selectedOptions' => ['size' => 'large']],
-            ['reference' => 'digital'],
-        ]);
+        $checkout = $resolver->directCheckoutContext(new DirectSelection([
+            new ProductRequest('shirt', 1, selectedOptions: ['size' => 'large']),
+            new ProductRequest('shirt', 2, selectedOptions: ['size' => 'large']),
+            new ProductRequest('digital'),
+        ]));
         $uuid = Uuid::generate();
         $preparation = $runtime->checkoutPreparationFactory()->create(
             uuid: $uuid,
@@ -137,10 +138,10 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         ]]);
         $runtime = new RuntimeFactory($this->kirby);
         $resolver = $runtime->checkoutResolver();
-        $checkout = $resolver->directCheckoutContext([
-            ['reference' => 'digital', 'quantity' => 3],
-            ['reference' => 'shirt'],
-        ]);
+        $checkout = $resolver->directCheckoutContext(new DirectSelection([
+            new ProductRequest('digital', 3),
+            new ProductRequest('shirt'),
+        ]));
         $preparation = $runtime->checkoutPreparationFactory()->create(
             uuid: Uuid::generate(),
             checkout: $checkout,
@@ -215,10 +216,10 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         foreach ($operations as $operation) {
             $runtime = new RuntimeFactory($this->kirby);
             $resolver = $runtime->checkoutResolver();
-            $checkout = $resolver->directCheckoutContext([
-                ['reference' => 'shirt'],
-                ['reference' => 'shirt'],
-            ]);
+            $checkout = $resolver->directCheckoutContext(new DirectSelection([
+                new ProductRequest('shirt'),
+                new ProductRequest('shirt'),
+            ]));
             $preparation = $runtime->checkoutPreparationFactory()->create(
                 uuid: Uuid::generate(),
                 checkout: $checkout,
@@ -268,7 +269,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->restart(['shipping' => ['resolver' => static fn(): ShippingQuote => $quote]]);
         $runtime = new RuntimeFactory($this->kirby);
         $resolver = $runtime->checkoutResolver();
-        $checkout = $resolver->directCheckoutContext([['reference' => 'shirt']]);
+        $checkout = $resolver->directCheckoutContext(new DirectSelection([new ProductRequest('shirt')]));
 
         try {
             $runtime->checkoutPreparationFactory()->create(

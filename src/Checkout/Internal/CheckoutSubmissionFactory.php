@@ -10,7 +10,6 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartStoreInterface;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
@@ -18,8 +17,6 @@ use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
-use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 
 /**
  * Authorizes one submission, resolves its facts once, and atomically accepts its purchase binding.
@@ -88,18 +85,19 @@ final readonly class CheckoutSubmissionFactory
         $input = $authorization->input();
         $cart = $authorization->cart();
         $context = $authorization->context();
+
         $shipping = $cart !== null
             ? $this->resolver->shippingContext($cart->shippingCountry())
-            : $this->resolver->directShippingContext($input->shippingCountry());
+            : $this->resolver->directShippingContext($input->directSelection()->shippingCountry);
+
+        if ($authorization->attempt()->conflictsWithDirectInput($input)) {
+            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+        }
 
         // Browser authorization releases its native lock before any project/product or provider resolution.
-        if ($cart !== null) {
-            $checkout = $this->cartCheckoutContext($cart);
-        } else {
-            /** @var non-empty-list<ProductRequest> $requests Direct transport has already parsed the complete selection. */
-            $requests = $input->items();
-            $checkout = $this->resolver->directCheckoutContextFromRequests($requests);
-        }
+        $checkout = $cart !== null
+            ? $this->cartCheckoutContext($cart)
+            : $this->resolver->directCheckoutContext($input->directSelection());
 
         // Country and shipping tax inputs affect the saved request even when merchandise has not changed.
         // Include them in the binding so a duplicate cannot retarget an accepted purchase.
@@ -117,12 +115,11 @@ final readonly class CheckoutSubmissionFactory
                 guestReference: $context->guestReference(),
             )
             : AttemptBinding::direct(
-                items: array_map(static fn(CheckoutLineItem $lineItem): ProductRequest => $lineItem->productRequest(), $checkout->items()),
+                items: $input->directSelection()->items,
                 contextFingerprint: $contextFingerprint,
                 userUuid: $context->userUuid(),
                 guestReference: $context->guestReference(),
             );
-        $acceptedInput = $this->acceptedInput($input, $checkout, $shipping);
         // Read terminal Order evidence before taking the native session lock; Order storage must not extend that lock.
         $nonBlockingOrderPageUuids = $cart === null
             ? []
@@ -132,39 +129,18 @@ final readonly class CheckoutSubmissionFactory
             token: $input->attemptToken(),
             context: $context,
             binding: $binding,
-            acceptedInput: $acceptedInput,
+            acceptedInput: $input,
             boundAt: $acceptedAt,
             nonBlockingOrderPageUuids: $nonBlockingOrderPageUuids,
         );
 
-        // A competing tab returns its winning token and normalized input so downstream creation targets the same Order.
-        $acceptedInput = $attempt->acceptedInput() ?? $acceptedInput;
-
         return new CheckoutSubmission(
-            acceptedInput: $acceptedInput,
+            // A competing Cart tab may have won with a different token.
+            acceptedInput: $attempt->acceptedInput() ?? $input,
             attempt: $attempt,
             checkout: $checkout,
             shipping: $shipping,
             binding: $binding,
-        );
-    }
-
-    private function acceptedInput(
-        CheckoutSubmissionInput $input,
-        CheckoutContext $checkout,
-        ShippingContext $shipping,
-    ): CheckoutSubmissionInput {
-        $direct = $input->checkoutSource() === CheckoutSource::Direct;
-        $items = $direct
-            ? array_map(static fn(CheckoutLineItem $lineItem): ProductRequest => $lineItem->productRequest(), $checkout->items())
-            : [];
-
-        return new CheckoutSubmissionInput(
-            checkoutSource: $input->checkoutSource(),
-            attemptToken: $input->attemptToken(),
-            cartRevision: $input->cartRevision(),
-            items: $items,
-            shippingCountry: $direct ? $shipping->shippingCountry() : null,
         );
     }
 

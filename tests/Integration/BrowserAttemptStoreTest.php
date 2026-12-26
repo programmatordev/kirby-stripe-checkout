@@ -15,6 +15,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttempt;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContext;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
@@ -152,7 +153,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         $this->assertSame($attempt->token()->value(), $resumedInput->attemptToken()->value());
         $this->assertSame(['shirt'], array_map(
             static fn(ProductRequest $item): string => $item->reference(),
-            $resumedInput->items(),
+            $resumedInput->directSelection()->items,
         ));
     }
 
@@ -269,6 +270,49 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         $store->load($oldestUnused->token(), $context, $issuedAt);
     }
 
+    #[DataProvider('corruptedDirectAttempts')]
+    public function testCorruptedDirectAttemptsCannotAuthorizeARetry(UiMode $uiMode): void
+    {
+        $session = $this->kirby->session();
+        $store = new BrowserAttemptStore($session);
+        $context = $this->context(uiMode: $uiMode);
+        $acceptedAt = new DateTimeImmutable();
+        $attempt = $store->issue($context, 'https://shop.test/product', $acceptedAt);
+        $acceptedInput = $this->acceptedInput($attempt);
+        $binding = AttemptBinding::direct(
+            items: $acceptedInput->directSelection()->items,
+            contextFingerprint: str_repeat('a', 64),
+            guestReference: $context->guestReference(),
+        );
+        $bound = $store->bind($attempt->token(), $context, $binding, $acceptedInput, $acceptedAt);
+        $data = $bound->toArray();
+
+        if ($uiMode === UiMode::Hosted) {
+            unset($data['directFingerprint']);
+        } else {
+            $data['acceptedInput'] = [
+                ...$acceptedInput->toSessionData(),
+                'shippingCountry' => 'PT',
+            ];
+        }
+
+        $session->data()->set(BrowserAttemptStore::KEY, [
+            'schema' => 1,
+            'attempts' => [$attempt->token()->hash() => $data],
+        ]);
+
+        $this->expectException(CheckoutInputException::class);
+        $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
+        $store->load($attempt->token(), $context, $acceptedAt);
+    }
+
+    /** @return iterable<string, array{UiMode}> */
+    public static function corruptedDirectAttempts(): iterable
+    {
+        yield 'Hosted without a selection fingerprint' => [UiMode::Hosted];
+        yield 'Embedded with a changed shipping country' => [UiMode::Embedded];
+    }
+
     public function testCorruptedStorageCannotAuthorizeTheActionAndDoesNotEraseUnrelatedData(): void
     {
         $session = $this->kirby->session();
@@ -311,8 +355,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
             checkoutSource: CheckoutSource::Direct,
             attemptToken: $attempt->token(),
             cartRevision: null,
-            items: [new ProductRequest('shirt')],
-            shippingCountry: null,
+            directSelection: new DirectSelection([new ProductRequest('shirt')]),
         );
     }
 }

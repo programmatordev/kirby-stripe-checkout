@@ -14,6 +14,7 @@ use Kirby\Toolkit\A;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartResponseMapper;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
@@ -93,8 +94,8 @@ final class ProductResolverTest extends KirbyTestCase
     {
         $this->restart([self::PREFIX => [
             'settings' => ['currency' => 'EUR'],
-            'products' => ['resolver' => static fn(string $reference): Product => new Product(
-                reference: 'catalogue:' . $reference,
+            'products' => ['resolver' => static fn(): Product => new Product(
+                reference: 'catalogue:external',
                 name: 'External product',
                 requiresShipping: true,
                 price: new Price(Money::of('12', 'EUR')),
@@ -117,7 +118,7 @@ final class ProductResolverTest extends KirbyTestCase
         $this->assertEquals($product, $this->stripeCheckout()->product($page->id()));
 
         $this->expectException(ProductUnavailableException::class);
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([['reference' => $page->id()]]);
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
     }
 
     public function testVariantCanSupplyMissingBaseValuesWithoutInheritingTheProductSku(): void
@@ -137,17 +138,17 @@ final class ProductResolverTest extends KirbyTestCase
         $this->assertNull($product->requiresShipping());
         $this->assertNull($product->sku());
         $resolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
-        $lineItem = $resolver->directCheckoutContext([[
-            'reference' => $page->id(),
-            'selectedOptions' => ['sizeOption000001' => 'largeValue00001'],
-        ]])->items()[0];
+        $lineItem = $resolver->directCheckoutContext(new DirectSelection([new ProductRequest(
+            reference: $product->reference(),
+            selectedOptions: ['sizeOption000001' => 'largeValue00001'],
+        )]))->items()[0];
 
         $this->assertTrue($lineItem->requiresShipping());
         $this->assertSame('24.00', (string) $lineItem->price()->getAmount());
         $this->assertNull($lineItem->sku());
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage('product.selected_options_invalid');
-        $resolver->directCheckoutContext([['reference' => $page->id()]]);
+        $resolver->directCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
     }
 
     #[DataProvider('unusedKirbyPrices')]
@@ -162,10 +163,10 @@ final class ProductResolverTest extends KirbyTestCase
         $product = $this->stripeCheckout()->product($page->id());
         $this->assertSame('24.00', (string) $product->matchVariant($selectedOptions)?->price()?->getAmount());
 
-        $lineItem = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([[
-            'reference' => $page->id(),
-            'selectedOptions' => $selectedOptions,
-        ]])->items()[0];
+        $lineItem = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+            reference: $product->reference(),
+            selectedOptions: $selectedOptions,
+        )]))->items()[0];
         $this->assertSame('24.00', (string) $lineItem->price()->getAmount());
     }
 
@@ -214,10 +215,10 @@ final class ProductResolverTest extends KirbyTestCase
 
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage('product.price_invalid');
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([[
-            'reference' => $page->id(),
-            'selectedOptions' => $selectedOptions,
-        ]]);
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+            reference: self::uuidString($page),
+            selectedOptions: $selectedOptions,
+        )]));
     }
 
     /** @param array<string, string> $content */
@@ -231,7 +232,7 @@ final class ProductResolverTest extends KirbyTestCase
 
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage($errorCode);
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([['reference' => $product->reference()]]);
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
     }
 
     /** @return iterable<string, array{array<string, string>, string}> */
@@ -405,20 +406,20 @@ final class ProductResolverTest extends KirbyTestCase
         ]);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContextFromRequests([new ProductRequest(
-                $page->id(),
+            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+                self::uuidString($page),
                 selectedOptions: ['sizeOption000001' => 'smallValue00001'],
-            )]);
+            )]));
             $this->fail('Expected the disabled variant to be rejected.');
         } catch (ProductUnavailableException $error) {
             $this->assertSame('product.variant_unavailable', $error->errorCode());
         }
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContextFromRequests([new ProductRequest(
-                $page->id(),
+            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+                self::uuidString($page),
                 selectedOptions: ['sizeOption000001' => 'unknownValue0001'],
-            )]);
+            )]));
             $this->fail('Expected a stale option selection to be rejected.');
         } catch (InvalidProductException $error) {
             $this->assertSame('product.selected_options_invalid', $error->errorCode());
@@ -621,9 +622,9 @@ final class ProductResolverTest extends KirbyTestCase
         $images->remove($product->image()->id());
         $this->assertSame($filenames, $product->images()->pluck('filename'));
 
-        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext([
-            ['reference' => $page->id()],
-        ]);
+        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            new ProductRequest($product->reference()),
+        ]));
         $line = $checkout->items()[0];
         $this->assertSame($expectedImageUrls, $line->imageUrls());
         $this->assertSame([], $line->metadata());

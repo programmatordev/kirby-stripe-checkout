@@ -16,14 +16,17 @@ final readonly class CheckoutSubmissionInput
 {
     private const INVALID_STORED_INPUT_MESSAGE = 'Invalid stored Checkout submission input.';
 
-    /** @param list<ProductRequest> $items Empty for Cart; non-empty for Direct. */
     public function __construct(
         private CheckoutSource $checkoutSource,
         private AttemptToken $attemptToken,
         private ?string $cartRevision,
-        private array $items,
-        private ?string $shippingCountry,
+        private ?DirectSelection $directSelection,
     ) {}
+
+    public function directFingerprint(): ?string
+    {
+        return $this->directSelection?->fingerprint();
+    }
 
     public function checkoutSource(): CheckoutSource
     {
@@ -40,15 +43,9 @@ final readonly class CheckoutSubmissionInput
         return $this->cartRevision;
     }
 
-    /** @return list<ProductRequest> */
-    public function items(): array
+    public function directSelection(): DirectSelection
     {
-        return $this->items;
-    }
-
-    public function shippingCountry(): ?string
-    {
-        return $this->shippingCountry;
+        return $this->directSelection ?? throw new \LogicException('Direct Checkout input requires a selection.');
     }
 
     /**
@@ -77,6 +74,7 @@ final readonly class CheckoutSubmissionInput
             return $data;
         }
 
+        $directSelection = $this->directSelection();
         $data['items'] = array_map(static function (ProductRequest $item): array {
             $data = [
                 'reference' => $item->reference(),
@@ -89,10 +87,10 @@ final readonly class CheckoutSubmissionInput
             }
 
             return $data;
-        }, $this->items);
+        }, $directSelection->items);
 
-        if ($this->shippingCountry !== null) {
-            $data['shippingCountry'] = $this->shippingCountry;
+        if ($directSelection->shippingCountry !== null) {
+            $data['shippingCountry'] = $directSelection->shippingCountry;
         }
 
         return $data;
@@ -105,8 +103,8 @@ final readonly class CheckoutSubmissionInput
             'source' => $this->checkoutSource->value,
             'attemptToken' => $this->attemptToken->value(),
             'cartRevision' => $this->cartRevision,
-            'items' => array_map(ProductRequestData::toArray(...), $this->items),
-            'shippingCountry' => $this->shippingCountry,
+            'items' => array_map(ProductRequestData::toArray(...), $this->directSelection->items ?? []),
+            'shippingCountry' => $this->directSelection?->shippingCountry,
         ];
     }
 
@@ -148,16 +146,15 @@ final readonly class CheckoutSubmissionInput
             throw new \InvalidArgumentException(self::INVALID_STORED_INPUT_MESSAGE);
         }
 
-        $items = $checkoutSource === CheckoutSource::Direct
-            ? ProductRequestData::parseList($storedItems)
-            : [];
+        $directSelection = $checkoutSource === CheckoutSource::Direct
+            ? new DirectSelection(ProductRequestData::parseList($storedItems), $shippingCountry)
+            : null;
 
         return new self(
             checkoutSource: $checkoutSource,
             attemptToken: new AttemptToken($attemptToken),
             cartRevision: $cartRevision,
-            items: $items,
-            shippingCountry: $shippingCountry,
+            directSelection: $directSelection,
         );
     }
 }
