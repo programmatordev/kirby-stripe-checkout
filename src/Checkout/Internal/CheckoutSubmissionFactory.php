@@ -23,7 +23,6 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 /**
  * Authorizes one submission and identifies a saved Order before resolving a new purchase.
  * The HTTP edge supplies parsed input after verifying transport, CSRF and origin requirements.
- * Shipping quotation and Order/Session mutation belong to CheckoutSessionCreator.
  *
  * @internal
  */
@@ -33,6 +32,7 @@ final readonly class CheckoutSubmissionFactory
         private App $kirby,
         private Configuration $configuration,
         private CheckoutResolver $resolver,
+        private CheckoutPreparationFactory $checkoutPreparationFactory,
         private CartStoreInterface $cartStore,
         private BrowserAttemptStore $attemptStore,
         private OrderPageStore $orderPageStore,
@@ -135,20 +135,23 @@ final readonly class CheckoutSubmissionFactory
         $context = $authorization->context();
 
         // Browser authorization releases its native lock before any project/product or provider resolution.
-        $shipping = $cart !== null
+        $shippingContext = $cart !== null
             ? $this->resolver->shippingContext($cart->shippingCountry())
             : $this->resolver->directShippingContext($input->directSelection()->shippingCountry);
         $checkoutContext = $cart !== null
             ? $this->cartCheckoutContext($cart)
             : $this->resolver->directCheckoutContext($input->directSelection());
 
+        // A rejected destination must leave the token free for a correction.
+        $initiatingShippingSnapshot = $this->checkoutPreparationFactory->initiatingShippingSnapshot($checkoutContext, $shippingContext);
+
         // Country and shipping tax inputs affect the saved request even when merchandise has not changed.
         // Include them in the binding so a duplicate cannot retarget an accepted purchase.
         $contextFingerprint = hash('sha256', json_encode([
             'checkout' => CheckoutContextFingerprint::fromCheckout($checkoutContext),
-            'shippingCountry' => $shipping->shippingCountry(),
-            'shippingTaxBehavior' => $shipping->taxBehavior()->value,
-            'shippingTaxCode' => $shipping->taxCode(),
+            'shippingCountry' => $shippingContext->shippingCountry(),
+            'shippingTaxBehavior' => $shippingContext->taxBehavior()->value,
+            'shippingTaxCode' => $shippingContext->taxCode(),
         ], JSON_THROW_ON_ERROR));
         $binding = $cart !== null
             ? AttemptBinding::cart(
@@ -176,7 +179,11 @@ final readonly class CheckoutSubmissionFactory
         return new CheckoutSubmission(
             input: $input,
             attempt: $attempt,
-            purchase: new NewPurchase(checkoutContext: $checkoutContext, shipping: $shipping, binding: $binding),
+            purchase: new NewPurchase(
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: $initiatingShippingSnapshot,
+                binding: $binding,
+            ),
         );
     }
 

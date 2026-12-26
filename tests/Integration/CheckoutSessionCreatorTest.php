@@ -52,10 +52,7 @@ use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
-use ProgrammatorDev\StripeCheckout\Shipping\Internal\ShippingQuotePipeline;
-use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingOption;
-use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailure;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailureType;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionGatewayInterface;
@@ -79,16 +76,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
     private const SECOND_ORDER_UUID = 'checkoutorder002';
 
-    /** @var list<ShippingOption>|null */
-    private ?array $shippingOptions = null;
-
-    /** @var Closure(CheckoutContext, ShippingContext): ShippingQuote|null */
-    private ?Closure $quoteResolver = null;
-
     /** @var Closure(array<mixed>, SessionRequestContext): array<mixed>|null */
     private ?Closure $requestFilter = null;
-
-    private int $quoteCalls = 0;
 
     private int $numberCalls = 0;
 
@@ -97,19 +86,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
     private function registerTestHooks(): void
     {
         // Kirby binds hooks to App; capture test state without relying on $this.
-        $quoteCalls = &$this->quoteCalls;
-        $quoteResolver = &$this->quoteResolver;
-        $shippingOptions = &$this->shippingOptions;
         $requestCalls = &$this->requestCalls;
         $requestFilter = &$this->requestFilter;
         $this->kirby->extend(['hooks' => [
-            ShippingQuotePipeline::FILTER => function (ShippingQuote $quote, CheckoutContext $checkout, ShippingContext $shipping) use (&$quoteCalls, &$quoteResolver, &$shippingOptions): ShippingQuote {
-                $quoteCalls++;
-
-                return $quoteResolver !== null
-                    ? $quoteResolver($checkout, $shipping)
-                    : ShippingQuote::available($shippingOptions ?? InitiatingShippingSnapshotFactory::fromCheckout($checkout)->options());
-            },
             SessionRequestCustomizer::FILTER => function (array $parameters, SessionRequestContext $context) use (&$requestCalls, &$requestFilter): array {
                 $requestCalls++;
 
@@ -143,7 +122,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $gateway = new FakeCheckoutSessionGateway([$sessionRecord]);
         $presentation = $this->creator($configuration, $gateway)->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: $requiresShipping ? InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext) : null,
             binding: $this->binding(checkoutSource: $checkoutSource),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -164,7 +143,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertSame($checkoutSource === CheckoutSource::Cart ? 'revision' : null, $checkoutAttempt['cartRevision']);
         $this->assertCount($mixed ? 2 : 1, OrderData::list($data['initiatingLineItems']));
         $this->assertSame($requiresShipping ? ['shr_test_option_0'] : [], $data['stripeShippingRateIds']);
-        $this->assertSame($requiresShipping ? 1 : 0, $this->quoteCalls);
     }
 
     #[DataProvider('uiModes')]
@@ -180,7 +158,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $this->creator($configuration, $gateway)->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -275,7 +253,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $token = $this->token();
         $presentation = $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $token,
             guestReference: 'guest-browser',
@@ -291,7 +269,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $resumed = $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $token,
             guestReference: 'guest-browser',
@@ -318,7 +296,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -357,7 +335,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
                 new ShippingOption('express', 'Express delivery', Money::of('10', 'EUR')),
             ],
         );
-        $this->shippingOptions = $snapshot->options();
         $request = $this->request(
             checkoutContext: $checkoutContext,
             configuration: $configuration,
@@ -377,7 +354,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, new FakeCheckoutSessionGateway([$duplicateRecord]))->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: $snapshot,
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -429,7 +406,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $binding = $this->binding();
         $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: $otherSnapshot,
             binding: $binding,
             token: $token,
             guestReference: 'guest-browser',
@@ -439,7 +416,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $creator->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: $otherSnapshot,
                 binding: $binding,
                 token: $token,
                 guestReference: 'guest-browser',
@@ -462,7 +439,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $store = new OrderPageStore($this->kirby);
         $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -475,35 +452,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
             return $data;
         });
-    }
-
-    public function testPreparesMatchingShippingEvidenceForTheRequest(): void
-    {
-        $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
-        $configuration = $this->configure(UiMode::Hosted);
-        $checkoutContext = $this->checkoutContext();
-        $order = $this->order($checkoutContext);
-        $request = $this->request(checkoutContext: $checkoutContext, configuration: $configuration, now: $now);
-        $gateway = new FakeCheckoutSessionGateway([
-            $this->sessionRecord(
-                order: $order,
-                request: $request,
-                now: $now,
-            ),
-        ]);
-
-        $this->creator($configuration, $gateway)->create(
-            checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
-
-        $this->assertSame($request->parameters()['shipping_options'], $gateway->requests[0]->parameters()['shipping_options']);
-        $this->assertSame(['allowed_countries' => ['PT']], $gateway->requests[0]->parameters()['shipping_address_collection']);
-        $this->assertSame(1, $this->quoteCalls);
     }
 
     #[DataProvider('uiModesAndCheckoutSources')]
@@ -525,13 +473,12 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $creator = $this->creator($configuration, $gateway);
         $first = $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(checkoutSource: $checkoutSource),
             token: $token,
             guestReference: 'guest-browser',
             now: $now,
         );
-        $this->quoteResolver = static fn(): never => throw new RuntimeException('Reuse must not resolve shipping.');
         $this->requestFilter = static fn(): never => throw new RuntimeException('Reuse must not customize the request.');
         $second = $this->creator(
             configuration: $configuration,
@@ -539,7 +486,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             numberFormatter: static fn(): never => throw new RuntimeException('Reuse must not format an order number.'),
         )->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(checkoutSource: $checkoutSource),
             token: $token,
             guestReference: 'guest-browser',
@@ -551,7 +498,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertPresentation($second, $uiMode, reused: true);
         $this->assertSame($first->orderPageUuid(), $second->orderPageUuid());
         $this->assertSame(1, $this->requestCalls);
-        $this->assertSame(1, $this->quoteCalls);
         $this->assertSame(1, $this->numberCalls);
         $this->assertCount(1, $gateway->requests);
         $this->assertSame([$sessionRecord->id], $gateway->retrievals);
@@ -575,7 +521,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $token = $this->token();
         $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $token,
             guestReference: 'guest-browser',
@@ -585,8 +531,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         try {
             $creator->create(
-                checkoutContext: $this->checkoutContext(),
-                shipping: new ShippingContext('PT'),
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $changedToken,
                 guestReference: 'guest-browser',
@@ -605,12 +551,13 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
     public function testAnIncompatibleActorStopsBeforePreparation(): void
     {
         $configuration = $this->configure(UiMode::Hosted);
+        $checkoutContext = $this->checkoutContext();
         $gateway = new FakeCheckoutSessionGateway();
 
         try {
             $this->creator($configuration, $gateway)->create(
-                checkoutContext: $this->checkoutContext(),
-                shipping: new ShippingContext('PT'),
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'another-browser',
@@ -621,7 +568,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             $this->assertSame('checkout.attempt_conflict', $error->errorCode());
         }
 
-        $this->assertSame(0, $this->quoteCalls);
         $this->assertSame(0, $this->numberCalls);
         $this->assertCount(0, $gateway->requests);
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
@@ -631,6 +577,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
     {
         $createdAt = new DateTimeImmutable('2026-09-11T12:00:00Z');
         $configuration = $this->configure(UiMode::Hosted);
+        $checkoutContext = $this->checkoutContext();
         $gateway = new FakeCheckoutSessionGateway();
         $gateway->creationFailure = new CheckoutSessionGatewayException(
             new CheckoutSessionFailure(CheckoutSessionFailureType::Uncertain, true),
@@ -639,8 +586,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         try {
             $this->creator($configuration, $gateway)->create(
-                checkoutContext: $this->checkoutContext(),
-                shipping: new ShippingContext('PT'),
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -728,7 +675,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, $firstGateway)->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $binding,
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -763,10 +710,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $sessionRecord = $this->sessionRecord(order: $order, request: $request, now: $now);
         $retryGateway = new FakeCheckoutSessionGateway([$sessionRecord]);
         $this->requestFilter = static fn(): never => throw new RuntimeException('An existing request must not be rebuilt.');
-        $this->quoteResolver = static fn(): never => throw new RuntimeException('An existing quote must not be resolved.');
         $presentation = $this->creator($configuration, $retryGateway)->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $binding,
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -775,7 +721,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $this->assertTrue($presentation->isReused());
         $this->assertSame(1, $this->requestCalls);
-        $this->assertSame(1, $this->quoteCalls);
         $this->assertSame(1, $this->numberCalls);
         $retriedParameters = $retryGateway->requests[0]->parameters();
         $this->assertSame($customText, $retriedParameters['custom_text'] ?? null);
@@ -804,7 +749,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, $rejectedGateway)->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -839,7 +784,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -882,7 +827,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, $gateway)->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -901,8 +846,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         try {
             $this->creator($configuration, $retryGateway)->create(
-                checkoutContext: $this->checkoutContext(),
-                shipping: new ShippingContext('PT'),
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -952,17 +897,18 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $creator = $this->creator($configuration, $gateway);
         $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
             now: $now,
         );
 
+        $changedCheckoutContext = $this->checkoutContext(selectedOption: 'changed');
         $this->expectException(CheckoutInputException::class);
         $creator->create(
-            checkoutContext: $this->checkoutContext(selectedOption: 'changed'),
-            shipping: new ShippingContext('PT'),
+            checkoutContext: $changedCheckoutContext,
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($changedCheckoutContext),
             binding: $this->binding(selectedOption: 'changed'),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -981,7 +927,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $creator = $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]));
         $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -993,8 +939,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             configuration: $this->configure(UiMode::Hosted, secretKey: 'sk_live_checkout'),
             gateway: new FakeCheckoutSessionGateway(),
         )->create(
-            checkoutContext: $this->checkoutContext(),
-            shipping: new ShippingContext('PT'),
+            checkoutContext: $checkoutContext,
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -1021,8 +967,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
                 configuration: $this->configure(UiMode::Hosted, secretKey: 'sk_test_second'),
                 gateway: $retryGateway,
             )->create(
-                checkoutContext: $this->checkoutContext(),
-                shipping: new ShippingContext('PT'),
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -1053,7 +999,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $presentation = $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -1093,7 +1039,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $presentation = $this->creator($configuration, $gateway)->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -1135,7 +1081,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $presentation = $this->creator($configuration, $gateway)->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -1165,8 +1111,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         try {
             $this->creator($configuration, $retryGateway)->create(
-                checkoutContext: $this->checkoutContext(),
-                shipping: new ShippingContext('PT'),
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -1206,7 +1152,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, $gateway)->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -1250,7 +1196,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $presentation = $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -1272,7 +1218,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $creator = $this->creator($configuration, $gateway);
         $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -1288,8 +1234,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         try {
             $creator->create(
-                checkoutContext: $this->checkoutContext(),
-                shipping: new ShippingContext('PT'),
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -1327,7 +1273,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, $gateway)->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -1365,7 +1311,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, $gateway)->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -1383,6 +1329,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
     public function testAValidationFailureCreatesNeitherAnOrderNorAProviderRequest(): void
     {
         $configuration = $this->configure(UiMode::Hosted);
+        $checkoutContext = $this->checkoutContext();
         $gateway = new FakeCheckoutSessionGateway();
         $this->requestFilter = static function (array $parameters): array {
             $parameters['mode'] = 'subscription';
@@ -1393,8 +1340,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         try {
             $creator->create(
-                checkoutContext: $this->checkoutContext(),
-                shipping: new ShippingContext('PT'),
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -1425,7 +1372,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $creator = $this->creator($configuration, $gateway);
         $first = $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -1433,7 +1380,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         );
         $second = $creator->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(orderUuid: self::SECOND_ORDER_UUID, nonceByte: 'b'),
             guestReference: 'guest-browser',
@@ -1458,7 +1405,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         ]);
         $this->creator($configuration, $gateway)->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -1492,7 +1439,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
                 stripeApiVersion: $change === 'apiVersion' ? 'changed-api-version' : ApiVersion::CURRENT,
             )->create(
                 checkoutContext: $changedCheckoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($changedCheckoutContext),
                 binding: $binding,
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -1505,7 +1452,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $this->assertSame([], $gateway->retrievals);
         $this->assertCount(1, $gateway->requests);
-        $this->assertSame(1, $this->quoteCalls);
         $this->assertSame(1, $this->numberCalls);
         $this->assertSame(1, $this->requestCalls);
     }
@@ -1527,7 +1473,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $configuration = $this->configure(UiMode::Hosted);
         $checkoutContext = $this->checkoutContext();
         $order = $this->order($checkoutContext);
-        $shipping = new ShippingContext('PT');
+        $initiatingShippingSnapshot = InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext);
         $binding = $this->binding();
         $token = $this->token();
         $request = $this->request(checkoutContext: $checkoutContext, configuration: $configuration, now: $now);
@@ -1536,29 +1482,22 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $winner = $this->creator($configuration, $winnerGateway);
         $loserGateway = new FakeCheckoutSessionGateway(retrievalResults: [$sessionRecord->id => $sessionRecord]);
         $winnerToken = $sameToken ? $token : $this->token(nonceByte: 'b');
-        $loser = $this->creator(
-            configuration: $configuration,
-            gateway: $loserGateway,
-            numberFormatter: static function () use ($winner, $checkoutContext, $shipping, $binding, $winnerToken, $now): string {
-                // Both callers have observed no order.
-                // Commit the winner before the outer caller reaches its authoritative locked recheck.
-                $winner->create(
-                    checkoutContext: $checkoutContext,
-                    shipping: $shipping,
-                    binding: $binding,
-                    token: $winnerToken,
-                    guestReference: 'guest-browser',
-                    now: $now,
-                );
+        $loser = $this->creator($configuration, $loserGateway);
 
-                return 'UNUSED-LOSER-NUMBER';
-            },
+        // Both submissions have prepared shipping before the first one wins the Order lock.
+        $winner->create(
+            checkoutContext: $checkoutContext,
+            initiatingShippingSnapshot: $initiatingShippingSnapshot,
+            binding: $binding,
+            token: $winnerToken,
+            guestReference: 'guest-browser',
+            now: $now,
         );
 
         try {
             $presentation = $loser->create(
                 checkoutContext: $checkoutContext,
-                shipping: $shipping,
+                initiatingShippingSnapshot: $initiatingShippingSnapshot,
                 binding: $binding,
                 token: $token,
                 guestReference: 'guest-browser',
@@ -1579,8 +1518,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertSame([], $loserGateway->requests);
         $this->assertCount($sameToken ? 1 : 0, $loserGateway->retrievals);
         $this->assertSame(1, $this->requestCalls);
-        $this->assertSame(2, $this->quoteCalls);
-        $this->assertSame(2, $this->numberCalls);
+        $this->assertSame(1, $this->numberCalls);
     }
 
     /** @return iterable<string, array{bool}> */
@@ -1590,7 +1528,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         yield 'same UUID but different nonce' => [false];
     }
 
-    public function testShippingProviderAndLifecycleWorkRunOutsideWriteLocks(): void
+    public function testProviderAndLifecycleWorkRunOutsideWriteLocks(): void
     {
         $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
         $configuration = $this->configure(UiMode::Hosted);
@@ -1613,11 +1551,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             ),
         );
         $observations = [];
-        $this->quoteResolver = static function (CheckoutContext $checkoutContext) use ($checkLocks, &$observations): ShippingQuote {
-            $observations['shipping'] = $checkLocks();
-
-            return ShippingQuote::available(InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext)->options());
-        };
         $gateway->beforeCreate = static function () use ($checkLocks, &$observations): void {
             $observations['provider'] = $checkLocks();
         };
@@ -1632,7 +1565,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $this->creator($configuration, $gateway)->create(
             checkoutContext: $checkoutContext,
-            shipping: new ShippingContext('PT'),
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: $this->binding(),
             token: $this->token(),
             guestReference: 'guest-browser',
@@ -1640,7 +1573,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         );
 
         $this->assertSame([
-            'shipping' => true,
             'order.created' => true,
             'provider' => true,
             'session.created' => true,
@@ -1711,7 +1643,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         try {
             $this->creator($configuration, $gateway)->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext('PT'),
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
                 binding: $this->binding(),
                 token: $this->token(),
                 guestReference: 'guest-browser',
@@ -1926,7 +1858,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         string $stripeApiVersion = ApiVersion::CURRENT,
         ?Closure $numberFormatter = null,
     ): CheckoutSessionCreator {
-        $preparationFactory = new CheckoutPreparationFactory(
+        $checkoutPreparationFactory = new CheckoutPreparationFactory(
             resolver: (new RuntimeFactory($this->kirby))->checkoutResolver(),
             orderNumbers: new OrderNumberFormatter(function (string $uuid) use ($numberFormatter): string {
                 $this->numberCalls++;
@@ -1948,7 +1880,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             orderPageStore: new OrderPageStore($this->kirby),
             sessionGateway: $gateway,
-            preparationFactory: $preparationFactory,
+            checkoutPreparationFactory: $checkoutPreparationFactory,
             stripeApiVersion: $stripeApiVersion,
         );
     }

@@ -26,7 +26,6 @@ use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutSessionAssociation;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
-use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailure;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailureType;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionGatewayInterface;
@@ -42,7 +41,7 @@ final class CheckoutSessionCreator
         private readonly SessionRequestContextFactory $requestContextFactory,
         private readonly OrderPageStore $orderPageStore,
         private readonly CheckoutSessionGatewayInterface $sessionGateway,
-        private readonly CheckoutPreparationFactory $preparationFactory,
+        private readonly CheckoutPreparationFactory $checkoutPreparationFactory,
         private readonly string $stripeApiVersion,
         private readonly CheckoutSessionFactory $sessionFactory = new CheckoutSessionFactory(),
     ) {}
@@ -55,8 +54,8 @@ final class CheckoutSessionCreator
         $attempt = $submission->attempt();
         $purchase = $submission->purchase();
 
-        // Binding can reveal that another request saved the Order during product resolution.
-        // Recover it before a shipping or numbering failure can give the form a fresh token.
+        // Another request may have saved the Order while we resolved products or quoted shipping.
+        // Once binding confirms persistence, only the saved request can be used, even if the Order is temporarily unreadable.
         if ($purchase instanceof NewPurchase && $attempt->orderPersisted()) {
             $data = $this->orderPageStore->orderData(OrderData::pageUuid($attempt->token()->orderUuid()))
                 ?? throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
@@ -76,7 +75,7 @@ final class CheckoutSessionCreator
 
         return $this->create(
             checkoutContext: $purchase->checkoutContext,
-            shipping: $purchase->shipping,
+            initiatingShippingSnapshot: $purchase->initiatingShippingSnapshot,
             binding: $purchase->binding,
             token: $attempt->token(),
             guestReference: $attempt->context()->guestReference(),
@@ -88,7 +87,7 @@ final class CheckoutSessionCreator
 
     public function create(
         CheckoutContext $checkoutContext,
-        ShippingContext $shipping,
+        ?InitiatingShippingSnapshot $initiatingShippingSnapshot,
         AttemptBinding $binding,
         AttemptToken $token,
         ?string $guestReference,
@@ -97,47 +96,20 @@ final class CheckoutSessionCreator
         ?BrowserAttemptStore $attemptStore = null,
     ): CheckoutSessionPresentation {
         $binding->assertCompatibleCheckout($checkoutContext, $guestReference);
-        $data = $this->orderPageStore->orderData(OrderData::pageUuid($token->orderUuid()));
 
-        // Another request may have saved the Order while this submission was resolving products.
-        // This lookup avoids repeating preparation. The locked recheck still decides creation.
-        if ($data !== null) {
-            return $this->reuse(
-                purchase: new SavedPurchase($data),
-                context: $checkoutContext,
-                binding: $binding,
-                token: $token,
-                attemptStore: $attemptStore,
-                now: $now,
-            );
-        }
-
-        // Product resolution is already complete.
-        // Shipping callbacks and order numbering run outside the write lock and only for a prospective attempt.
-        // Concurrent first submissions may both prepare; this is not an exactly-once boundary for preparation callbacks.
-        $preparation = $this->preparationFactory->create(
-            uuid: $token->orderUuid(),
-            checkout: $checkoutContext,
-            shipping: $shipping,
-            cartRevision: $binding->cartRevision(),
-        );
-        $order = $preparation->order();
-
-        // A competitor can commit while preparation runs.
-        // Only the winner of the locked recheck customizes a request; nulls identify the reuse path.
+        // Only the winner of the locked recheck formats the Order number and customizes the request.
+        // A competing submission leaves these values unset and reuses the saved Order below.
         $requestContext = null;
         $sessionRequest = null;
         $checkoutAttempt = null;
-        // The store skips this callback when another request has already created the order.
-        // Captured references expose the prepared values only when this request wins, without rerunning customization on reuse.
         $prepareAttempt = function () use (
-            $order,
+            $checkoutContext,
+            $initiatingShippingSnapshot,
             $binding,
             $token,
             $guestReference,
             $now,
             $initiatingUrl,
-            $preparation,
             $attemptStore,
             &$requestContext,
             &$sessionRequest,
@@ -148,18 +120,18 @@ final class CheckoutSessionCreator
                 throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
             }
 
+            $order = $this->checkoutPreparationFactory->orderCreationContext(
+                uuid: $token->orderUuid(),
+                checkoutContext: $checkoutContext,
+                cartRevision: $binding->cartRevision(),
+            );
             $requestContext = $this->requestContextFactory->create(
                 order: $order,
                 configuration: $this->configuration,
                 createdAt: $now,
                 initiatingUrl: $initiatingUrl,
             );
-            // Shipping remains transient only until it becomes part of the exact Session request persisted with this new attempt.
-            // Reuse reads that request instead of reconstructing mutable policy.
-            $sessionRequest = $this->preparationFactory->sessionRequest(
-                $requestContext,
-                $preparation->shipping(),
-            );
+            $sessionRequest = $this->checkoutPreparationFactory->sessionRequest($requestContext, $initiatingShippingSnapshot);
             $checkoutAttempt = new CheckoutAttempt(
                 order: $order,
                 context: $requestContext,

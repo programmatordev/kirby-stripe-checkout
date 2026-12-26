@@ -84,7 +84,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->assertSame(2, $lineItem->quantity());
         $this->assertSame(['001' => 'blue', '01' => 'large'], $lineItem->productRequest()->selectedOptions());
         $this->assertSame('20.00', (string) $purchase->checkoutContext->subtotal()->getAmount());
-        $this->assertSame('PT', $purchase->shipping->shippingCountry());
+        $this->assertNull($purchase->initiatingShippingSnapshot);
         $this->assertSame($acceptedAt->getTimestamp(), $submission->attempt()->boundAt());
         $this->assertCount(1, $this->resolved);
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
@@ -106,7 +106,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->assertSame($acceptedAt->getTimestamp(), $duplicate->attempt()->boundAt());
     }
 
-    public function testCartSubmissionUsesOnlySavedSelectionsAndShippingCountry(): void
+    public function testCartSubmissionUsesOnlySavedSelections(): void
     {
         $cart = new CartSnapshot('cart', 'revision', [new CartEntry('line', new ProductRequest('shirt', 3))], 1, 1, 'PT');
         $store = new KirbySessionCartStore($this->kirby->session(), static fn(): string => 'cart');
@@ -117,7 +117,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->assertInstanceOf(NewPurchase::class, $purchase);
         $this->assertSame(CheckoutSource::Cart, $purchase->checkoutContext->checkoutSource());
         $this->assertSame('revision', $purchase->binding->cartRevision());
-        $this->assertSame('PT', $purchase->shipping->shippingCountry());
+        $this->assertNull($purchase->initiatingShippingSnapshot);
         $this->assertSame(3, $purchase->checkoutContext->items()[0]->quantity());
         $this->assertCount(1, $this->resolved);
         $this->assertSame('revision', $store->read()->revision());
@@ -160,7 +160,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
     }
 
     #[DataProvider('physicalCheckoutSources')]
-    public function testPhysicalSubmissionLeavesShippingQuotationWithTheCreator(CheckoutSource $checkoutSource): void
+    public function testPhysicalSubmissionFreezesShippingForTheSelectedCountry(CheckoutSource $checkoutSource): void
     {
         if ($checkoutSource === CheckoutSource::Cart) {
             $cart = new CartSnapshot('cart', 'revision', [new CartEntry('line', new ProductRequest('physical', 2))], 1, 1, 'PT');
@@ -177,14 +177,13 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
         $this->request(http_build_query($body), headers: ['Content-Type' => 'application/x-www-form-urlencoded', 'X-CSRF' => null]);
         $acceptedAt = new DateTimeImmutable();
-        // The fixture's shipping resolver throws if called; a physical line must still reach purchase binding.
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
         $purchase = $submission->purchase();
         $this->assertInstanceOf(NewPurchase::class, $purchase);
         $this->assertCount(1, $purchase->checkoutContext->shippableItems());
         $this->assertSame('physical', $purchase->checkoutContext->shippableItems()[0]->productReference());
         $this->assertSame(2, $purchase->checkoutContext->shippableItems()[0]->quantity());
-        $this->assertSame('PT', $purchase->shipping->shippingCountry());
+        $this->assertSame(['PT'], $purchase->initiatingShippingSnapshot?->allowedCountries());
         $this->assertSame($acceptedAt->getTimestamp(), $submission->attempt()->boundAt());
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
     }
@@ -406,8 +405,10 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
         $purchase = $submission->purchase();
         $this->assertInstanceOf(NewPurchase::class, $purchase);
-        $this->assertSame(TaxBehavior::Inclusive, $purchase->shipping->taxBehavior());
-        $this->assertSame('txcd_92010001', $purchase->shipping->taxCode());
+        $this->assertNotNull($purchase->initiatingShippingSnapshot);
+        $shippingOption = $purchase->initiatingShippingSnapshot->options()[0];
+        $this->assertSame(TaxBehavior::Inclusive, $shippingOption->taxBehavior());
+        $this->assertSame('txcd_92010001', $shippingOption->taxCode());
         $this->kirby->impersonate('kirby', fn(): Page => $settingsPage->update([$settingName => $settingValue]));
         $this->request($body);
 
@@ -667,11 +668,21 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
             options: ['programmatordev.stripe-checkout' => array_replace_recursive([
-                'settings' => ['currency' => 'EUR', 'defaultRequiresShipping' => false],
+                'settings' => [
+                    'currency' => 'EUR',
+                    'defaultRequiresShipping' => false,
+                    'shippingZones' => [[
+                        'name' => 'Portugal',
+                        'scope' => 'selected_countries',
+                        'countries' => ['PT'],
+                        'options' => [[
+                            'key' => 'standard',
+                            'label' => 'Standard delivery',
+                            'amount' => '4.90',
+                        ]],
+                    ]],
+                ],
                 'stripe' => ['secretKey' => 'sk_test_server', 'webhookSecret' => 'whsec_test_hook'],
-                'shipping' => ['resolver' => static function (): never {
-                    throw new \RuntimeException('Submission must leave quoting to creator preparation.');
-                }],
                 'products' => ['resolver' => function (string $reference): Product {
                     $this->resolved[] = $reference;
                     $this->onResolve?->__invoke();

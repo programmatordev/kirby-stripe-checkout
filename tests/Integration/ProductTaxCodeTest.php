@@ -27,7 +27,6 @@ use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductVariant;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
-use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeCatalogue;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeListResult;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeRecord;
@@ -69,7 +68,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         try {
             (new RuntimeFactory($this->kirby))->checkoutSessionCreator()->create(
                 checkoutContext: $checkoutContext,
-                shipping: new ShippingContext(null),
+                initiatingShippingSnapshot: null,
                 binding: AttemptBinding::direct(
                     items: [$request],
                     contextFingerprint: hash('sha256', 'context'),

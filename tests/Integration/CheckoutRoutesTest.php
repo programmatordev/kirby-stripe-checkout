@@ -14,6 +14,7 @@ use Kirby\Http\Environment;
 use Kirby\Http\Request;
 use Kirby\Http\Response;
 use Kirby\Session\Sessions;
+use Kirby\Toolkit\A;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
@@ -30,10 +31,12 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestCustomizer;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\OrderWriteLock;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
+use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
@@ -42,6 +45,9 @@ use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
+use ProgrammatorDev\StripeCheckout\Shipping\Internal\ShippingQuotePipeline;
+use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
+use ProgrammatorDev\StripeCheckout\Shipping\ShippingOption;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -55,6 +61,17 @@ use Stripe\HttpClient\ClientInterface;
 
 final class CheckoutRoutesTest extends KirbyTestCase
 {
+    private const PORTUGAL_SHIPPING_ZONE = [
+        'name' => 'Portugal',
+        'scope' => 'selected_countries',
+        'countries' => ['PT'],
+        'options' => [[
+            'key' => 'standard',
+            'label' => 'Standard delivery',
+            'amount' => '4.90',
+        ]],
+    ];
+
     /** @var list<array{method: string, parameters: array<array-key, mixed>, idempotencyKey: ?string}> */
     private array $requests = [];
 
@@ -906,16 +923,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     public function testHostedFormResultsRemainIndependentAcrossTabs(): void
     {
         $this->restart(options: [
-            'settings' => ['shippingZones' => [[
-                'name' => 'Portugal',
-                'scope' => 'selected_countries',
-                'countries' => ['PT'],
-                'options' => [[
-                    'key' => 'standard',
-                    'label' => 'Standard delivery',
-                    'amount' => '4.90',
-                ]],
-            ]]],
+            'settings' => ['shippingZones' => [self::PORTUGAL_SHIPPING_ZONE]],
             'products' => ['resolver' => function (string $reference): Product {
                 if ($reference === 'unavailable') {
                     throw new ProductUnavailableException();
@@ -1024,32 +1032,79 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
     }
 
-    public function testPhysicalCheckoutUsesTheAcceptedShippingCountry(): void
+    #[DataProvider('uiModes')]
+    public function testDirectCheckoutCanCorrectShippingBeforeTheAttemptIsBound(UiMode $uiMode): void
     {
-        $this->restart(options: ['settings' => ['shippingZones' => [[
-            'name' => 'Portugal',
-            'scope' => 'selected_countries',
-            'countries' => ['PT'],
-            'options' => [[
-                'key' => 'standard',
-                'label' => 'Standard delivery',
-                'amount' => '4.90',
-            ]],
-        ]]]]);
+        $this->restart($uiMode, options: ['settings' => ['shippingZones' => [self::PORTUGAL_SHIPPING_ZONE]]]);
         $body = $this->submission();
         $body['items'] = [['reference' => 'physical']];
-        $this->assertError($this->send($body), 409, 'shipping.country_required', false);
-        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+        $quotedCountries = [];
+        $this->kirby->extend(['hooks' => [
+            ShippingQuotePipeline::FILTER => function (ShippingQuote $quote, ShippingContext $shipping) use (&$quotedCountries): ShippingQuote {
+                $quotedCountries[] = $shipping->shippingCountry();
+                return $quote;
+            },
+        ]]);
 
-        // Reviewing an incomplete purchase issues a new action; an accepted country's binding is immutable.
+        $this->assertError($this->send($body), 409, 'shipping.country_required', false);
+        $body['shippingCountry'] = 'ES';
+        $this->assertError($this->send($body), 409, 'shipping.unavailable', false);
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+        $this->assertSame([], array_column($this->requests, 'method'));
+
+        $body['shippingCountry'] = 'PT';
+        $this->assertSame(201, $this->send($body)->code());
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+        $parameters = $this->requests[0]['parameters'];
+        $this->assertSame(['allowed_countries' => ['PT']], $parameters['shipping_address_collection']);
+        $this->assertSame(490, A::get($parameters, 'shipping_options.0.shipping_rate_data.fixed_amount.amount'));
+        $this->assertSame(['shr_browser_standard'], $this->orderData($body)['stripeShippingRateIds']);
+
+        $this->assertSame(200, $this->send($body)->code());
+        $this->assertSame([null, 'ES', 'PT'], $quotedCountries);
+        $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
+    }
+
+    public function testShippingCallbacksRunOutsideOrderWriteLocks(): void
+    {
         $body = $this->submission();
         $body['items'] = [['reference' => 'physical']];
         $body['shippingCountry'] = 'PT';
+        $this->assertIsString($body['attemptToken']);
+        $orderUuid = (new AttemptToken($body['attemptToken']))->orderUuid();
+        $kirby = $this->kirby;
+        $this->kirby->extend(['hooks' => [
+            ShippingQuotePipeline::FILTER => function () use ($kirby, $orderUuid): ShippingQuote {
+                // Reentrant acquisition fails if either Order lock covers the shipping callback.
+                OrderWriteLock::run($kirby, 'checkout-attempt:' . $orderUuid, static fn(): bool => true);
+                OrderWriteLock::run($kirby, OrderSchema::ORDERS_PAGE_ID . '/' . $orderUuid, static fn(): bool => true);
+                return ShippingQuote::available([new ShippingOption('standard', 'Standard', Money::of('5', 'EUR'))]);
+            },
+        ]]);
+
         $this->assertSame(201, $this->send($body)->code());
-        $this->assertCount(1, $this->requests);
-        $parameters = $this->requests[0]['parameters'];
-        $this->assertSame(['allowed_countries' => ['PT']], $parameters['shipping_address_collection']);
-        $this->assertSame(['shr_browser_standard'], $this->orderData($body)['stripeShippingRateIds']);
+    }
+
+    public function testCorrectingTheCartCountryRequiresTheNewRevision(): void
+    {
+        $this->restart(options: ['settings' => ['shippingZones' => [self::PORTUGAL_SHIPPING_ZONE]]]);
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $cart = $stripeCheckout->cart();
+        $this->assertNotNull($cart);
+        $cart->add('physical');
+        $body = $stripeCheckout->checkout(CheckoutSource::Cart)->submissionData();
+        unset($body['csrf']);
+        $this->assertError($this->send($body), 409, 'shipping.country_required', false);
+
+        $cart->updateShippingCountry('PT');
+        $this->assertError($this->send($body), 409, 'checkout.attempt_conflict', false);
+        $this->assertSame([], array_column($this->requests, 'method'));
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+
+        $updated = $stripeCheckout->checkout(CheckoutSource::Cart)->submissionData();
+        unset($updated['csrf']);
+        $this->assertSame(201, $this->send($updated)->code());
+        $this->assertSame(['allowed_countries' => ['PT']], $this->requests[0]['parameters']['shipping_address_collection']);
     }
 
     public function testCustomUnavailableShippingReasonRemainsASafeReviewConflict(): void

@@ -25,35 +25,39 @@ final readonly class CheckoutPreparationFactory
         private SessionRequestCustomizer $requestCustomizer,
     ) {}
 
-    /** The UUID is reserved by the attempt token; preparation neither generates nor persists it. */
-    public function create(
-        string $uuid,
-        CheckoutContext $checkout,
-        ShippingContext $shipping,
-        ?string $cartRevision = null,
-    ): CheckoutPreparation {
-        $quote = $this->resolver->resolveShippingQuote($checkout, $shipping);
+    public function initiatingShippingSnapshot(
+        CheckoutContext $checkoutContext,
+        ShippingContext $shippingContext,
+    ): ?InitiatingShippingSnapshot {
+        $shippingQuote = $this->resolver->resolveShippingQuote($checkoutContext, $shippingContext);
 
-        if ($quote !== null && $quote->status() !== ShippingQuoteStatus::Available) {
-            throw new CheckoutInputException($quote->reasonCode() ?? ShippingErrorCode::UNAVAILABLE);
+        if ($shippingQuote === null) {
+            return null;
         }
 
-        $initiatingShipping = $quote === null
-            ? null
-            : InitiatingShippingSnapshot::fromQuote($checkout, $shipping, $quote);
-        $order = new OrderCreationContext(
+        if ($shippingQuote->status() !== ShippingQuoteStatus::Available) {
+            throw new CheckoutInputException($shippingQuote->reasonCode() ?? ShippingErrorCode::UNAVAILABLE);
+        }
+
+        return InitiatingShippingSnapshot::fromQuote($checkoutContext, $shippingContext, $shippingQuote);
+    }
+
+    public function orderCreationContext(
+        string $uuid,
+        CheckoutContext $checkoutContext,
+        ?string $cartRevision = null,
+    ): OrderCreationContext {
+        return new OrderCreationContext(
             uuid: $uuid,
             orderNumber: $this->orderNumbers->format($uuid),
-            checkoutSource: $checkout->checkoutSource(),
+            checkoutSource: $checkoutContext->checkoutSource(),
             cartRevision: $cartRevision,
-            userUuid: $checkout->userUuid(),
-            languageCode: $checkout->languageCode(),
-            uiMode: $checkout->uiMode(),
-            currency: $checkout->currency()->getCurrencyCode(),
-            lineItems: array_map(OrderLineItemSnapshot::fromCheckoutLineItem(...), $checkout->items()),
+            userUuid: $checkoutContext->userUuid(),
+            languageCode: $checkoutContext->languageCode(),
+            uiMode: $checkoutContext->uiMode(),
+            currency: $checkoutContext->currency()->getCurrencyCode(),
+            lineItems: array_map(OrderLineItemSnapshot::fromCheckoutLineItem(...), $checkoutContext->items()),
         );
-
-        return new CheckoutPreparation($order, $initiatingShipping);
     }
 
     public function sessionRequest(

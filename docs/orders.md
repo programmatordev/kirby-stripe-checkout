@@ -72,7 +72,9 @@ The default visible number is `ORD-` plus the uppercase native Kirby UUID ID. Th
 ],
 ```
 
-The returned label must be non-empty and at most 80 characters; it is never silently truncated. Formatting does not change the UUID or provide sequential numbering.
+The returned label must be non-empty and at most 80 characters. It is never silently truncated. Formatting does not change the UUID or provide sequential numbering.
+
+The formatter runs under the Order creation lock after the plugin checks for an existing Order. Keep it quick and avoid network calls. Submissions that reuse a saved Order skip the formatter.
 
 The initial custom-field filter runs before an order is created, outside internal impersonation:
 

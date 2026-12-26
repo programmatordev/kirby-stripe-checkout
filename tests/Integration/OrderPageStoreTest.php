@@ -53,7 +53,6 @@ use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
-use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -360,25 +359,6 @@ final class OrderPageStoreTest extends KirbyTestCase
 
     public function testPanelUsesFinalSessionAndTechnicalProviderFactsAfterCheckoutCompletes(): void
     {
-        $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(options: [
-            'programmatordev.stripe-checkout' => [
-                'settings' => [
-                    'currency' => 'EUR',
-                    'shippingZones' => [[
-                        'name' => 'Portugal',
-                        'scope' => 'selected_countries',
-                        'countries' => ['PT'],
-                        'options' => [[
-                            'key' => 'standard',
-                            'label' => 'Standard delivery',
-                            'amount' => '7.50',
-                        ]],
-                    ]],
-                ],
-            ],
-        ]);
-        $this->kirby = $this->environment->app();
         $createdAt = new DateTimeImmutable('2026-01-01T12:00:00Z');
         $completedAt = $createdAt->modify('+5 minutes');
         $eventAttemptedAt = $completedAt->modify('+1 minute');
@@ -386,7 +366,6 @@ final class OrderPageStoreTest extends KirbyTestCase
         $page = $this->createOrder(
             createdAt: $createdAt,
             requiresShipping: true,
-            shippingCountry: 'PT',
         );
         $page = $store->update(self::uuidString($page), static fn(array $data): array => [
             ...$data,
@@ -2022,7 +2001,6 @@ final class OrderPageStoreTest extends KirbyTestCase
         CredentialMode $credentialMode = CredentialMode::Test,
         array $selectedOptions = [],
         bool $requiresShipping = false,
-        ?string $shippingCountry = null,
     ): OrderPage {
         $price = Money::of('16', 'EUR');
         $requestedOptions = [];
@@ -2043,7 +2021,7 @@ final class OrderPageStoreTest extends KirbyTestCase
                 id: 'selected-variant',
             ),
         );
-        $checkout = new CheckoutContext(
+        $checkoutContext = new CheckoutContext(
             items: [ProductFixture::lineItem($product, quantity: 2, selectedOptions: $requestedOptions)],
             languageCode: $this->kirby->languageCode(),
             locale: 'en_US',
@@ -2051,11 +2029,10 @@ final class OrderPageStoreTest extends KirbyTestCase
             checkoutSource: CheckoutSource::Direct,
             uiMode: UiMode::Hosted,
         );
-        $context = (new RuntimeFactory($this->kirby))->checkoutPreparationFactory()->create(
+        $context = (new RuntimeFactory($this->kirby))->checkoutPreparationFactory()->orderCreationContext(
             uuid: Uuid::generate(),
-            checkout: $checkout,
-            shipping: new ShippingContext($shippingCountry),
-        )->order();
+            checkoutContext: $checkoutContext,
+        );
         $createdAt ??= new DateTimeImmutable();
         $request = $requiresShipping
             ? new SessionRequest([

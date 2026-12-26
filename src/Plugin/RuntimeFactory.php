@@ -99,6 +99,8 @@ final class RuntimeFactory
 {
     private ?ConfigurationReport $configurationReport = null;
 
+    private ?CheckoutPreparationFactory $checkoutPreparationFactory = null;
+
     private ?StripeClient $stripeClient = null;
 
     public function __construct(
@@ -181,6 +183,7 @@ final class RuntimeFactory
             kirby: $this->kirby,
             configuration: $configuration,
             resolver: $this->checkoutResolver(),
+            checkoutPreparationFactory: $this->checkoutPreparationFactory(),
             cartStore: new KirbySessionCartStore($session, Uuid::generate(...)),
             attemptStore: new BrowserAttemptStore($session),
             orderPageStore: $this->orderPageStore(),
@@ -381,7 +384,7 @@ final class RuntimeFactory
         /** @var array<string, mixed> $options */
         $options = $this->kirby->options();
 
-        return new CheckoutPreparationFactory(
+        return $this->checkoutPreparationFactory ??= new CheckoutPreparationFactory(
             resolver: $this->checkoutResolver(),
             orderNumbers: new OrderNumberFormatter((new ConfigurationResolver())->orderNumberFormatter($options)),
             requestBuilder: new SessionRequestBuilder(
@@ -402,7 +405,7 @@ final class RuntimeFactory
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             orderPageStore: new OrderPageStore($this->kirby),
             sessionGateway: $this->checkoutSessionGateway(),
-            preparationFactory: $this->checkoutPreparationFactory(),
+            checkoutPreparationFactory: $this->checkoutPreparationFactory(),
             stripeApiVersion: ApiVersion::CURRENT,
         );
     }
