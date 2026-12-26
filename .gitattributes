@@ -6,6 +6,8 @@
 /.github/** export-ignore
 /content export-ignore
 /content/** export-ignore
+/contributing export-ignore
+/contributing/** export-ignore
 /plans export-ignore
 /plans/** export-ignore
 /panel-src export-ignore

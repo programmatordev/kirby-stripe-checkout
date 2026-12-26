@@ -1,0 +1,73 @@
+# Stripe integration decisions
+
+Use this guide when changing how the plugin works with Stripe. It distinguishes Stripe's requirements and recommendations from choices the plugin makes for Kirby stores. For setup, start with [Checkout](../docs/checkout.md) and [Stripe webhooks](../docs/webhooks.md).
+
+## Starting and resuming Checkout
+
+Stripe [recommends a new Checkout Session for each payment attempt](https://docs.stripe.com/api/checkout/sessions). The plugin decides which submissions belong to the same purchase. For example, a double-click can send two HTTP requests for one purchase.
+
+The plugin saves one Order before requesting a Session. This gives the browser, Stripe and incoming webhooks a stable reference even if the response never reaches the customer. Hosted and Embedded Checkout share this flow.
+
+| What happened? | What the plugin does today |
+| --- | --- |
+| The customer submits the same form twice | Uses the same authorized attempt and Order. |
+| The connection drops during Session creation | Uses the saved request and key if the same attempt can safely retry. |
+| The customer returns from a bank while Embedded Checkout is still open | Lets the original browser resume the existing Session. |
+| The customer submits a separately issued Direct form | Treats it as an independent purchase, even with identical items. |
+| Two tabs submit the same unchanged Cart | Shares the accepted Order for a matching browser, actor, language and Checkout mode while that attempt remains eligible. |
+
+The last row is a plugin policy. It protects against competing purchases from separate Cart forms, but requires matching attempts across tabs. Stripe does not define a Cart revision as a payment attempt. See [browser ownership and lifetime](../docs/checkout.md#browser-ownership-and-lifetime).
+
+## Retrying a request after a lost response
+
+Stripe's [network error guidance](https://docs.stripe.com/error-low-level) calls for retrying the original operation with the same parameters and idempotency key. For API v1, Stripe can [remove keys once they are at least 24 hours old](https://docs.stripe.com/api/idempotent_requests). Reusing a removed key can create a new resource.
+
+The plugin saves the exact Session request, API version and idempotency key on the Order. If a Session ID is already known, the plugin retrieves the open Session. Otherwise, an eligible retry replays the saved request without repricing products, quoting shipping or running request customization again.
+
+The plugin stops creation retries **23 hours after the Order was created**. This leaves an hour of margin. Reaching the deadline says nothing about whether Stripe received the request. An unresolved Order stays protected until reconciliation establishes the outcome.
+
+For example, if the customer submitted a €16 item and the merchant later changed its price to €19, recovery uses the saved €16 request. A new purchase uses current pricing. See [creation and safe retries](../docs/session-requests.md#creation-and-safe-retries).
+
+## Leaving Checkout and Session expiry
+
+Stripe allows a [Session lifetime of 30 minutes to 24 hours](https://docs.stripe.com/api/checkout/sessions/create) and supports [explicitly expiring an open Session](https://docs.stripe.com/api/checkout/sessions/expire).
+
+The plugin sets a fixed expiry 24 hours after the Order was created. Leaving Checkout, using the Hosted back button or editing the Cart does not expire an open Session. The customer may still be using it. If two independent Sessions are open, both can be paid.
+
+An earlier Checkout completing must leave a newer Cart revision intact. [Order retention](../docs/orders.md#retention-policy) also requires evidence of the outcome before cleanup. Age alone cannot establish that an Order was abandoned.
+
+## Webhooks and reconciliation
+
+Stripe [requires the original request body for signature verification](https://docs.stripe.com/webhooks/signature). Deliveries can [arrive out of order](https://docs.stripe.com/webhooks#event-ordering) or [repeat](https://docs.stripe.com/webhooks#handle-duplicate-events).
+
+The plugin verifies the signature with the Stripe SDK, correlates supported events with an existing Order and retrieves current Stripe data. It records processed Event IDs and checks for actual state changes before dispatching lifecycle hooks. This prevents a late event from undoing a newer payment result and a repeated delivery from triggering the same work again.
+
+Stripe [requires a prompt successful response](https://docs.stripe.com/webhooks#quickly-return-a-2xx-response) before work that could time out. The plugin reconciles synchronously. For a new event that changes an Order, it saves the change before acknowledging delivery because there is no durable background queue to finish the work later. This adds latency and can lead to redelivery if the request times out.
+
+Keep [lifecycle hooks](../docs/orders.md#lifecycle-hooks) short and make external actions safe to repeat. A failed hook has its own retry path after the Order is saved.
+
+See [processing and acknowledgments](../docs/webhooks.md#processing-and-acknowledgments) for response codes and Stripe redelivery.
+
+## Checkout completion and delayed payments
+
+Stripe's [fulfillment guidance](https://docs.stripe.com/checkout/fulfillment?ui=full-page) calls for checking payment status, handling repeated notifications and using webhooks even when the customer never returns. Some payment methods settle after Checkout completes.
+
+The plugin keeps [Checkout and payment states](../docs/orders.md#separate-states) separate. A browser return can trigger a fresh Stripe lookup. The redirect itself proves nothing about payment.
+
+For example, a completed Checkout with a pending bank payment can clear the unchanged Cart. Wait for the confirmed payment outcome before shipping. A later asynchronous success or failure updates the same Order. For a completed zero-total Checkout, no payment is required.
+
+## Refunds and disputes
+
+Stripe allows [multiple refunds against a payment](https://docs.stripe.com/refunds). A [dispute](https://docs.stripe.com/disputes) follows a separate process initiated through the customer's payment provider.
+
+The plugin keeps the original payment result and tracks [refunds](../docs/orders.md#refund-facts) and [disputes](../docs/orders.md#dispute-facts) separately by Stripe ID. This preserves partial refunds and dispute outcomes without counting a disputed amount as money refunded to the customer.
+
+Issue refunds and respond to disputes in Stripe. Subscribe to the corresponding [webhook events](../docs/webhooks.md#configure-stripe) for automatic updates. [Manual reconciliation](../docs/orders.md#manual-reconciliation) can refresh both collections even without those subscriptions.
+
+## Deciding where validation belongs
+
+Stripe [validates API parameters](https://docs.stripe.com/api/errors) and determines which [dynamic payment methods](https://docs.stripe.com/payments/payment-methods/dynamic-payment-methods) are eligible. The plugin leaves those decisions to Stripe by default.
+
+The plugin checks the facts it needs to keep the Order accurate. For example, a request customization may narrow payment methods, but it cannot change the accepted quantity or remove the Order reference. Stripe could accept such a request even though the resulting Session would no longer match the Order.
+
+When adding a check, identify the supported input or response that would break a plugin guarantee. Check what Kirby, the SDK and Stripe already enforce, then validate any remaining requirement at the boundary that owns it. See [request validation boundaries](../docs/session-requests.md#validation-boundaries).

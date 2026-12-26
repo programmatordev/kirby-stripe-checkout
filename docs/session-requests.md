@@ -2,7 +2,7 @@
 
 The plugin builds the Stripe Checkout Session request from trusted product, order, and Settings values. The standard request is the recommended path: it fixes the store currency, presentation mode, internal return routes, and order correlation while leaving payment-method selection to the Stripe Dashboard.
 
-The current package contains the service-level creation pipeline, but does not yet expose the public Checkout creation route. The examples below customize the request that pipeline will use once the browser route calls it; registering them alone does not create a Session.
+The [Checkout submission route](checkout.md) uses these customizations when preparing a new Session request. Registering a customization alone does not create a Session.
 
 ## Creation and safe retries
 
@@ -14,7 +14,7 @@ The pipeline validates products, prices, configuration, and the complete request
 4. Associates the returned Session ID and any provider-created Shipping Rate IDs with the order, then changes it to `open`.
 5. Returns either the hosted Checkout URL or the embedded client secret for the current response only.
 
-Before submission, the plugin generates an opaque attempt token containing a Kirby-generated future order UUID and an independent random nonce. The UUID lets a retry locate the Order Page directly; the nonce prevents the public order UUID from being the complete retry token. Only the hash of the complete token is stored. Repeating that exact token locates the order by its UUID, then verifies the complete token hash and initiating context before reusing it.
+Before submission, the plugin generates an opaque attempt token containing the future Order UUID and an independent random nonce. The UUID lets a retry locate the Order Page directly. The nonce prevents the public Order UUID from being enough to retry. The Order stores only the token hash. The [Kirby session](checkout.md#browser-ownership-and-lifetime) can retain the original submission for recovery. On retry, the plugin verifies the full token against the saved hash and checks the initiating context.
 
 The hosted URL and client secret are not stored either. An uncertain request may be sent again only with the exact saved request and key and only within the internal 23-hour deadline; request customization is not run again. A definite provider rejection becomes `creation_failed`, while a network or incompatible-response uncertainty becomes `creation_uncertain` for later diagnosis or recovery.
 

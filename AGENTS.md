@@ -24,6 +24,8 @@
 
 ## Stripe and commerce boundaries
 
+- Before designing, changing or reviewing a Stripe integration, check the relevant official Stripe documentation for the API version the plugin uses. Distinguish Stripe requirements, Stripe recommendations and plugin decisions. Follow Stripe's recommended approach unless a concrete store requirement or demonstrated limitation justifies a departure.
+- Record each Stripe requirement or recommendation that shapes an integration decision in [Stripe integration decisions](contributing/stripe-integration.md). Link directly to the official guidance, explain the plugin's choice and document any departure and its tradeoffs. Update the entry when the guidance or implementation changes. Keep setup instructions in the relevant feature guide.
 - Let Stripe own payment data and payment-method behavior. Never collect or persist card or equivalent sensitive payment credentials.
 - Delegate capabilities such as payment-method configuration and tax calculation to Stripe when Stripe is authoritative for them; keep Kirby as the default source for store content and business configuration.
 - Treat synchronous and asynchronous payments as normal flows. Webhooks are authoritative for payment state; browser returns are a user-experience signal, not proof of payment.

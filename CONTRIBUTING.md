@@ -26,6 +26,10 @@ Run `ddev describe` to see the local URL. Open that URL for the fixture storefro
 
 Never commit Stripe credentials, customer information, local accounts, sessions, caches, or generated store data.
 
+## Changing the Stripe integration
+
+Read [Stripe integration decisions](contributing/stripe-integration.md) before changing Checkout, payment handling or reconciliation. Check the linked Stripe guidance against the API version the plugin uses. When a decision changes, update the guide with the official reference, the reason for the change and any tradeoffs. Keep store setup and usage examples in the [user documentation](docs/index.md).
+
 ## Stripe-assisted checks
 
 The bundled development site maps Stripe credentials from DDEV environment variables. Copy `.ddev/.env.web.example` to `.ddev/.env.web.local`, add test-mode values, and restart DDEV:
