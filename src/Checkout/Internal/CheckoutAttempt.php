@@ -30,8 +30,8 @@ final readonly class CheckoutAttempt
 
     public function __construct(
         private OrderCreationContext $order,
-        private SessionRequestContext $context,
-        private SessionRequest $request,
+        private SessionRequestContext $requestContext,
+        private SessionRequest $sessionRequest,
         private AttemptBinding $binding,
         private AttemptToken $token,
         private ?string $guestReference,
@@ -40,7 +40,7 @@ final readonly class CheckoutAttempt
         private string $credentialFingerprint,
         private DateTimeImmutable $createdAt,
     ) {
-        if ($context->order() !== $order) {
+        if ($requestContext->order() !== $order) {
             throw new OrderDataException();
         }
 
@@ -69,7 +69,7 @@ final readonly class CheckoutAttempt
         $this->idempotencyKey = 'stripe-checkout/session/' . $order->uuid();
         $this->retryUntil = $createdAt->add(new DateInterval(self::RETRY_WINDOW));
 
-        if ($context->expiresAt() != $createdAt->add(new DateInterval(self::SESSION_LIFETIME))) {
+        if ($requestContext->expiresAt() != $createdAt->add(new DateInterval(self::SESSION_LIFETIME))) {
             throw new OrderDataException();
         }
     }
@@ -84,6 +84,16 @@ final readonly class CheckoutAttempt
         return $this->order;
     }
 
+    public function requestContext(): SessionRequestContext
+    {
+        return $this->requestContext;
+    }
+
+    public function sessionRequest(): SessionRequest
+    {
+        return $this->sessionRequest;
+    }
+
     public function createdAt(): DateTimeImmutable
     {
         return $this->createdAt;
@@ -91,7 +101,7 @@ final readonly class CheckoutAttempt
 
     public function expiresAt(): DateTimeImmutable
     {
-        return $this->context->expiresAt();
+        return $this->requestContext->expiresAt();
     }
 
     /** @return array<string, mixed> */
@@ -102,8 +112,8 @@ final readonly class CheckoutAttempt
             // The binding identifies the customer action before an Order exists;
             // the request fingerprint protects the exact later Stripe mutation.
             'bindingFingerprint' => $this->binding->fingerprint(),
-            'requestFingerprint' => $this->request->fingerprint(),
-            'sessionRequest' => $this->request->parameters(),
+            'requestFingerprint' => $this->sessionRequest->fingerprint(),
+            'sessionRequest' => $this->sessionRequest->parameters(),
             'idempotencyKey' => $this->idempotencyKey,
             // An exact retry must retain the API semantics used for the first POST.
             'stripeApiVersion' => $this->stripeApiVersion,
@@ -117,10 +127,10 @@ final readonly class CheckoutAttempt
             'cartRevision' => $this->order->cartRevision(),
             'guestReference' => $this->guestReference,
             'uiMode' => $this->order->uiMode()->value,
-            'initiatingUrl' => $this->context->initiatingUrl(),
-            'successUrl' => $this->context->successDestination(),
-            'cancelUrl' => $this->context->cancelDestination(),
-            'returnUrl' => $this->context->returnDestination(),
+            'initiatingUrl' => $this->requestContext->initiatingUrl(),
+            'successUrl' => $this->requestContext->successDestination(),
+            'cancelUrl' => $this->requestContext->cancelDestination(),
+            'returnUrl' => $this->requestContext->returnDestination(),
             'providerFailure' => null,
         ];
     }

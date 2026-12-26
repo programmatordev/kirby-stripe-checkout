@@ -512,7 +512,7 @@ final class OrderPanelFixtureSeeder
             ]];
         }
 
-        $request = new SessionRequest($requestParameters);
+        $sessionRequest = new SessionRequest($requestParameters);
         $requestContext = new SessionRequestContext(
             order: $context,
             locale: 'en',
@@ -560,8 +560,8 @@ final class OrderPanelFixtureSeeder
 
         return new CheckoutAttempt(
             order: $context,
-            context: $requestContext,
-            request: $request,
+            requestContext: $requestContext,
+            sessionRequest: $sessionRequest,
             binding: $binding,
             token: AttemptToken::forOrder(
                 $context->uuid(),

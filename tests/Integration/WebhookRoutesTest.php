@@ -86,7 +86,7 @@ final class WebhookRoutesTest extends KirbyTestCase
             currency: 'EUR',
             lineItems: [OrderLineItemSnapshot::fromArray($line)],
         );
-        $request = new SessionRequest([
+        $sessionRequest = new SessionRequest([
             'mode' => 'payment',
             'currency' => 'eur',
             'client_reference_id' => $this->order->pageUuid(),
@@ -110,7 +110,7 @@ final class WebhookRoutesTest extends KirbyTestCase
             ]],
         ]);
         $this->orders = new OrderPageStore($this->kirby);
-        $this->orders->create($this->order, CheckoutAttemptFactory::create($this->order, $this->createdAt, request: $request), $this->createdAt);
+        $this->orders->create($this->order, CheckoutAttemptFactory::create($this->order, $this->createdAt, sessionRequest: $sessionRequest), $this->createdAt);
         // Current storefront settings can become invalid after the initiating order was saved.
         $this->kirby->extend(['options' => ['programmatordev.stripe-checkout' => ['settings' => ['currency' => 'INVALID']]]]);
         $this->provider = new WebhookCheckoutClient($this->order->pageUuid(), $this->createdAt->getTimestamp());

@@ -1273,7 +1273,7 @@ final class OperationalRequestsTest extends KirbyTestCase
             PluginMetadata::OWNER_KEY => PluginMetadata::NAME,
             PluginMetadata::ORDER_KEY => $context->pageUuid(),
         ];
-        $request = new SessionRequest([
+        $sessionRequest = new SessionRequest([
             'mode' => 'payment',
             'currency' => 'eur',
             'client_reference_id' => $context->pageUuid(),
@@ -1292,7 +1292,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         $store = new OrderPageStore($this->kirby);
         $order = $store->create(
             context: $context,
-            checkoutAttempt: CheckoutAttemptFactory::create($context, $createdAt, request: $request),
+            checkoutAttempt: CheckoutAttemptFactory::create($context, $createdAt, sessionRequest: $sessionRequest),
             createdAt: $createdAt,
         );
 

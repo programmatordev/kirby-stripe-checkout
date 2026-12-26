@@ -16,6 +16,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
+use ProgrammatorDev\StripeCheckout\Kirby\SessionWriteLock;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
@@ -91,7 +92,7 @@ final readonly class CheckoutSubmissionFactory
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        $nonBlockingOrderPageUuids = [];
+        $replaceableOrderPageUuids = [];
 
         foreach ($this->attemptStore->recoveryCandidates($attempt, $acceptedAt) as $candidate) {
             $pageUuid = OrderData::pageUuid($candidate->token()->orderUuid());
@@ -110,7 +111,7 @@ final readonly class CheckoutSubmissionFactory
             $allowsCartReplacement = in_array($data['checkoutStatus'], [CheckoutStatus::CreationFailed->value, CheckoutStatus::Expired->value], true);
 
             if ($attempt->boundAt() === null && $allowsCartReplacement) {
-                $nonBlockingOrderPageUuids[] = $pageUuid;
+                $replaceableOrderPageUuids[] = $pageUuid;
                 continue;
             }
 
@@ -121,20 +122,48 @@ final readonly class CheckoutSubmissionFactory
             );
         }
 
-        return $this->createNewSubmission($authorization, $acceptedAt, $nonBlockingOrderPageUuids);
+        $purchase = $this->prepareNewPurchase($authorization);
+
+        // Hooks can change the Cart while we resolve products or shipping.
+        // Keep the final Cart read and binding under the same session lock.
+        $attempt = SessionWriteLock::run($this->kirby->session(), function () use (
+            $authorization,
+            $purchase,
+            $acceptedAt,
+            $replaceableOrderPageUuids,
+        ): BrowserAttempt {
+            $cart = $authorization->cart();
+
+            if ($cart !== null) {
+                $currentCart = $this->cartStore->read();
+
+                if ($currentCart->id() !== $cart->id() || $currentCart->revision() !== $cart->revision()) {
+                    throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+                }
+            }
+
+            return $this->attemptStore->bind(
+                input: $authorization->input(),
+                context: $authorization->context(),
+                boundAt: $acceptedAt,
+                binding: $purchase->binding,
+                replaceableOrderPageUuids: $replaceableOrderPageUuids,
+            );
+        });
+
+        return new CheckoutSubmission(
+            input: $input,
+            attempt: $attempt,
+            purchase: $purchase,
+        );
     }
 
-    /** @param list<string> $nonBlockingOrderPageUuids */
-    private function createNewSubmission(
-        CheckoutSubmissionAuthorization $authorization,
-        DateTimeImmutable $acceptedAt,
-        array $nonBlockingOrderPageUuids,
-    ): CheckoutSubmission {
+    private function prepareNewPurchase(CheckoutSubmissionAuthorization $authorization): NewPurchase
+    {
         $input = $authorization->input();
         $cart = $authorization->cart();
         $context = $authorization->context();
 
-        // Browser authorization releases its native lock before any project/product or provider resolution.
         $shippingContext = $cart !== null
             ? $this->resolver->shippingContext($cart->shippingCountry())
             : $this->resolver->directShippingContext($input->directSelection()->shippingCountry);
@@ -166,24 +195,11 @@ final readonly class CheckoutSubmissionFactory
                 userUuid: $context->userUuid(),
                 guestReference: $context->guestReference(),
             );
-        // A competitor may bind while resolution runs; the store compares the winning fingerprint under its native lock.
-        $attempt = $this->attemptStore->bind(
-            token: $input->attemptToken(),
-            context: $context,
-            binding: $binding,
-            acceptedInput: $input,
-            boundAt: $acceptedAt,
-            nonBlockingOrderPageUuids: $nonBlockingOrderPageUuids,
-        );
 
-        return new CheckoutSubmission(
-            input: $input,
-            attempt: $attempt,
-            purchase: new NewPurchase(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: $initiatingShippingSnapshot,
-                binding: $binding,
-            ),
+        return new NewPurchase(
+            checkoutContext: $checkoutContext,
+            initiatingShippingSnapshot: $initiatingShippingSnapshot,
+            binding: $binding,
         );
     }
 

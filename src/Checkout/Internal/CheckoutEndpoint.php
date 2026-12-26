@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 use DateTimeImmutable;
 use Kirby\Cms\App;
 use Kirby\Http\Response;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
@@ -93,6 +94,17 @@ final class CheckoutEndpoint
             if ($htmlResponse && $authorization !== null) {
                 try {
                     $attempt = $authorization->attempt();
+
+                    // A concurrent Direct submission can bind this token while validation runs.
+                    // Cart retries find the accepted Order by Cart ID and revision on the next submission.
+                    if (
+                        $submission === null
+                        && $attempt->boundAt() === null
+                        && $attempt->context()->checkoutSource() === CheckoutSource::Direct
+                    ) {
+                        $attempt = $runtime->browserAttemptStore()->load($attempt->token(), $attempt->context(), $acceptedAt);
+                    }
+
                     $retryInput = null;
 
                     if ($submission !== null && $httpFailure->requiresExistingAction()) {
@@ -103,8 +115,8 @@ final class CheckoutEndpoint
                         $retryInput = $attempt->acceptedInput() ?? $authorization->input();
                     }
 
-                    // Return the error to the submitting tab, even when another tab won the Cart submission.
-                    // The form result expires with the winning attempt's browser state.
+                    // Return the error to the submitting tab. If another tab claimed the Cart,
+                    // use that attempt's expiry only when this submission adopted it.
                     $reference = $runtime->checkoutFormResultStore()->save(
                         error: $httpFailure->error(),
                         attempt: $attempt,

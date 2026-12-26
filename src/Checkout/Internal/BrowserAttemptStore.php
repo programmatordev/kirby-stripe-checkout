@@ -72,26 +72,38 @@ final class BrowserAttemptStore
         BrowserAttemptContext $context,
         DateTimeImmutable $checkedAt,
     ): BrowserAttempt {
-        return $this->access($token, $context, $checkedAt);
+        return SessionWriteLock::run($this->session, function () use ($token, $context, $checkedAt): BrowserAttempt {
+            $attempts = $this->current($checkedAt->getTimestamp());
+            return $this->requireAttempt($attempts, $token, $context);
+        });
     }
 
-    /** @param list<string> $nonBlockingOrderPageUuids */
+    /** @param list<string> $replaceableOrderPageUuids */
     public function bind(
-        AttemptToken $token,
+        CheckoutSubmissionInput $input,
         BrowserAttemptContext $context,
-        AttemptBinding $binding,
-        CheckoutSubmissionInput $acceptedInput,
         DateTimeImmutable $boundAt,
-        array $nonBlockingOrderPageUuids = [],
+        AttemptBinding $binding,
+        array $replaceableOrderPageUuids = [],
     ): BrowserAttempt {
-        return $this->access(
-            token: $token,
-            context: $context,
-            checkedAt: $boundAt,
-            binding: $binding,
-            acceptedInput: $acceptedInput,
-            nonBlockingOrderPageUuids: $nonBlockingOrderPageUuids,
-        );
+        return SessionWriteLock::run($this->session, function () use ($input, $context, $boundAt, $binding, $replaceableOrderPageUuids): BrowserAttempt {
+            $attempts = $this->current($boundAt->getTimestamp());
+            $attempt = $this->requireAttempt($attempts, $input->attemptToken(), $context);
+
+            // Skip only Orders already confirmed replaceable. Another tab may have claimed this Cart during preparation.
+            foreach ($this->matchingCartAttempts($attempts, $attempt, $replaceableOrderPageUuids) as $cartWinner) {
+                return $cartWinner->bind($binding, $input, $boundAt->getTimestamp());
+            }
+
+            $boundAttempt = $attempt->bind($binding, $input, $boundAt->getTimestamp());
+
+            if ($boundAttempt !== $attempt) {
+                $attempts[$boundAttempt->token()->hash()] = $boundAttempt->toArray();
+                $this->write($attempts);
+            }
+
+            return $boundAttempt;
+        });
     }
 
     public static function retainedUntil(BrowserAttempt $attempt): int
@@ -257,49 +269,25 @@ final class BrowserAttemptStore
         });
     }
 
-    /** @param list<string> $nonBlockingOrderPageUuids */
-    private function access(
-        AttemptToken $token,
-        BrowserAttemptContext $context,
-        DateTimeImmutable $checkedAt,
-        ?AttemptBinding $binding = null,
-        ?CheckoutSubmissionInput $acceptedInput = null,
-        array $nonBlockingOrderPageUuids = [],
-    ): BrowserAttempt {
-        return SessionWriteLock::run($this->session, function () use ($token, $context, $checkedAt, $binding, $acceptedInput, $nonBlockingOrderPageUuids): BrowserAttempt {
-            $attempts = $this->current($checkedAt->getTimestamp());
-            $attempt = BrowserAttempt::fromArray($token, $attempts[$token->hash()] ?? null);
-            $attempt->context()->assertMatches($context);
-
-            if ($binding !== null) {
-                if ($acceptedInput === null) {
-                    throw new \LogicException('Binding a browser attempt requires accepted input.');
-                }
-
-                foreach ($this->matchingCartAttempts($attempts, $attempt, $nonBlockingOrderPageUuids) as $cartWinner) {
-                    return $cartWinner->bind($binding, $acceptedInput, $checkedAt->getTimestamp());
-                }
-
-                $attempt = $attempt->bind($binding, $acceptedInput, $checkedAt->getTimestamp());
-                $attempts[$token->hash()] = $attempt->toArray();
-                $this->write($attempts);
-            }
-
-            return $attempt;
-        });
+    /** @param array<string, array<string, mixed>> $attempts */
+    private function requireAttempt(array $attempts, AttemptToken $token, BrowserAttemptContext $context): BrowserAttempt
+    {
+        $attempt = BrowserAttempt::fromArray($token, $attempts[$token->hash()] ?? null);
+        $attempt->context()->assertMatches($context);
+        return $attempt;
     }
 
     /**
      * Recovery and the locked binding recheck must select the same Cart winner.
      *
      * @param array<string, array<string, mixed>> $attempts
-     * @param list<string> $nonBlockingOrderPageUuids
+     * @param list<string> $replaceableOrderPageUuids
      * @return iterable<BrowserAttempt>
      */
     private function matchingCartAttempts(
         array $attempts,
         BrowserAttempt $attempt,
-        array $nonBlockingOrderPageUuids = [],
+        array $replaceableOrderPageUuids = [],
     ): iterable {
         $context = $attempt->context();
 
@@ -315,7 +303,7 @@ final class BrowserAttemptStore
 
             $pageUuid = $data['pageUuid'] ?? null;
 
-            if (is_string($pageUuid) === false || in_array($pageUuid, $nonBlockingOrderPageUuids, true)) {
+            if (is_string($pageUuid) === false || in_array($pageUuid, $replaceableOrderPageUuids, true)) {
                 continue;
             }
 

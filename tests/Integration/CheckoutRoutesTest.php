@@ -16,6 +16,7 @@ use Kirby\Http\Response;
 use Kirby\Session\Sessions;
 use Kirby\Toolkit\A;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ProgrammatorDev\StripeCheckout\Cart\Internal\KirbySessionCartStore;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -366,6 +367,34 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, $this->requests);
     }
 
+    public function testHostedCartRetryRecoversTheOrderOnceItIsAvailableAgain(): void
+    {
+        $winner = $this->submission(CheckoutSource::Cart);
+        $url = 'https://kirby-stripe-checkout.test/en/cart';
+        $other = $this->checkoutAt($url, CheckoutSource::Cart)->submissionData();
+        $this->uncertain = true;
+        $this->assertError($this->send($winner), 202, 'checkout.session_uncertain', true);
+
+        $store = new OrderPageStore($this->kirby);
+        $order = $store->orders()->first() ?? $this->fail('Missing Order.');
+        $root = $order->root();
+        $unavailable = $this->environment->workspace()->root() . '/unavailable';
+        $this->assertTrue(Dir::move($root, $unavailable));
+
+        $location = $this->sendForm($other)->headers()['Location'];
+        $this->assertIsString($location);
+        $this->assertStringStartsWith($url . '?', $location);
+        $checkout = $this->checkoutAt($location, CheckoutSource::Cart);
+        $this->assertSame('persistence.order_unavailable', $checkout->error()?->code());
+        $this->assertCount(0, $store->orders());
+        $this->assertSame(['post'], array_column($this->requests, 'method'));
+
+        $this->assertTrue(Dir::move($unavailable, $root));
+        $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $this->sendForm($checkout->submissionData())->headers()['Location']);
+        $this->assertSame($this->requests[0], $this->requests[1]);
+        $this->assertCount(1, $store->orders());
+    }
+
     public function testRecoveryRecordsPersistenceBeforeRetryingAnInterruptedCreation(): void
     {
         $body = $this->submission();
@@ -678,6 +707,35 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(201, $this->send($replacement)->code());
         $this->assertCount(2, $store->orders());
         $this->assertCount(2, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
+    }
+
+    public function testConcurrentCartSubmissionsShareOneReplacementAfterCreationFails(): void
+    {
+        $original = $this->submission(CheckoutSource::Cart);
+        $this->providerStatus = 400;
+        $this->assertError($this->send($original), 502, 'checkout.session_rejected', false);
+        $this->providerStatus = null;
+
+        $firstTab = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Cart)->submissionData();
+        $secondTab = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Cart)->submissionData();
+        $this->assertNotSame($firstTab['attemptToken'], $secondTab['attemptToken']);
+
+        // The second tab claims the Cart after the first has ruled out the rejected Order but before it binds.
+        $submit = fn(): Response => $this->sendForm($secondTab, 'application/json');
+        $createdResponse = null;
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => function () use ($submit, &$createdResponse): void {
+                $createdResponse = $submit();
+            },
+        ]]);
+
+        $reusedResponse = $this->sendForm($firstTab, 'application/json');
+        $this->assertInstanceOf(Response::class, $createdResponse);
+        $this->assertSame(201, $createdResponse->code());
+        $this->assertSame(200, $reusedResponse->code());
+        $this->assertSame($this->body($createdResponse), $this->body($reusedResponse));
+        $this->assertSame(['post', 'post', 'get'], array_column($this->requests, 'method'));
+        $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
     }
 
     public function testClosedProviderResultStillRequiresTheSavedSessionIdentity(): void
@@ -1063,6 +1121,92 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(200, $this->send($body)->code());
         $this->assertSame([null, 'ES', 'PT'], $quotedCountries);
         $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
+    }
+
+    #[DataProvider('concurrentShippingOutcomes')]
+    public function testLateShippingFailurePreservesTheWinningDirectPurchase(bool $uncertain): void
+    {
+        $numberCalls = 0;
+        $this->restart(options: [
+            'settings' => ['shippingZones' => [self::PORTUGAL_SHIPPING_ZONE]],
+            'orders' => ['numberFormatter' => static function () use (&$numberCalls): string {
+                $numberCalls++;
+                return 'ORD-EXAMPLE';
+            }],
+        ]);
+        $body = $this->submission();
+        $body['items'] = [['reference' => 'physical', 'quantity' => 2]];
+        $body['shippingCountry'] = 'PT';
+        $this->uncertain = $uncertain;
+        $submit = fn(): Response => $this->send($body);
+        $winner = null;
+        // Kirby skips this hook for the nested submission while the first quote is still running.
+        $this->kirby->extend(['hooks' => [
+            ShippingQuotePipeline::FILTER => function () use ($submit, &$winner): ShippingQuote {
+                $winner = $submit();
+                return ShippingQuote::unavailable();
+            },
+        ]]);
+
+        $response = $this->sendForm($body);
+        $this->assertSame($uncertain ? 202 : 201, $winner?->code());
+        $location = $response->headers()['Location'];
+        $this->assertIsString($location);
+        $checkout = $this->checkoutAt($location);
+        $this->assertSame('shipping.unavailable', $checkout->error()?->code());
+        $retry = $checkout->submissionData();
+        $this->assertSame($body['attemptToken'], $retry['attemptToken']);
+        $this->assertSame($body['items'], $retry['items'] ?? null);
+        $this->assertSame('PT', $retry['shippingCountry'] ?? null);
+        $this->assertSame(['post'], array_column($this->requests, 'method'));
+
+        $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $this->sendForm($retry)->headers()['Location']);
+        $this->assertSame(['post', $uncertain ? 'post' : 'get'], array_column($this->requests, 'method'));
+
+        if ($uncertain) {
+            $this->assertSame($this->requests[0], $this->requests[1]);
+        }
+
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+        $this->assertSame(1, $numberCalls);
+        $this->assertSame(1, $this->customizations);
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function concurrentShippingOutcomes(): iterable
+    {
+        yield 'open Session' => [false];
+        yield 'uncertain creation' => [true];
+    }
+
+    public function testCartCountryChangedDuringShippingRequiresAFreshSubmission(): void
+    {
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $cart = $stripeCheckout->cart();
+        $this->assertNotNull($cart);
+        $cart->add('physical')->updateShippingCountry('PT');
+        $body = $stripeCheckout->checkout(CheckoutSource::Cart)->submissionData();
+        $session = $this->kirby->session();
+        $originalCart = (new KirbySessionCartStore($session, static fn(): string => 'cart'))->read();
+        $this->kirby->extend(['hooks' => [
+            ShippingQuotePipeline::FILTER => function (ShippingContext $shipping) use ($cart): ShippingQuote {
+                if ($shipping->shippingCountry() === 'PT') {
+                    $cart->updateShippingCountry('ES');
+                }
+
+                return ShippingQuote::available([new ShippingOption('standard', 'Standard', Money::of('5', 'EUR'))]);
+            },
+        ]]);
+
+        $this->assertError($this->sendForm($body, 'application/json'), 409, 'checkout.attempt_conflict', false);
+        $this->assertSame([], (new BrowserAttemptStore($session))->acceptedOrderPageUuidsForCart($originalCart, new DateTimeImmutable()));
+        $this->assertSame([], array_column($this->requests, 'method'));
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+
+        $fresh = $stripeCheckout->checkout(CheckoutSource::Cart)->submissionData();
+        $this->assertNotSame($body['revision'] ?? null, $fresh['revision'] ?? null);
+        $this->assertSame(201, $this->sendForm($fresh, 'application/json')->code());
+        $this->assertSame(['allowed_countries' => ['ES']], $this->requests[0]['parameters']['shipping_address_collection']);
     }
 
     public function testShippingCallbacksRunOutsideOrderWriteLocks(): void
@@ -1833,6 +1977,47 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $method = $this->sendNavigation($url, 'POST');
         $this->assertSame(405, $method->code());
         $this->assertSame('GET', $method->headers()['Allow'] ?? null);
+    }
+
+    public function testCartClearedDuringValidationCannotBeBound(): void
+    {
+        $body = $this->submission(CheckoutSource::Cart);
+        $cart = (new StripeCheckout($this->kirby))->cart();
+        $this->assertNotNull($cart);
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => fn() => $cart->clear(),
+        ]]);
+
+        $this->assertError($this->send($body), 409, 'checkout.attempt_conflict', false);
+        $this->assertCount(0, $this->requests);
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testCartRetryAfterLateValidationFailureReusesTheAcceptedOrder(): void
+    {
+        $body = $this->submission(CheckoutSource::Cart);
+        $other = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Cart)->submissionData();
+        $submit = fn(): Response => $this->send($body);
+        $this->uncertain = true;
+        $winner = null;
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => function () use ($submit, &$winner): never {
+                $winner = $submit();
+                throw new ProductUnavailableException();
+            },
+        ]]);
+
+        $response = $this->sendForm($other);
+        $this->assertSame(202, $winner?->code());
+        $location = $response->headers()['Location'];
+        $this->assertIsString($location);
+        $checkout = $this->checkoutAt($location, CheckoutSource::Cart);
+        $this->assertSame('product.unavailable', $checkout->error()?->code());
+        $this->assertSame(['post'], array_column($this->requests, 'method'));
+
+        $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $this->sendForm($checkout->submissionData())->headers()['Location']);
+        $this->assertSame($this->requests[0], $this->requests[1]);
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
     }
 
     public function testCheckoutRechecksCartEligibilityBeforePricing(): void

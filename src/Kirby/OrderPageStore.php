@@ -14,6 +14,7 @@ use Kirby\Data\Yaml;
 use Kirby\Uuid\Uri;
 use Kirby\Uuid\Uuids;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutAttempt;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\SavedPurchase;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\LifecycleNotification;
@@ -181,38 +182,44 @@ final class OrderPageStore
      *
      * @param Closure(): CheckoutAttempt $prepare
      */
-    public function createAttemptOnce(string $orderUuid, Closure $prepare): OrderPage
+    public function createAttemptOnce(string $orderUuid, Closure $prepare): CheckoutAttempt|SavedPurchase
     {
         $pageUuid = OrderData::pageUuid($orderUuid);
 
-        $created = false;
-        $page = OrderWriteLock::run(
+        $createdPage = null;
+        $attempt = OrderWriteLock::run(
             $this->kirby,
             'checkout-attempt:' . $orderUuid,
-            function () use ($orderUuid, $pageUuid, $prepare, &$created): OrderPage {
-                $existing = $this->order($pageUuid);
+            function () use ($orderUuid, $pageUuid, $prepare, &$createdPage): CheckoutAttempt|SavedPurchase {
+                $data = $this->orderData($pageUuid);
 
-                if ($existing !== null) {
-                    return $existing;
+                if ($data !== null) {
+                    return new SavedPurchase($data);
                 }
 
                 $checkoutAttempt = $prepare();
                 $context = $checkoutAttempt->order();
-                $created = true;
 
                 if ($context->uuid() !== $orderUuid) {
                     throw new OrderDataException();
                 }
 
-                return $this->persistCreation(
+                $createdPage = $this->persistCreation(
                     context: $context,
                     checkoutAttempt: $checkoutAttempt,
                     createdAt: $checkoutAttempt->createdAt(),
                 );
+
+                return $checkoutAttempt;
             },
         );
 
-        return $created ? $this->dispatchCreated($page) : $page;
+        // Only the creator dispatches the event. Listeners can safely reopen the Order once the creation lock is released.
+        if ($createdPage !== null) {
+            $this->dispatchCreated($createdPage);
+        }
+
+        return $attempt;
     }
 
     /** @return Pages<Page> */

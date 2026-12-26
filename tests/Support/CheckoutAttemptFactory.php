@@ -27,10 +27,10 @@ final class CheckoutAttemptFactory
         DateTimeImmutable $createdAt,
         ?string $guestReference = 'guest',
         ?AttemptToken $token = null,
-        ?SessionRequest $request = null,
+        ?SessionRequest $sessionRequest = null,
         CredentialMode $credentialMode = CredentialMode::Test,
     ): CheckoutAttempt {
-        $context = new SessionRequestContext(
+        $requestContext = new SessionRequestContext(
             order: $order,
             locale: 'auto',
             expiresAt: $createdAt->add(new DateInterval(CheckoutAttempt::SESSION_LIFETIME)),
@@ -39,10 +39,10 @@ final class CheckoutAttemptFactory
             cancelDestination: 'https://example.test/cancel',
             returnDestination: 'https://example.test/return',
         );
-        $request ??= new SessionRequest([
+        $sessionRequest ??= new SessionRequest([
             'client_reference_id' => $order->pageUuid(),
             'currency' => strtolower($order->currency()),
-            'expires_at' => $context->expiresAt()->getTimestamp(),
+            'expires_at' => $requestContext->expiresAt()->getTimestamp(),
             'mode' => 'payment',
         ]);
         $productRequest = new ProductRequest('product');
@@ -76,8 +76,8 @@ final class CheckoutAttemptFactory
 
         return new CheckoutAttempt(
             order: $order,
-            context: $context,
-            request: $request,
+            requestContext: $requestContext,
+            sessionRequest: $sessionRequest,
             binding: $binding,
             token: $token,
             guestReference: $guestReference,

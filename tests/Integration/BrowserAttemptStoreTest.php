@@ -66,9 +66,9 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 
         try {
             $earlierRequestStore->load($attempt->token(), $context, $earlierBoundAt);
-            $store->bind($attempt->token(), $context, $binding, $acceptedInput, $boundAt);
+            $store->bind($acceptedInput, $context, $boundAt, $binding);
             // Reload must retain the newer first binding even when this request captured an earlier time.
-            $duplicate = $earlierRequestStore->bind($attempt->token(), $context, $binding, $acceptedInput, $earlierBoundAt);
+            $duplicate = $earlierRequestStore->bind($acceptedInput, $context, $earlierBoundAt, $binding);
             $this->assertSame($boundAt->getTimestamp(), $duplicate->boundAt());
             $this->assertSame($boundAt->getTimestamp(), $store->load($attempt->token(), $context, $boundAt->modify('+1 second'))->boundAt());
         } finally {
@@ -94,20 +94,20 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         $binding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $context->guestReference());
         $acceptedInput = $this->acceptedInput($attempt);
         $boundAt = $issuedAt->modify('+1 minute');
-        $first->bind($attempt->token(), $context, $binding, $acceptedInput, $boundAt);
-        $duplicate = $second->bind($attempt->token(), $context, $binding, $acceptedInput, $boundAt->modify('+1 hour'));
+        $first->bind($acceptedInput, $context, $boundAt, $binding);
+        $duplicate = $second->bind($acceptedInput, $context, $boundAt->modify('+1 hour'), $binding);
         $this->assertSame($boundAt->getTimestamp(), $duplicate->boundAt());
         $this->assertSame('https://shop.test/product', $duplicate->initiatingUrl());
 
         try {
             $changedBinding = AttemptBinding::direct([new ProductRequest('other')], str_repeat('a', 64), guestReference: $context->guestReference());
-            $second->bind($attempt->token(), $context, $changedBinding, $acceptedInput, $boundAt);
+            $second->bind($acceptedInput, $context, $boundAt, $changedBinding);
             $this->fail('An action cannot be rebound to another purchase.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
         }
 
-        $this->assertSame($boundAt->getTimestamp(), $first->bind($attempt->token(), $context, $binding, $acceptedInput, $boundAt)->boundAt());
+        $this->assertSame($boundAt->getTimestamp(), $first->bind($acceptedInput, $context, $boundAt, $binding)->boundAt());
         $this->assertSame($other->token()->value(), $first->load($other->token(), $context, $boundAt)->token()->value());
         $session->destroy();
     }
@@ -143,7 +143,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
             guestReference: $context->guestReference(),
         );
         $acceptedInput = $this->acceptedInput($attempt);
-        $store->bind($attempt->token(), $context, $binding, $acceptedInput, $acceptedAt);
+        $store->bind($acceptedInput, $context, $acceptedAt, $binding);
         $pageUuid = OrderData::pageUuid($attempt->token()->orderUuid());
 
         $resumed = $store->findAcceptedAttemptForOrder($pageUuid, $context, $acceptedAt);
@@ -200,11 +200,11 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         $issuedAt = new DateTimeImmutable();
         $binding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $context->guestReference());
         $first = $store->issue($context, 'https://shop.test', $issuedAt);
-        $store->bind($first->token(), $context, $binding, $this->acceptedInput($first), $issuedAt);
+        $store->bind($this->acceptedInput($first), $context, $issuedAt, $binding);
 
         for ($index = 0; $index < 99; $index++) {
             $attempt = $store->issue($context, 'https://shop.test', $issuedAt);
-            $store->bind($attempt->token(), $context, $binding, $this->acceptedInput($attempt), $issuedAt);
+            $store->bind($this->acceptedInput($attempt), $context, $issuedAt, $binding);
         }
 
         try {
@@ -229,8 +229,8 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         $binding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $context->guestReference());
         $acceptedInput = $this->acceptedInput($attempt);
         $boundAt = $issuedAt->modify('+1 hour');
-        $store->bind($attempt->token(), $context, $binding, $acceptedInput, $boundAt);
-        $store->bind($attempt->token(), $context, $binding, $acceptedInput, $issuedAt->modify('+23 hours'));
+        $store->bind($acceptedInput, $context, $boundAt, $binding);
+        $store->bind($acceptedInput, $context, $issuedAt->modify('+23 hours'), $binding);
         $this->assertSame($boundAt->getTimestamp(), $store->load($attempt->token(), $context, $issuedAt->modify('+24 hours'))->boundAt());
 
         try {
@@ -257,7 +257,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         $issuedAt = new DateTimeImmutable();
         $accepted = $store->issue($context, 'https://shop.test/accepted', $issuedAt);
         $binding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $context->guestReference());
-        $store->bind($accepted->token(), $context, $binding, $this->acceptedInput($accepted), $issuedAt);
+        $store->bind($this->acceptedInput($accepted), $context, $issuedAt, $binding);
         $oldestUnused = $store->issue($context, 'https://shop.test/unused', $issuedAt);
 
         for ($index = 0; $index < 99; $index++) {
@@ -284,7 +284,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
             contextFingerprint: str_repeat('a', 64),
             guestReference: $context->guestReference(),
         );
-        $bound = $store->bind($attempt->token(), $context, $binding, $acceptedInput, $acceptedAt);
+        $bound = $store->bind($acceptedInput, $context, $acceptedAt, $binding);
         $data = $bound->toArray();
 
         if ($uiMode === UiMode::Hosted) {

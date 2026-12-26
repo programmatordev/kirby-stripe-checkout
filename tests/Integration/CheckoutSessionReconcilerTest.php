@@ -61,7 +61,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
 {
     private OrderPageStore $store;
     private OrderCreationContext $order;
-    private SessionRequest $request;
+    private SessionRequest $sessionRequest;
     private DateTimeImmutable $createdAt;
     /** @var list<LifecycleEvent> */
     private array $delivered = [];
@@ -84,7 +84,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             currency: 'EUR',
             lineItems: [OrderLineItemSnapshot::fromArray($line)],
         );
-        $this->request = new SessionRequest([
+        $this->sessionRequest = new SessionRequest([
             'mode' => 'payment',
             'currency' => 'eur',
             'client_reference_id' => $this->order->pageUuid(),
@@ -100,7 +100,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
                 ],
             ]],
         ]);
-        $attempt = CheckoutAttemptFactory::create($this->order, $this->createdAt, request: $this->request);
+        $attempt = CheckoutAttemptFactory::create($this->order, $this->createdAt, sessionRequest: $this->sessionRequest);
         $this->store->create($this->order, $attempt, $this->createdAt);
         $delivered = &$this->delivered;
         $hooks = [];
@@ -1193,7 +1193,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             currency: 'EUR',
             lineItems: [OrderLineItemSnapshot::fromArray($line)],
         );
-        $parameters = $this->request->parameters();
+        $parameters = $this->sessionRequest->parameters();
         $metadata = [
             ...$this->metadata(),
             PluginMetadata::ORDER_KEY => $freeOrder->pageUuid(),
@@ -1211,8 +1211,8 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
                 ],
             ]],
         ];
-        $request = new SessionRequest($parameters);
-        $this->store->create($freeOrder, CheckoutAttemptFactory::create($freeOrder, $this->createdAt, request: $request), $this->createdAt);
+        $sessionRequest = new SessionRequest($parameters);
+        $this->store->create($freeOrder, CheckoutAttemptFactory::create($freeOrder, $this->createdAt, sessionRequest: $sessionRequest), $this->createdAt);
         $record = $this->record('complete', 'no_payment_required');
         $session = $record->session;
         $freeSession = new CheckoutSessionRecord(

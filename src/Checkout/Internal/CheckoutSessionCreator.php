@@ -98,10 +98,6 @@ final class CheckoutSessionCreator
         $binding->assertCompatibleCheckout($checkoutContext, $guestReference);
 
         // Only the winner of the locked recheck formats the Order number and customizes the request.
-        // A competing submission leaves these values unset and reuses the saved Order below.
-        $requestContext = null;
-        $sessionRequest = null;
-        $checkoutAttempt = null;
         $prepareAttempt = function () use (
             $checkoutContext,
             $initiatingShippingSnapshot,
@@ -111,9 +107,6 @@ final class CheckoutSessionCreator
             $now,
             $initiatingUrl,
             $attemptStore,
-            &$requestContext,
-            &$sessionRequest,
-            &$checkoutAttempt,
         ): CheckoutAttempt {
             // A concurrent request may have saved the Order since authorization, even if it is now unreadable.
             if ($attemptStore?->orderPersisted($token, $now)) {
@@ -132,10 +125,11 @@ final class CheckoutSessionCreator
                 initiatingUrl: $initiatingUrl,
             );
             $sessionRequest = $this->checkoutPreparationFactory->sessionRequest($requestContext, $initiatingShippingSnapshot);
-            $checkoutAttempt = new CheckoutAttempt(
+
+            return new CheckoutAttempt(
                 order: $order,
-                context: $requestContext,
-                request: $sessionRequest,
+                requestContext: $requestContext,
+                sessionRequest: $sessionRequest,
                 binding: $binding,
                 token: $token,
                 guestReference: $guestReference,
@@ -144,18 +138,16 @@ final class CheckoutSessionCreator
                 credentialFingerprint: $this->credentialFingerprint($order),
                 createdAt: $now,
             );
-
-            return $checkoutAttempt;
         };
 
-        $page = $this->orderPageStore->createAttemptOnce(
+        $checkoutAttempt = $this->orderPageStore->createAttemptOnce(
             orderUuid: $token->orderUuid(),
             prepare: $prepareAttempt,
         );
 
-        if ($requestContext === null || $sessionRequest === null || $checkoutAttempt === null) {
+        if ($checkoutAttempt instanceof SavedPurchase) {
             return $this->reuse(
-                purchase: new SavedPurchase($this->orderPageStore->data($page)),
+                purchase: $checkoutAttempt,
                 context: $checkoutContext,
                 binding: $binding,
                 token: $token,
@@ -168,8 +160,8 @@ final class CheckoutSessionCreator
         $attemptStore?->markOrderPersisted($token, $binding, $now);
 
         return $this->createSession(
-            requestContext: $requestContext,
-            sessionRequest: $sessionRequest,
+            requestContext: $checkoutAttempt->requestContext(),
+            sessionRequest: $checkoutAttempt->sessionRequest(),
             idempotencyKey: $checkoutAttempt->idempotencyKey(),
             reused: false,
             now: $now,

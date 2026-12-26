@@ -2034,7 +2034,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             checkoutContext: $checkoutContext,
         );
         $createdAt ??= new DateTimeImmutable();
-        $request = $requiresShipping
+        $sessionRequest = $requiresShipping
             ? new SessionRequest([
                 'client_reference_id' => $context->pageUuid(),
                 'currency' => strtolower($context->currency()),
@@ -2052,7 +2052,7 @@ final class OrderPageStoreTest extends KirbyTestCase
                 order: $context,
                 createdAt: $createdAt,
                 guestReference: $userUuid === null ? 'guest' : null,
-                request: $request,
+                sessionRequest: $sessionRequest,
                 credentialMode: $credentialMode,
             ),
             createdAt: $createdAt,
