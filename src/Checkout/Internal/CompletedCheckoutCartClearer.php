@@ -25,9 +25,9 @@ final readonly class CompletedCheckoutCartClearer
         private OrderPageStore $orderPageStore,
     ) {}
 
-    public function clearIfCheckoutCompleted(DateTimeImmutable $checkedAt): CartSnapshot
+    public function clearIfCheckoutCompleted(DateTimeImmutable $checkedAt, ?CartSnapshot $cart = null): CartSnapshot
     {
-        $cart = $this->cartStore->read();
+        $cart ??= $this->cartStore->read();
 
         if ($cart->entries() === []) {
             return $cart;

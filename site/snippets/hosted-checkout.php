@@ -13,5 +13,5 @@ $checkoutError = $checkoutBootstrap->error();
             <button class="cart-checkout checkout-native" type="submit" data-checkout-transport="html">Checkout without JavaScript</button>
         </div>
     </fieldset>
+    <p class="checkout-note">Both options submit the same data. The native form lets the server redirect directly to Stripe Checkout.</p>
 </form>
-<p class="checkout-note">Both options submit the same data. The native form lets the server redirect directly to Stripe Checkout.</p>

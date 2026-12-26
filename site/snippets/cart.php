@@ -1,6 +1,7 @@
 <?php
 
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
+use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 
@@ -16,21 +17,29 @@ $checkoutBootstrap = null;
 $embeddedCheckoutPage = null;
 $shippingQuote = $cart?->shippingQuote();
 $shippingCountryOptions = $cart?->shippingCountryOptions() ?? [];
-$hasHostedCheckout = $cart !== null && $cart->isEmpty() === false && $settings->uiMode() === UiMode::Hosted;
-// The Cart endpoint cannot bind a hosted form to the page where the shopper is browsing.
-$needsCheckoutPage = $hasHostedCheckout && isset($context);
+$needsCheckoutPage = false;
 
-if ($hasHostedCheckout && $needsCheckoutPage === false) {
+if ($settings->uiMode() === UiMode::Embedded) {
+    $embeddedCheckoutPage = $site->find('checkout-embedded');
+} elseif (isset($context)) {
+    // The Cart endpoint cannot bind a hosted form to the page where the shopper is browsing.
+    $needsCheckoutPage = $cart !== null && !$cart->isEmpty();
+} elseif ($cart !== null && (!$cart->isEmpty() || $site->kirby()->request()->url()->query()->isNotEmpty())) {
+    // A Hosted redirect can carry an error even after completion cleared the Cart.
     try {
         $checkoutBootstrap = $stripeCheckout->checkout(CheckoutSource::Cart);
-    } catch (ConfigurationException) {
-        // Keep the development storefront usable while Checkout configuration is incomplete.
+    } catch (CheckoutInputException|ConfigurationException) {
+        // Keep the Cart available when Checkout cannot issue a form.
     }
-} elseif ($settings->uiMode() === UiMode::Embedded) {
-    $embeddedCheckoutPage = $site->find('checkout-embedded');
 }
 ?>
-<details class="cart-panel" data-cart-view data-cart-url="<?= esc($endpoint, 'attr') ?>" <?= $needsCheckoutPage ? 'data-cart-needs-checkout-page' : '' ?> open>
+<details
+    class="cart-panel"
+    data-cart-view
+    data-cart-url="<?= esc($endpoint, 'attr') ?>"
+    <?php if ($cart !== null): ?>data-cart-revision="<?= esc($cart->revision(), 'attr') ?>"<?php endif ?>
+    open
+>
     <summary>
         <span class="cart-title">Your cart</span>
         <span class="cart-count"><?= $cart?->totalQuantity() ?? '–' ?></span>
@@ -47,6 +56,9 @@ if ($hasHostedCheckout && $needsCheckoutPage === false) {
                 <p class="notice error" role="alert"><?= esc($cartError->message()) ?></p>
             <?php endforeach ?>
             <?php if ($cart->isEmpty()): ?>
+                <?php if ($checkoutError = $checkoutBootstrap?->error()): ?>
+                    <p class="notice error" data-checkout-error role="alert"><?= esc($checkoutError->message()) ?></p>
+                <?php endif ?>
                 <div class="cart-empty">
                     <strong>Your cart is empty.</strong>
                     <p>Find something you like.<br>It will appear here when you add it.</p>
@@ -155,7 +167,7 @@ if ($hasHostedCheckout && $needsCheckoutPage === false) {
                         <a class="button cart-checkout" href="<?= esc($embeddedCheckoutPage->url(), 'attr') ?>">Open Embedded Checkout</a>
                     <?php endif ?>
                 <?php elseif ($needsCheckoutPage): ?>
-                    <p class="cart-note">Refresh the cart to make Checkout available.</p>
+                    <p class="cart-note" data-cart-needs-checkout-page>Refresh the cart to make Checkout available.</p>
                 <?php elseif ($checkoutBootstrap === null): ?>
                     <p class="notice error" role="alert">Checkout is unavailable. Check the store configuration and Stripe credentials.</p>
                 <?php else: ?>

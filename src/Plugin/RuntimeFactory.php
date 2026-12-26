@@ -178,14 +178,21 @@ final class RuntimeFactory
     {
         $configuration = $this->checkoutConfiguration();
         $session = $this->kirby->session();
+        $cartStore = new KirbySessionCartStore($session, Uuid::generate(...));
+        $attemptStore = new BrowserAttemptStore($session);
 
         return new CheckoutSubmissionFactory(
             kirby: $this->kirby,
             configuration: $configuration,
             resolver: $this->checkoutResolver(),
             checkoutPreparationFactory: $this->checkoutPreparationFactory(),
-            cartStore: new KirbySessionCartStore($session, Uuid::generate(...)),
-            attemptStore: new BrowserAttemptStore($session),
+            cartStore: $cartStore,
+            cartClearer: $this->createCompletedCheckoutCartClearer(
+                $cartStore,
+                new CartMutator($cartStore, Uuid::generate(...)),
+                $attemptStore,
+            ),
+            attemptStore: $attemptStore,
             orderPageStore: $this->orderPageStore(),
         );
     }

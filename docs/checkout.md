@@ -142,7 +142,9 @@ Every browser result reference is bound to its native session and exact destinat
 
 An authoritative complete return clears only the unchanged Cart from the initiating browser. A changed Cart, Direct checkout, missing browser binding, open/expired Session or unavailable read is preserved. Reconciliation still runs without browser authority, but that request cannot expose an Order result or clear browser state. External destinations receive no result reference; a matching local Cart may still be cleared after authoritative completion.
 
-If a webhook completes Checkout and the browser never follows the return URL, the next Cart read, Cart mutation or Cart Checkout bootstrap for the same browser and actor checks the retained accepted attempt against the local Order. It clears only the exact initiating Cart while its UUID and revision remain unchanged, without calling Stripe. A changed Cart, Direct checkout, incomplete Order, missing accepted attempt, changed actor or another browser is preserved.
+If a webhook completes Checkout and the browser never follows the return URL, the next Cart read, Cart mutation, Cart Checkout bootstrap or fresh Cart submission checks the retained accepted attempt against the local Order. The plugin clears only the unchanged Cart for the same browser and actor. Direct Checkout never clears the Cart.
+
+For example, the customer opens two Cart forms and completes Checkout in the first tab. If submitting the second form triggers the deferred clear, the plugin rejects the submission with `checkout.attempt_closed` without creating another Order or calling Stripe. This also applies when the tabs use different languages. If the Cart has already been cleared or edited, the usual revision check rejects the stale form.
 
 Embedded resume is intended for a customer who leaves Embedded Checkout for an external payment step and returns without completing Checkout. For example, a bank authorization may be cancelled or fail while the Stripe Checkout Session remains open. The return destination can then mount that same Session again so the customer can retry or choose another payment method without creating another Order or Session.
 
@@ -162,7 +164,9 @@ if (($checkoutSource = $checkoutResult?->resumableCheckoutSource()) !== null) {
 
 Submit the returned bootstrap through the ordinary embedded JSON flow. The endpoint recognizes the accepted action, retrieves the existing Session and returns its current `data.clientSecret`; the frontend uses that secret to mount Embedded Checkout as usual. There is no separate resume endpoint or frontend submission format.
 
-Direct checkout reuses the accepted canonical items and shipping country; it never reconstructs them from current storefront content. Cart checkout requires the same Cart identity and revision. A completed return should present completion, and an expired return should present expiration or an explicit new-checkout action. Do not automatically submit a fresh bootstrap for either result. An ordinary Checkout page without a return result calls `checkout()` normally to issue a new action.
+Direct checkout reuses the accepted canonical items and shipping country. Cart checkout requires the same Cart identity and revision. A completed return should present completion, and an expired return should present expiration or an explicit new-checkout action.
+
+Only mount Embedded Checkout automatically when resuming an open Session. On an ordinary page load, call `checkout()` to render the form and wait for the customer to submit it. If the response is lost, let the customer retry with the same submission data on that page.
 
 If the Cart changed before a resumable return is rendered, `checkout()` throws `CheckoutInputException` with `CheckoutErrorCode::ATTEMPT_CONFLICT`. Present a separate action that starts again from the current Cart; the plugin does not silently replace the resume with a fresh Order or Session.
 

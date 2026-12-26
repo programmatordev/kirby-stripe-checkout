@@ -245,7 +245,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
     }
 
-    public function testLoginPreservesTheCartButCreatesCheckoutForTheNewActor(): void
+    public function testLoginPreservesTheCartWhenTheGuestCheckoutCompletesBeforeSubmission(): void
     {
         /** @var User $user */
         $user = $this->kirby->impersonate('kirby', fn() => $this->kirby->users()->create([
@@ -274,8 +274,9 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertIsString($userRevision);
         $this->assertSame($guestRevision, $userRevision);
         $this->assertNotSame($guestBody['attemptToken'], $userBody['attemptToken']);
-        $this->createdSessionId = 'cs_test_signed_in';
 
+        $this->completeCartCheckout($guestBody);
+        $this->createdSessionId = 'cs_test_signed_in';
         $this->assertSame(201, $this->send($userBody)->code());
 
         $guestOrder = $this->orderData($guestBody);
@@ -284,7 +285,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(self::uuidString($user), $userOrder['userUuid']);
         $this->assertSame('cs_test_browser', $guestOrder['stripeCheckoutSessionId']);
         $this->assertSame('cs_test_signed_in', $userOrder['stripeCheckoutSessionId']);
-        $this->assertSame(['post', 'post'], array_column($this->requests, 'method'));
+        $this->assertCount(2, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
         $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
     }
 
@@ -660,24 +661,35 @@ final class CheckoutRoutesTest extends KirbyTestCase
         yield 'expired before webhook' => ['expired'];
     }
 
-    public function testCompletedCartOrderClosesOtherActionsForTheSameCart(): void
+    #[DataProvider('cartTabs')]
+    public function testWebhookCompletionClearsTheCartBeforeAnotherTabCanSubmit(UiMode $uiMode, string $languageCode): void
     {
-        $stripeCheckout = new StripeCheckout($this->kirby);
-        $stripeCheckout->cart()?->add('product', 2);
-        $firstBody = $stripeCheckout->checkout(CheckoutSource::Cart)->submissionData();
-        $secondBody = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Cart)->submissionData();
-        unset($firstBody['csrf'], $secondBody['csrf']);
+        $this->restart($uiMode);
+        $firstBody = $this->submission(CheckoutSource::Cart);
         $this->assertSame(201, $this->send($firstBody)->code());
 
-        $this->sessionStatus = 'complete';
-        $this->sessionPaymentStatus = 'paid';
-        $this->paymentIntentStatus = 'succeeded';
-        $pageUuid = OrderData::pageUuid((new AttemptToken($firstBody['attemptToken']))->orderUuid());
-        (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcile($pageUuid, 'cs_test_browser');
+        // A form in another language has its own Checkout context but still submits the same Cart.
+        $this->kirby->setCurrentLanguage($languageCode);
+        $secondBody = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Cart)->submissionData();
+        unset($secondBody['csrf']);
 
-        $this->assertError($this->send($secondBody), 409, 'checkout.attempt_closed', false);
-        $this->assertCount(1, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
+        $this->completeCartCheckout($firstBody);
+        $providerRequestCount = count($this->requests);
+
+        $this->assertError($this->send($secondBody, languageCode: $languageCode), 409, 'checkout.attempt_closed', false);
+        $this->assertCount($providerRequestCount, $this->requests);
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+
+        // A public cart() read would itself apply deferred completion and hide a missed clear on submission.
+        $cartStore = new KirbySessionCartStore($this->kirby->session(), static fn(): string => 'cart');
+        $this->assertSame([], $cartStore->read()->entries());
+    }
+
+    /** @return iterable<string, array{UiMode, string}> */
+    public static function cartTabs(): iterable
+    {
+        yield 'same language' => [UiMode::Hosted, 'en'];
+        yield 'different language' => [UiMode::Embedded, 'pt'];
     }
 
     public function testCreationFailureAllowsANewOrderForTheUnchangedCart(): void
@@ -1425,20 +1437,18 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertNotNull($cart);
         $cart->add('product');
         $changedRevision = $cart->revision();
-        $this->sessionStatus = 'complete';
-        $this->sessionPaymentStatus = 'paid';
-        $this->paymentIntentStatus = 'succeeded';
-        $attemptToken = $body['attemptToken'];
-        $this->assertIsString($attemptToken);
-        $pageUuid = OrderData::pageUuid((new AttemptToken($attemptToken))->orderUuid());
-        (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcile($pageUuid, 'cs_test_browser');
-        $providerRequestCount = count($this->requests);
+        $changedBody = (new StripeCheckout($this->kirby))->checkout()->submissionData();
+        unset($changedBody['csrf']);
+
+        $this->completeCartCheckout($body);
+        $this->createdSessionId = 'cs_test_edited';
+        $this->assertSame(201, $this->send($changedBody)->code());
 
         $cart = (new StripeCheckout($this->kirby))->cart();
         $this->assertNotNull($cart);
         $this->assertSame($changedRevision, $cart->revision());
         $this->assertSame(3, $cart->totalQuantity());
-        $this->assertCount($providerRequestCount, $this->requests);
+        $this->assertSame('cs_test_edited', $this->orderData($changedBody)['stripeCheckoutSessionId']);
     }
 
     public function testCartCheckoutBootstrapAppliesDeferredWebhookCompletionBeforeIssuingANewAction(): void
@@ -2133,6 +2143,23 @@ final class CheckoutRoutesTest extends KirbyTestCase
     {
         yield 'empty label' => [false];
         yield 'callback throws' => [true];
+    }
+
+    /** @param array<string, mixed> $body */
+    private function completeCartCheckout(array $body): void
+    {
+        $attemptToken = $body['attemptToken'];
+        $this->assertIsString($attemptToken);
+        $pageUuid = OrderData::pageUuid((new AttemptToken($attemptToken))->orderUuid());
+        $this->sessionStatus = 'complete';
+        $this->sessionPaymentStatus = 'paid';
+        $this->paymentIntentStatus = 'succeeded';
+        (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcile($pageUuid, 'cs_test_browser');
+
+        // Subsequent creation requests represent a separate, open Session.
+        $this->sessionStatus = 'open';
+        $this->sessionPaymentStatus = 'unpaid';
+        $this->paymentIntentStatus = 'requires_payment_method';
     }
 
     private function changeStoreCurrency(string $currency): void

@@ -46,9 +46,10 @@
         const checkoutError = checkoutForm.querySelector('[data-checkout-error]');
         const submissionFields = checkoutForm.querySelector('[data-direct-checkout-submission-fields]');
         const shippingErrorCodes = ['shipping.country_required', 'shipping.unavailable'];
+        // A lost response may follow a successful submission. Keep the same form available for a deliberate retry.
         let message = typeof error?.message === 'string'
             ? error.message
-            : 'Checkout is unavailable. Refresh this page before trying again.';
+            : 'Could not confirm whether Checkout started. Try again on this page with the same details.';
 
         if (submissionFields && shippingErrorCodes.includes(error?.code)) {
             // These quote rejections occur before Order or Stripe Session creation.

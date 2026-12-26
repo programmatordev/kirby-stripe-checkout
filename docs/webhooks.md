@@ -54,7 +54,7 @@ The endpoint verifies the original request bytes with the Stripe SDK and its def
 
 For a supported plugin-owned event, the saved order reference identifies the purchase. The reconciler retrieves current Stripe resources and commits validated payment and Checkout facts together. A browser return is not proof of payment. An older event therefore cannot overwrite a newer payment result merely because it arrives later.
 
-When a webhook completes Checkout before the customer follows a browser return, the webhook does not mutate browser session state. On the next Cart read, Cart mutation or Cart Checkout bootstrap by the same browser and actor, the plugin checks its retained accepted attempts and the local Order. It clears only the exact unchanged Cart correlated with a complete Order and makes no additional Stripe request. A changed Cart, Direct checkout, changed actor or another browser remains untouched.
+When a webhook completes Checkout before the customer returns, the webhook leaves browser session state untouched. The next Cart read, Cart mutation, Cart Checkout bootstrap or fresh Cart submission [checks for completion](checkout.md#browser-returns) locally. The plugin clears only the unchanged Cart for the same browser and actor without another Stripe request.
 
 An early Checkout event can repair a missing local Session association. A requires-action event arriving before that association returns `503`; a later delivery can use the saved backlink. This waits only for correlation evidence, not for Checkout completion.
 

@@ -49,10 +49,7 @@
 
             await showCheckoutError(checkoutForm, responsePayload.error);
         } catch {
-            // A network failure may follow an accepted mutation, so never repeat the submission automatically.
-            await showCheckoutError(checkoutForm, {
-                message: 'Could not confirm whether Checkout started. Refresh this page before trying again.',
-            });
+            await showCheckoutError(checkoutForm);
         }
 
         checkoutFieldset.disabled = false;

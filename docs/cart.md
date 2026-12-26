@@ -206,7 +206,7 @@ Rejected input does not change stored selections. A conflict leaves the original
 
 Login, logout, and signing in as another user preserve the same browser's cart. A fresh read uses the current user and site language. Previously issued checkout actions and accepted Orders remain bound to their original guest or user, so call `checkout()` again after authentication changes. The new action keeps the unchanged Cart selections while creating any accepted checkout for the current actor. Carts are not saved to user accounts or shared between browsers/devices.
 
-When a webhook completes an accepted Cart checkout before the browser follows its return URL, the next Cart read, mutation or Cart Checkout bootstrap for the same browser and actor clears that exact Cart only if its UUID and revision are still unchanged. This uses retained browser-attempt state and the local Order without another Stripe request. Any later Cart or actor change prevents the deferred clear.
+When a webhook completes an accepted Cart checkout before the browser follows its return URL, the next Cart read, mutation, Cart Checkout bootstrap or fresh Cart submission [checks for completion](checkout.md#browser-returns) locally. The plugin clears the Cart only if its UUID, revision, browser and actor still match.
 
 Kirby's normal session lifetime controls expiry. The plugin does not request a long session, add its own cookie, or need cron. Unrelated plugin operations do not create a cart session. If stored cart data is malformed, only the cart is reset and a safe `cart.session_reset` diagnostic is written to PHP's error log.
 

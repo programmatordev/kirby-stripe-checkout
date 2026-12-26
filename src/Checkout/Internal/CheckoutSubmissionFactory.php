@@ -35,6 +35,7 @@ final readonly class CheckoutSubmissionFactory
         private CheckoutResolver $resolver,
         private CheckoutPreparationFactory $checkoutPreparationFactory,
         private CartStoreInterface $cartStore,
+        private CompletedCheckoutCartClearer $cartClearer,
         private BrowserAttemptStore $attemptStore,
         private OrderPageStore $orderPageStore,
     ) {}
@@ -87,6 +88,17 @@ final readonly class CheckoutSubmissionFactory
     ): CheckoutSubmission {
         $input = $authorization->input();
         $attempt = $authorization->attempt();
+        $cart = $authorization->cart();
+
+        // A webhook may have completed this Cart since the form was rendered, even in another language.
+        // Bound retries already check their own saved Order.
+        if ($cart !== null && $attempt->boundAt() === null) {
+            $currentCart = $this->cartClearer->clearIfCheckoutCompleted($acceptedAt, $cart);
+
+            if ($currentCart->revision() !== $cart->revision()) {
+                throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
+            }
+        }
 
         if ($attempt->conflictsWithDirectInput($input)) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
@@ -128,12 +140,11 @@ final readonly class CheckoutSubmissionFactory
         // Keep the final Cart read and binding under the same session lock.
         $attempt = SessionWriteLock::run($this->kirby->session(), function () use (
             $authorization,
+            $cart,
             $purchase,
             $acceptedAt,
             $replaceableOrderPageUuids,
         ): BrowserAttempt {
-            $cart = $authorization->cart();
-
             if ($cart !== null) {
                 $currentCart = $this->cartStore->read();
 

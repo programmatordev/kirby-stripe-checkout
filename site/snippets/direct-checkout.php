@@ -36,7 +36,7 @@ $requireShippingCountry = $showShippingCountry && !$mixedShipping;
         action="<?= esc($checkoutBootstrap->actionUrl(), 'attr') ?>"
         method="post"
         <?php if ($embeddedCheckout): ?>
-            data-embedded-checkout
+            data-embedded-checkout="<?= esc($checkoutBootstrap->checkoutSource()->value, 'attr') ?>"
             data-publishable-key="<?= esc($checkoutBootstrap->publishableKey(), 'attr') ?>"
         <?php else: ?>
             data-hosted-checkout
@@ -46,7 +46,7 @@ $requireShippingCountry = $showShippingCountry && !$mixedShipping;
         <?php endif ?>
     >
         <p class="notice error" data-checkout-error role="alert" tabindex="-1" <?= $checkoutError === null ? 'hidden' : '' ?>><?= $checkoutError === null ? '' : esc($checkoutError->message()) ?></p>
-        <fieldset>
+        <fieldset <?= $embeddedCheckout ? 'disabled' : '' ?>>
             <div hidden <?= $retainsAcceptedSubmission ? '' : 'data-direct-checkout-submission-fields' ?>>
                 <?php snippet('stripe-checkout/submission-fields', ['checkoutBootstrap' => $checkoutBootstrap]) ?>
             </div>

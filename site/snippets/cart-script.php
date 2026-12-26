@@ -18,31 +18,75 @@
             });
         });
 
-        const readCartView = async response => {
+        const readCartFragment = async response => {
             if (!response.headers.get('Content-Type')?.includes('text/html')) {
                 throw new Error('No cart fragment');
             }
 
             const template = document.createElement('template');
             template.innerHTML = await response.text();
-            const view = template.content.querySelector('[data-cart-view]');
-            if (!view) throw new Error('No cart fragment');
+            if (!template.content.querySelector('[data-cart-view]')) throw new Error('No cart fragment');
 
-            return view;
+            return template.content;
         };
 
-        const readPageCart = async () => {
+        const readCheckoutPage = async () => {
             try {
                 const response = await fetch(window.location.href, { cache: 'no-store' });
-                return response.ok ? await readCartView(response) : null;
+                return response.ok ? await readCartFragment(response) : null;
             } catch {
                 return null;
             }
         };
 
+        const syncCartCheckout = async (next, checkoutFieldset) => {
+            const placeholder = next.querySelector('[data-cart-needs-checkout-page]');
+            const revision = next.dataset.cartRevision;
+            if (!revision) return next;
+
+            // Keep the entire action, including its attempt token, when the Cart hasn't changed.
+            if (checkoutFieldset?.form.elements.revision.value === revision) {
+                placeholder?.replaceWith(checkoutFieldset.form);
+                return next;
+            }
+
+            const embedded = checkoutFieldset?.form.hasAttribute('data-embedded-checkout');
+            if (!placeholder && !embedded) return next;
+
+            // Use the form and Cart from the same page GET so the action matches the displayed revision.
+            const page = await readCheckoutPage();
+
+            if (embedded) {
+                const freshFields = page?.querySelector('[data-embedded-checkout="cart"] fieldset');
+                checkoutFieldset.hidden = !freshFields;
+
+                if (freshFields) {
+                    // The Embedded submit listener keeps a reference to this fieldset.
+                    checkoutFieldset.replaceChildren(...freshFields.childNodes);
+                    checkoutFieldset.form.querySelector('[data-checkout-error]').hidden = true;
+                } else {
+                    await showCheckoutError(checkoutFieldset.form, { message: 'Your cart changed. Review the cart to continue.' });
+                }
+            }
+
+            if (!page) return next;
+
+            const pageCart = page.querySelector('[data-cart-view]');
+            const operationError = next.querySelector('[data-cart-operation-error]');
+            if (operationError) pageCart.querySelector('[data-cart-content]').prepend(operationError);
+
+            // The page URL can still carry a result from a previous checkout submission.
+            const checkoutError = pageCart.querySelector('[data-checkout-error]');
+            if (checkoutError) checkoutError.hidden = true;
+
+            return pageCart;
+        };
+
         const request = async (form = null, submitter = null) => {
-            // Hosted Checkout owns its fieldset until its request finishes.
-            if (busy || sidebar.querySelector('[data-hosted-checkout][aria-busy="true"]')) return;
+            const checkoutForm = sidebar.querySelector('[data-hosted-checkout]')
+                ?? document.querySelector('[data-embedded-checkout="cart"]');
+            if (busy || checkoutForm?.getAttribute('aria-busy') === 'true') return;
+
             const previous = cartView();
             const method = form?.dataset.cartMethod ?? 'GET';
             const successMessage = form?.dataset.cartSuccess;
@@ -52,11 +96,10 @@
             const active = document.activeElement;
             const restoreCartFocus = previous.contains(active);
             const action = form?.action;
+            const checkoutFieldset = checkoutForm?.querySelector('fieldset:enabled');
             // Lock all controls while pending, preserving already-unavailable variants.
-            const fieldsets = [
-                ...document.querySelectorAll('[data-cart-method] fieldset'),
-                ...sidebar.querySelectorAll('[data-hosted-checkout] fieldset'),
-            ];
+            const fieldsets = [...document.querySelectorAll('[data-cart-method] fieldset')];
+            if (checkoutFieldset) fieldsets.push(checkoutFieldset);
             const disabled = fieldsets.map(fieldset => fieldset.disabled);
             busy = true;
             fieldsets.forEach(fieldset => { fieldset.disabled = true; });
@@ -70,28 +113,14 @@
                     headers: { Accept: 'text/html' },
                     body,
                 });
+
                 // A 204 means the write succeeded but rendering failed. Never repeat it.
                 if (response.status === 204) {
                     response = await fetch(previous.dataset.cartUrl, { headers: { Accept: 'text/html' } });
                 }
-                let next = await readCartView(response);
 
-                if (next.hasAttribute('data-cart-needs-checkout-page')) {
-                    // A page GET binds the hosted form to this page. Use its cart too so the form and visible items share a revision.
-                    const pageCart = await readPageCart();
-
-                    // If the page could not be read, use the cart endpoint's result with its refresh hint.
-                    if (pageCart) {
-                        const operationError = next.querySelector('[data-cart-operation-error]');
-                        if (operationError) pageCart.querySelector('[data-cart-content]').prepend(operationError);
-
-                        // The page URL can still carry a result from a previous checkout submission.
-                        const checkoutError = pageCart.querySelector('[data-checkout-error]');
-                        if (checkoutError) checkoutError.hidden = true;
-
-                        next = pageCart;
-                    }
-                }
+                const fragment = await readCartFragment(response);
+                const next = await syncCartCheckout(fragment.querySelector('[data-cart-view]'), checkoutFieldset);
 
                 next.open = previous.open || method === 'POST' || !response.ok;
                 // Replace error fragments too: a 409 carries the current cart and fresh revision inputs, but must never trigger a write retry.

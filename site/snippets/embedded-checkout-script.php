@@ -14,8 +14,9 @@
             await showCheckoutError(checkoutForm, error);
             checkoutMount.hidden = true;
             checkoutMount.removeAttribute('aria-busy');
-            // Release the form lock while preserving the variant's own disabled state.
+            // A failed automatic resume must reveal the form because reloading loses the one-time result.
             checkoutFieldset.disabled = false;
+            checkoutFieldset.hidden = false;
             checkoutForm.removeAttribute('aria-busy');
         };
 
@@ -32,8 +33,7 @@
                 });
                 responsePayload = await response.json();
             } catch (error) {
-                // A network failure may follow an accepted mutation, so never repeat the submission automatically.
-                await showError({ message: 'Could not confirm whether Checkout started. Refresh this page before trying again.' });
+                await showError();
 
                 throw error;
             }
@@ -51,7 +51,7 @@
         };
 
         const initialize = async event => {
-            event?.preventDefault();
+            event.preventDefault();
 
             if (checkoutFieldset.disabled) {
                 return;
@@ -80,15 +80,17 @@
                 checkoutForm.removeAttribute('aria-busy');
             } catch {
                 if (checkoutError.hidden) {
-                    await showError({ message: 'Embedded Checkout is unavailable. Refresh this page before trying again.' });
+                    await showError({ message: 'Embedded Checkout is unavailable. Try again on this page.' });
                 }
             }
         };
 
-        if (checkoutForm.hasAttribute('data-embedded-checkout-auto')) {
-            initialize();
-        } else {
-            checkoutForm.addEventListener('submit', initialize);
+        // Keep the form disabled until the listener can request JSON. A native POST would receive HTTP 406.
+        checkoutForm.addEventListener('submit', initialize);
+        checkoutFieldset.disabled = false;
+
+        if (checkoutForm.hasAttribute('data-embedded-checkout-resume')) {
+            checkoutForm.requestSubmit();
         }
     })();
 </script>
