@@ -15,11 +15,13 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
+use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 
 /**
- * Authorizes one submission, resolves its facts once, and atomically accepts its purchase binding.
+ * Authorizes one submission and identifies a saved Order before resolving a new purchase.
  * The HTTP edge supplies parsed input after verifying transport, CSRF and origin requirements.
  * Shipping quotation and Order/Session mutation belong to CheckoutSessionCreator.
  *
@@ -83,26 +85,67 @@ final readonly class CheckoutSubmissionFactory
         DateTimeImmutable $acceptedAt,
     ): CheckoutSubmission {
         $input = $authorization->input();
-        $cart = $authorization->cart();
-        $context = $authorization->context();
+        $attempt = $authorization->attempt();
 
-        $shipping = $cart !== null
-            ? $this->resolver->shippingContext($cart->shippingCountry())
-            : $this->resolver->directShippingContext($input->directSelection()->shippingCountry);
-
-        if ($authorization->attempt()->conflictsWithDirectInput($input)) {
+        if ($attempt->conflictsWithDirectInput($input)) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
+        $nonBlockingOrderPageUuids = [];
+
+        foreach ($this->attemptStore->recoveryCandidates($attempt, $acceptedAt) as $candidate) {
+            $pageUuid = OrderData::pageUuid($candidate->token()->orderUuid());
+            $data = $this->orderPageStore->orderData($pageUuid);
+
+            if ($data === null) {
+                // Only an interrupted first submission can still prepare an Order for this binding.
+                if ($candidate->orderPersisted()) {
+                    throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
+                }
+
+                break;
+            }
+
+            // Only a different Cart action can replace a definitively failed or expired attempt.
+            $allowsCartReplacement = in_array($data['checkoutStatus'], [CheckoutStatus::CreationFailed->value, CheckoutStatus::Expired->value], true);
+
+            if ($attempt->boundAt() === null && $allowsCartReplacement) {
+                $nonBlockingOrderPageUuids[] = $pageUuid;
+                continue;
+            }
+
+            return new CheckoutSubmission(
+                input: $input,
+                attempt: $candidate,
+                purchase: new SavedPurchase($data),
+            );
+        }
+
+        return $this->createNewSubmission($authorization, $acceptedAt, $nonBlockingOrderPageUuids);
+    }
+
+    /** @param list<string> $nonBlockingOrderPageUuids */
+    private function createNewSubmission(
+        CheckoutSubmissionAuthorization $authorization,
+        DateTimeImmutable $acceptedAt,
+        array $nonBlockingOrderPageUuids,
+    ): CheckoutSubmission {
+        $input = $authorization->input();
+        $cart = $authorization->cart();
+        $context = $authorization->context();
+
         // Browser authorization releases its native lock before any project/product or provider resolution.
-        $checkout = $cart !== null
+        $shipping = $cart !== null
+            ? $this->resolver->shippingContext($cart->shippingCountry())
+            : $this->resolver->directShippingContext($input->directSelection()->shippingCountry);
+        $checkoutContext = $cart !== null
             ? $this->cartCheckoutContext($cart)
             : $this->resolver->directCheckoutContext($input->directSelection());
 
         // Country and shipping tax inputs affect the saved request even when merchandise has not changed.
         // Include them in the binding so a duplicate cannot retarget an accepted purchase.
         $contextFingerprint = hash('sha256', json_encode([
-            'checkout' => CheckoutContextFingerprint::fromCheckout($checkout),
+            'checkout' => CheckoutContextFingerprint::fromCheckout($checkoutContext),
             'shippingCountry' => $shipping->shippingCountry(),
             'shippingTaxBehavior' => $shipping->taxBehavior()->value,
             'shippingTaxCode' => $shipping->taxCode(),
@@ -120,10 +163,6 @@ final readonly class CheckoutSubmissionFactory
                 userUuid: $context->userUuid(),
                 guestReference: $context->guestReference(),
             );
-        // Read terminal Order evidence before taking the native session lock; Order storage must not extend that lock.
-        $nonBlockingOrderPageUuids = $cart === null
-            ? []
-            : $this->nonBlockingOrderPageUuids($cart, $acceptedAt);
         // A competitor may bind while resolution runs; the store compares the winning fingerprint under its native lock.
         $attempt = $this->attemptStore->bind(
             token: $input->attemptToken(),
@@ -135,35 +174,10 @@ final readonly class CheckoutSubmissionFactory
         );
 
         return new CheckoutSubmission(
-            // A competing Cart tab may have won with a different token.
-            acceptedInput: $attempt->acceptedInput() ?? $input,
+            input: $input,
             attempt: $attempt,
-            checkout: $checkout,
-            shipping: $shipping,
-            binding: $binding,
+            purchase: new NewPurchase(checkoutContext: $checkoutContext, shipping: $shipping, binding: $binding),
         );
-    }
-
-    /** @return list<string> */
-    private function nonBlockingOrderPageUuids(CartSnapshot $cart, DateTimeImmutable $checkedAt): array
-    {
-        $nonBlockingOrderPageUuids = [];
-
-        foreach ($this->attemptStore->acceptedOrderPageUuidsForCart($cart, $checkedAt) as $pageUuid) {
-            $data = $this->orderPageStore->orderData($pageUuid);
-
-            if ($data === null) {
-                continue;
-            }
-
-            $checkoutStatus = CheckoutStatus::from(OrderData::string($data['checkoutStatus']));
-
-            if (in_array($checkoutStatus, [CheckoutStatus::CreationFailed, CheckoutStatus::Expired], true)) {
-                $nonBlockingOrderPageUuids[] = $pageUuid;
-            }
-        }
-
-        return $nonBlockingOrderPageUuids;
     }
 
     private function cartCheckoutContext(CartSnapshot $cart): CheckoutContext

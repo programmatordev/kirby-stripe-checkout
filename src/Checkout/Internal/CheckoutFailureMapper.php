@@ -95,9 +95,11 @@ final readonly class CheckoutFailureMapper
         $retryable = $failure instanceof CheckoutSessionException
             ? $failure->isRetryable()
             : in_array($code, [ProductErrorCode::RESOLUTION_UNAVAILABLE, PersistenceErrorCode::ORDER_UNAVAILABLE], true);
-        // These failures do not establish that the accepted action is safe to replace.
-        // A hosted form must therefore retain its saved request and idempotency key.
+
+        // Even a non-retryable conflict can leave the original Stripe Session payable.
+        // Keep the accepted form input so the browser cannot accidentally start a second purchase.
         $requiresExistingAction = in_array($code, [
+            CheckoutErrorCode::ATTEMPT_CONFLICT,
             CheckoutErrorCode::SESSION_UNCERTAIN,
             CheckoutErrorCode::SESSION_UNAVAILABLE,
             CheckoutErrorCode::SESSION_ATTACHMENT_FAILED,

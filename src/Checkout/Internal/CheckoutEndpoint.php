@@ -58,15 +58,10 @@ final class CheckoutEndpoint
             // Retain the authorized attempt so later commerce/provider failures can safely return to its initiating page.
             $authorization = $submissionFactory->authorize($input, $acceptedAt);
             $submission = $submissionFactory->createAuthorized($authorization, $acceptedAt);
-            $attempt = $submission->attempt();
-            $presentation = $runtime->checkoutSessionCreator()->create(
-                checkout: $submission->checkout(),
-                shipping: $submission->shipping(),
-                binding: $submission->binding(),
-                token: $attempt->token(),
-                guestReference: $attempt->context()->guestReference(),
+            $presentation = $runtime->checkoutSessionCreator()->submit(
+                submission: $submission,
+                attemptStore: $runtime->browserAttemptStore(),
                 now: $acceptedAt,
-                initiatingUrl: $attempt->initiatingUrl(),
             );
 
             if ($htmlResponse) {
@@ -103,8 +98,8 @@ final class CheckoutEndpoint
                     if ($submission !== null && $httpFailure->requiresExistingAction()) {
                         $retryInput = $submission->retryInput();
                     } elseif ($submission === null && $attempt->boundAt() !== null) {
-                        // A retry can fail validation while the original Stripe Session is still payable.
-                        // For Hosted Direct, the form result store verifies the submitted choices against the first binding.
+                        // A conflict can leave the original Session payable.
+                        // The form result store verifies Hosted Direct choices against the first binding.
                         $retryInput = $attempt->acceptedInput() ?? $authorization->input();
                     }
 

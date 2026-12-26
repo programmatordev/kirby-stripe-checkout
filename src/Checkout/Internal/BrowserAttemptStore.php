@@ -15,7 +15,7 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use Throwable;
 
 /**
- * Native browser authorization with atomic first binding, independent of Order persistence.
+ * Native browser authorization, atomic first binding and tracking of saved Orders.
  *
  * @internal
  */
@@ -97,6 +97,45 @@ final class BrowserAttemptStore
     public static function retainedUntil(BrowserAttempt $attempt): int
     {
         return ($attempt->boundAt() ?? $attempt->issuedAt()) + self::RETENTION_SECONDS;
+    }
+
+    public function orderPersisted(AttemptToken $token, DateTimeImmutable $checkedAt): bool
+    {
+        return SessionWriteLock::run($this->session, function () use ($token, $checkedAt): bool {
+            $attempts = $this->current($checkedAt->getTimestamp());
+            return BrowserAttempt::fromArray($token, $attempts[$token->hash()] ?? null)->orderPersisted();
+        });
+    }
+
+    public function markOrderPersisted(AttemptToken $token, AttemptBinding $binding, DateTimeImmutable $now): void
+    {
+        SessionWriteLock::run($this->session, function () use ($token, $binding, $now): void {
+            $attempts = $this->current($now->getTimestamp());
+            $hash = $token->hash();
+            $attempt = BrowserAttempt::fromArray($token, $attempts[$hash] ?? null);
+            $binding->assertMatches(AttemptBinding::fromBrowserAttempt($attempt));
+
+            // Update only the winning action. Recovery must never restart its browser retention period.
+            $attempts[$hash]['orderPersisted'] = true;
+            $this->write($attempts);
+        });
+    }
+
+    /** @return iterable<BrowserAttempt> */
+    public function recoveryCandidates(BrowserAttempt $attempt, DateTimeImmutable $checkedAt): iterable
+    {
+        if ($attempt->boundAt() !== null) {
+            return [$attempt];
+        }
+
+        if ($attempt->context()->checkoutSource() === CheckoutSource::Direct) {
+            return [];
+        }
+
+        // Snapshot browser state under the lock and let the caller inspect Orders after release.
+        $attempts = SessionWriteLock::run($this->session, fn(): array => $this->current($checkedAt->getTimestamp()));
+
+        return $this->matchingCartAttempts($attempts, $attempt);
     }
 
     /** @return list<string> Accepted Order Page UUIDs bound to this exact Cart state. */
@@ -237,14 +276,7 @@ final class BrowserAttemptStore
                     throw new \LogicException('Binding a browser attempt requires accepted input.');
                 }
 
-                $cartWinner = $this->cartWinner(
-                    attempts: $attempts,
-                    currentToken: $token,
-                    context: $context,
-                    nonBlockingOrderPageUuids: $nonBlockingOrderPageUuids,
-                );
-
-                if ($cartWinner !== null) {
+                foreach ($this->matchingCartAttempts($attempts, $attempt, $nonBlockingOrderPageUuids) as $cartWinner) {
                     return $cartWinner->bind($binding, $acceptedInput, $checkedAt->getTimestamp());
                 }
 
@@ -258,24 +290,26 @@ final class BrowserAttemptStore
     }
 
     /**
-     * Returns the first accepted attempt for the exact Cart and presentation context.
-     * This runs under the native session lock so competing tabs cannot both become the winner.
+     * Recovery and the locked binding recheck must select the same Cart winner.
      *
      * @param array<string, array<string, mixed>> $attempts
      * @param list<string> $nonBlockingOrderPageUuids
+     * @return iterable<BrowserAttempt>
      */
-    private function cartWinner(
+    private function matchingCartAttempts(
         array $attempts,
-        AttemptToken $currentToken,
-        BrowserAttemptContext $context,
-        array $nonBlockingOrderPageUuids,
-    ): ?BrowserAttempt {
-        if ($context->checkoutSource() !== CheckoutSource::Cart) {
-            return null;
+        BrowserAttempt $attempt,
+        array $nonBlockingOrderPageUuids = [],
+    ): iterable {
+        $context = $attempt->context();
+
+        // An accepted token stays with its own Order even if the Cart has older, closed attempts.
+        if ($attempt->boundAt() !== null || $context->checkoutSource() !== CheckoutSource::Cart) {
+            return;
         }
 
         foreach ($attempts as $hash => $data) {
-            if (hash_equals($hash, $currentToken->hash())) {
+            if (($data['boundAt'] ?? null) === null) {
                 continue;
             }
 
@@ -286,35 +320,8 @@ final class BrowserAttemptStore
             }
 
             try {
-                $winnerContext = BrowserAttempt::boundContextFromArray($pageUuid, $data);
+                BrowserAttempt::boundContextFromArray($pageUuid, $data)->assertMatches($context);
             } catch (Throwable) {
-                continue;
-            }
-
-            if ($winnerContext->checkoutSource() !== CheckoutSource::Cart) {
-                continue;
-            }
-
-            if ($winnerContext->cartId() !== $context->cartId()) {
-                continue;
-            }
-
-            // An older revision can still be active in Stripe, so each immutable Cart state has its own winner.
-            if ($winnerContext->cartRevision() !== $context->cartRevision()) {
-                continue;
-            }
-
-            // Language and mode freeze customer-facing Session facts independently from Cart selections.
-            if ($winnerContext->languageCode() !== $context->languageCode()) {
-                continue;
-            }
-
-            if ($winnerContext->uiMode() !== $context->uiMode()) {
-                continue;
-            }
-
-            // Authentication preserves Cart selections but never transfers accepted checkout authority.
-            if ($winnerContext->matchesActor($context->userUuid(), $context->guestReference()) === false) {
                 continue;
             }
 
@@ -325,10 +332,8 @@ final class BrowserAttemptStore
                 throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
             }
 
-            return $winner;
+            yield $winner;
         }
-
-        return null;
     }
 
     /** @return array<string, array<string, mixed>> */

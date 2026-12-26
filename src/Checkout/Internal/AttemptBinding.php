@@ -24,18 +24,39 @@ use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
  */
 final readonly class AttemptBinding
 {
-    private string $fingerprint;
-
-    /** @param list<array<string, mixed>> $selection */
     private function __construct(
         private CheckoutSource $checkoutSource,
         private ?string $userUuid,
         private ?string $guestReference,
+        private ?string $cartRevision,
+        private string $fingerprint,
+    ) {}
+
+    public static function fromBrowserAttempt(BrowserAttempt $attempt): self
+    {
+        // Compare the Order against the fingerprint retained independently by the browser session.
+        // Recomputing it from today's catalogue would reject valid retries after a price change.
+        $context = $attempt->context();
+
+        return new self(
+            checkoutSource: $context->checkoutSource(),
+            userUuid: $context->userUuid(),
+            guestReference: $context->guestReference(),
+            cartRevision: $context->cartRevision(),
+            fingerprint: $attempt->bindingFingerprint() ?? throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT),
+        );
+    }
+
+    /** @param list<array<string, mixed>> $selection */
+    private static function fromSelection(
+        CheckoutSource $checkoutSource,
+        ?string $userUuid,
+        ?string $guestReference,
         string $contextFingerprint,
         ?string $cartId,
-        private ?string $cartRevision,
+        ?string $cartRevision,
         array $selection,
-    ) {
+    ): self {
         if (($userUuid === null) === ($guestReference === null)) {
             throw new InvalidArgumentException('An attempt requires exactly one actor.');
         }
@@ -59,7 +80,7 @@ final readonly class AttemptBinding
         // Ordered tuples avoid delimiter ambiguity and preserve direct-item order.
         // The caller supplies the fingerprint of fully resolved Checkout context;
         // these selection-only values cannot represent prices or navigation yet.
-        $this->fingerprint = hash('sha256', json_encode([
+        $fingerprint = hash('sha256', json_encode([
             $checkoutSource->value,
             $userUuid,
             $guestReference,
@@ -68,6 +89,14 @@ final readonly class AttemptBinding
             $cartRevision,
             $selection,
         ], JSON_THROW_ON_ERROR));
+
+        return new self(
+            checkoutSource: $checkoutSource,
+            userUuid: $userUuid,
+            guestReference: $guestReference,
+            cartRevision: $cartRevision,
+            fingerprint: $fingerprint,
+        );
     }
 
     public static function cart(
@@ -83,7 +112,7 @@ final readonly class AttemptBinding
         // Cart identity/revision identify selection state.
         // The separate request context fingerprint must still cover current commerce facts,
         // which can change without a cart mutation (for example, a merchant changing a price).
-        return new self(
+        return self::fromSelection(
             checkoutSource: CheckoutSource::Cart,
             userUuid: $userUuid,
             guestReference: $guestReference,
@@ -105,7 +134,7 @@ final readonly class AttemptBinding
             throw new CheckoutInputException(SelectionErrorCode::INVALID);
         }
 
-        return new self(
+        return self::fromSelection(
             checkoutSource: CheckoutSource::Direct,
             userUuid: $userUuid,
             guestReference: $guestReference,

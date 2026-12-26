@@ -148,14 +148,25 @@ final class OrderSerializer
         return hash('sha256', OrderData::json(self::normalize($data)));
     }
 
-    /** @param array<string, mixed> $data */
+    /** @param array<string, mixed> $data Order data with a Checkout attempt already validated by normalize(). */
     public static function context(array $data): OrderCreationContext
     {
-        $data = self::normalize($data);
+        /** @var array<string, mixed> $checkoutAttempt */
+        $checkoutAttempt = $data['checkoutAttempt'];
 
-        return self::contextFromData(
-            data: $data,
-            checkoutAttempt: OrderData::map($data['checkoutAttempt']),
+        return new OrderCreationContext(
+            uuid: OrderData::text($data['uuid']),
+            orderNumber: OrderData::text($data['orderNumber'], 80),
+            checkoutSource: CheckoutSource::from(OrderData::text($checkoutAttempt['source'])),
+            cartRevision: OrderData::nullableString($checkoutAttempt['cartRevision']),
+            userUuid: OrderData::nullableString($data['userUuid'] ?? null),
+            languageCode: OrderData::nullableString($data['languageCode'] ?? null),
+            uiMode: UiMode::from(OrderData::text($checkoutAttempt['uiMode'])),
+            currency: OrderData::text($data['currency']),
+            lineItems: array_map(
+                static fn(mixed $lineItem): OrderLineItemSnapshot => OrderLineItemSnapshot::fromArray(OrderData::map($lineItem)),
+                OrderData::list($data['initiatingLineItems']),
+            ),
         );
     }
 
@@ -221,17 +232,14 @@ final class OrderSerializer
                 }
             }
 
-            $checkoutAttempt = self::validateCheckoutAttempt($data);
+            $request = self::validateCheckoutAttempt($data);
             self::validateCheckoutSessionAssociation(
                 data: $data,
-                requestParameters: OrderData::map($checkoutAttempt['sessionRequest']),
+                request: $request,
                 checkoutStatus: $checkoutStatus,
             );
 
-            $context = self::contextFromData(
-                data: $data,
-                checkoutAttempt: $checkoutAttempt,
-            );
+            $context = self::context($data);
             $data['initiatingLineItems'] = array_map(static fn(OrderLineItemSnapshot $lineItem): array => $lineItem->toArray(), $context->lineItems());
 
             $subtotal = $registry->toMoney($registry->fromDecimal(OrderData::text($data['subtotal']), $currency));
@@ -520,33 +528,8 @@ final class OrderSerializer
         return $lines;
     }
 
-    /**
-     * @param array<string, mixed> $data
-     * @param array<string, mixed> $checkoutAttempt
-     */
-    private static function contextFromData(array $data, array $checkoutAttempt): OrderCreationContext
-    {
-        return new OrderCreationContext(
-            uuid: OrderData::text($data['uuid']),
-            orderNumber: OrderData::text($data['orderNumber'], 80),
-            checkoutSource: CheckoutSource::from(OrderData::text($checkoutAttempt['source'])),
-            cartRevision: OrderData::nullableString($checkoutAttempt['cartRevision']),
-            userUuid: OrderData::nullableString($data['userUuid'] ?? null),
-            languageCode: OrderData::nullableString($data['languageCode'] ?? null),
-            uiMode: UiMode::from(OrderData::text($checkoutAttempt['uiMode'])),
-            currency: OrderData::text($data['currency']),
-            lineItems: array_map(
-                static fn(mixed $lineItem): OrderLineItemSnapshot => OrderLineItemSnapshot::fromArray(OrderData::map($lineItem)),
-                OrderData::list($data['initiatingLineItems']),
-            ),
-        );
-    }
-
-    /**
-     * @param array<string, mixed> $data
-     * @return array<string, mixed>
-     */
-    private static function validateCheckoutAttempt(array $data): array
+    /** @param array<string, mixed> $data */
+    private static function validateCheckoutAttempt(array $data): SessionRequest
     {
         $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
 
@@ -651,16 +634,13 @@ final class OrderSerializer
             OrderData::text($checkoutAttempt['guestReference'], 128);
         }
 
-        return $checkoutAttempt;
+        return $request;
     }
 
-    /**
-     * @param array<string, mixed> $data
-     * @param array<string, mixed> $requestParameters
-     */
+    /** @param array<string, mixed> $data */
     private static function validateCheckoutSessionAssociation(
         array $data,
-        array $requestParameters,
+        SessionRequest $request,
         CheckoutStatus $checkoutStatus,
     ): void {
         $hasSession = in_array($checkoutStatus, [CheckoutStatus::Open, CheckoutStatus::Complete, CheckoutStatus::Expired], true);
@@ -675,10 +655,7 @@ final class OrderSerializer
             return;
         }
 
-        CheckoutSessionAssociation::fromOrderData(
-            data: $data,
-            request: new SessionRequest($requestParameters),
-        );
+        CheckoutSessionAssociation::fromOrderData($data, $request);
     }
 
     private static function validateProviderFailure(

@@ -11,7 +11,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 
 /**
- * An issued action and its first accepted purchase binding, separate from Order/provider facts.
+ * An issued action, its first accepted purchase binding and whether recovery requires a saved Order.
  *
  * @internal
  */
@@ -26,6 +26,7 @@ final readonly class BrowserAttempt
         private ?string $directFingerprint = null,
         private ?int $boundAt = null,
         private ?CheckoutSubmissionInput $acceptedInput = null,
+        private bool $orderPersisted = false,
     ) {}
 
     public function token(): AttemptToken
@@ -51,6 +52,16 @@ final readonly class BrowserAttempt
     public function boundAt(): ?int
     {
         return $this->boundAt;
+    }
+
+    public function orderPersisted(): bool
+    {
+        return $this->orderPersisted;
+    }
+
+    public function bindingFingerprint(): ?string
+    {
+        return $this->bindingFingerprint;
     }
 
     public function acceptedInput(): ?CheckoutSubmissionInput
@@ -105,6 +116,7 @@ final readonly class BrowserAttempt
             'bindingFingerprint' => $this->bindingFingerprint,
             'directFingerprint' => $this->directFingerprint,
             'boundAt' => $this->boundAt,
+            'orderPersisted' => $this->orderPersisted,
             'acceptedInput' => $this->acceptedInput?->toSessionData(),
         ];
     }
@@ -141,6 +153,7 @@ final readonly class BrowserAttempt
         $bindingFingerprint = $data['bindingFingerprint'];
         $directFingerprint = $data['directFingerprint'] ?? null;
         $boundAt = $data['boundAt'];
+        $orderPersisted = $data['orderPersisted'] ?? null;
         $acceptedInputData = $data['acceptedInput'];
         $context = BrowserAttemptContext::fromArray($data['context'] ?? null);
 
@@ -154,6 +167,11 @@ final readonly class BrowserAttempt
 
         // An incomplete binding record must not be interpreted as an unused form.
         if (($bindingFingerprint === null) !== ($boundAt === null)) {
+            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
+        }
+
+        // Defaulting a missing flag to false could allow a retry to rebuild a previously saved Stripe request.
+        if (is_bool($orderPersisted) === false || ($orderPersisted && $boundAt === null)) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
@@ -199,6 +217,7 @@ final readonly class BrowserAttempt
             directFingerprint: $directFingerprint,
             boundAt: $boundAt,
             acceptedInput: $acceptedInput,
+            orderPersisted: $orderPersisted,
         );
     }
 

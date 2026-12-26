@@ -424,7 +424,7 @@ return [
 
 The plugin merges identical selections before running the hooks. A validation exception stops pricing and prevents the Cart write. Each pricing hook receives the previous price. Preserve the source and currency. For Stripe pricing, return a `StripePriceReference` for the alternative Price and let Stripe supply the amount.
 
-Cart reads, edits and Checkout can repeat these hooks. Keep them free of side effects. Add a promotional gift in your Cart action after the original addition succeeds. See the [PHP Cart API](cart.md) for accepted unit prices and subtotals.
+Cart reads, edits and new Checkout submissions can repeat these hooks. Keep them free of side effects. [Recovering a saved Order](checkout.md) skips both purchase hooks, so a later stock or price change cannot block the original purchase. Add a promotional gift in your Cart action after the original addition succeeds. See the [PHP Cart API](cart.md) for accepted unit prices and subtotals.
 
 ## Current boundary
 

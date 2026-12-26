@@ -22,6 +22,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionParser;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\NewPurchase;
 use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
@@ -76,12 +77,14 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body);
         $acceptedAt = new DateTimeImmutable();
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
-        $lineItem = $submission->checkout()->items()[0];
+        $purchase = $submission->purchase();
+        $this->assertInstanceOf(NewPurchase::class, $purchase);
+        $lineItem = $purchase->checkoutContext->items()[0];
         $this->assertSame('sized-shirt', $lineItem->productReference());
         $this->assertSame(2, $lineItem->quantity());
         $this->assertSame(['001' => 'blue', '01' => 'large'], $lineItem->productRequest()->selectedOptions());
-        $this->assertSame('20.00', (string) $submission->checkout()->subtotal()->getAmount());
-        $this->assertSame('PT', $submission->shipping()->shippingCountry());
+        $this->assertSame('20.00', (string) $purchase->checkoutContext->subtotal()->getAmount());
+        $this->assertSame('PT', $purchase->shipping->shippingCountry());
         $this->assertSame($acceptedAt->getTimestamp(), $submission->attempt()->boundAt());
         $this->assertCount(1, $this->resolved);
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
@@ -97,7 +100,9 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         ]];
         $this->request($body);
         $duplicate = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt->modify('+1 minute'));
-        $this->assertSame($submission->binding()->fingerprint(), $duplicate->binding()->fingerprint());
+        $duplicatePurchase = $duplicate->purchase();
+        $this->assertInstanceOf(NewPurchase::class, $duplicatePurchase);
+        $this->assertSame($purchase->binding->fingerprint(), $duplicatePurchase->binding->fingerprint());
         $this->assertSame($acceptedAt->getTimestamp(), $duplicate->attempt()->boundAt());
     }
 
@@ -108,10 +113,12 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $store->mutate(static fn(CartSnapshot $current): CartSnapshot => $cart);
         $this->request($this->bootstrapData(CheckoutSource::Cart));
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
-        $this->assertSame(CheckoutSource::Cart, $submission->checkout()->checkoutSource());
-        $this->assertSame('revision', $submission->binding()->cartRevision());
-        $this->assertSame('PT', $submission->shipping()->shippingCountry());
-        $this->assertSame(3, $submission->checkout()->items()[0]->quantity());
+        $purchase = $submission->purchase();
+        $this->assertInstanceOf(NewPurchase::class, $purchase);
+        $this->assertSame(CheckoutSource::Cart, $purchase->checkoutContext->checkoutSource());
+        $this->assertSame('revision', $purchase->binding->cartRevision());
+        $this->assertSame('PT', $purchase->shipping->shippingCountry());
+        $this->assertSame(3, $purchase->checkoutContext->items()[0]->quantity());
         $this->assertCount(1, $this->resolved);
         $this->assertSame('revision', $store->read()->revision());
     }
@@ -139,7 +146,11 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
         $this->assertSame($first->attempt()->token()->value(), $second->attempt()->token()->value());
         $this->assertSame($first->retryInput()->attemptToken()->value(), $second->retryInput()->attemptToken()->value());
-        $this->assertSame($first->binding()->fingerprint(), $second->binding()->fingerprint());
+        $firstPurchase = $first->purchase();
+        $secondPurchase = $second->purchase();
+        $this->assertInstanceOf(NewPurchase::class, $firstPurchase);
+        $this->assertInstanceOf(NewPurchase::class, $secondPurchase);
+        $this->assertSame($firstPurchase->binding->fingerprint(), $secondPurchase->binding->fingerprint());
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
 
         /** @var array{attempts: array<string, array{boundAt: ?int}>} $state */
@@ -168,10 +179,12 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $acceptedAt = new DateTimeImmutable();
         // The fixture's shipping resolver throws if called; a physical line must still reach purchase binding.
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
-        $this->assertCount(1, $submission->checkout()->shippableItems());
-        $this->assertSame('physical', $submission->checkout()->shippableItems()[0]->productReference());
-        $this->assertSame(2, $submission->checkout()->shippableItems()[0]->quantity());
-        $this->assertSame('PT', $submission->shipping()->shippingCountry());
+        $purchase = $submission->purchase();
+        $this->assertInstanceOf(NewPurchase::class, $purchase);
+        $this->assertCount(1, $purchase->checkoutContext->shippableItems());
+        $this->assertSame('physical', $purchase->checkoutContext->shippableItems()[0]->productReference());
+        $this->assertSame(2, $purchase->checkoutContext->shippableItems()[0]->quantity());
+        $this->assertSame('PT', $purchase->shipping->shippingCountry());
         $this->assertSame($acceptedAt->getTimestamp(), $submission->attempt()->boundAt());
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
     }
@@ -229,12 +242,14 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             input: CheckoutSubmissionParser::parse($this->kirby),
             acceptedAt: new DateTimeImmutable(),
         );
-        $this->assertCount(1, $submission->checkout()->items());
-        $lineItem = $submission->checkout()->items()[0];
+        $purchase = $submission->purchase();
+        $this->assertInstanceOf(NewPurchase::class, $purchase);
+        $this->assertCount(1, $purchase->checkoutContext->items());
+        $lineItem = $purchase->checkoutContext->items()[0];
         $this->assertSame('shirt', $lineItem->productReference());
         $this->assertSame(3, $lineItem->quantity());
         $this->assertSame('8.00', (string) $lineItem->price()->getAmount());
-        $this->assertSame('24.00', (string) $submission->checkout()->subtotal()->getAmount());
+        $this->assertSame('24.00', (string) $purchase->checkoutContext->subtotal()->getAmount());
     }
 
     public function testDirectDuplicatesCannotBypassAQuantityLimit(): void
@@ -357,7 +372,9 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
         /** @var array{attempts: array<string, array{bindingFingerprint: string}>} $state */
         $state = $this->kirby->session()->data()->get(BrowserAttemptStore::KEY);
-        $this->assertSame($submission->binding()->fingerprint(), $state['attempts'][$submission->attempt()->token()->hash()]['bindingFingerprint']);
+        $purchase = $submission->purchase();
+        $this->assertInstanceOf(NewPurchase::class, $purchase);
+        $this->assertSame($purchase->binding->fingerprint(), $state['attempts'][$submission->attempt()->token()->hash()]['bindingFingerprint']);
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
     }
 
@@ -387,8 +404,10 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body);
         $acceptedAt = new DateTimeImmutable();
         $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
-        $this->assertSame(TaxBehavior::Inclusive, $submission->shipping()->taxBehavior());
-        $this->assertSame('txcd_92010001', $submission->shipping()->taxCode());
+        $purchase = $submission->purchase();
+        $this->assertInstanceOf(NewPurchase::class, $purchase);
+        $this->assertSame(TaxBehavior::Inclusive, $purchase->shipping->taxBehavior());
+        $this->assertSame('txcd_92010001', $purchase->shipping->taxCode());
         $this->kirby->impersonate('kirby', fn(): Page => $settingsPage->update([$settingName => $settingValue]));
         $this->request($body);
 
@@ -402,7 +421,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         /** @var array{attempts: array<string, array{bindingFingerprint: string, boundAt: int}>} $state */
         $state = $this->kirby->session()->data()->get(BrowserAttemptStore::KEY);
         $attempt = $state['attempts'][$submission->attempt()->token()->hash()];
-        $this->assertSame($submission->binding()->fingerprint(), $attempt['bindingFingerprint']);
+        $this->assertSame($purchase->binding->fingerprint(), $attempt['bindingFingerprint']);
         $this->assertSame($acceptedAt->getTimestamp(), $attempt['boundAt']);
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
     }

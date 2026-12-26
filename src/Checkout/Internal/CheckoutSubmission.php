@@ -4,22 +4,17 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
-use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
-
 /**
- * One authorized browser action with the matching facts to pass to the Session creator.
+ * The accepted browser action and either its saved Order or the facts needed to create one.
  *
  * @internal
  */
 final readonly class CheckoutSubmission
 {
     public function __construct(
-        private CheckoutSubmissionInput $acceptedInput,
+        private CheckoutSubmissionInput $input,
         private BrowserAttempt $attempt,
-        private CheckoutContext $checkout,
-        private ShippingContext $shipping,
-        private AttemptBinding $binding,
+        private NewPurchase|SavedPurchase $purchase,
     ) {}
 
     public function attempt(): BrowserAttempt
@@ -27,24 +22,15 @@ final readonly class CheckoutSubmission
         return $this->attempt;
     }
 
-    public function checkout(): CheckoutContext
+    public function purchase(): NewPurchase|SavedPurchase
     {
-        return $this->checkout;
-    }
-
-    public function shipping(): ShippingContext
-    {
-        return $this->shipping;
-    }
-
-    public function binding(): AttemptBinding
-    {
-        return $this->binding;
+        return $this->purchase;
     }
 
     /** Exact normalized form input for retrying this already accepted action. */
     public function retryInput(): CheckoutSubmissionInput
     {
-        return $this->acceptedInput;
+        // A competing Cart tab may have won with a different token.
+        return $this->attempt->acceptedInput() ?? $this->input;
     }
 }

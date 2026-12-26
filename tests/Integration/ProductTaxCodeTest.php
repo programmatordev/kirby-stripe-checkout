@@ -57,7 +57,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
             taxCode: new TaxCode('txcd_unknown', providerName: 'Unknown', confirmed: true),
         );
         $token = AttemptToken::generate();
-        $checkout = new CheckoutContext(
+        $checkoutContext = new CheckoutContext(
             items: [new CheckoutLineItem(PurchaseItem::select($product, $request))],
             checkoutSource: CheckoutSource::Direct,
             userUuid: null,
@@ -68,7 +68,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
 
         try {
             (new RuntimeFactory($this->kirby))->checkoutSessionCreator()->create(
-                checkout: $checkout,
+                checkoutContext: $checkoutContext,
                 shipping: new ShippingContext(null),
                 binding: AttemptBinding::direct(
                     items: [$request],

@@ -39,7 +39,7 @@ Submission fields are `csrf`, `source`, `attemptToken`, and, for Cart, `revision
 
 Calling `checkout()` in multiple tabs can issue different action tokens for the same unchanged Cart. The first accepted submission claims that Cart UUID and revision for the current browser actor, language and Checkout UI mode. Later submissions for that exact Checkout context reuse the same Order and Stripe Checkout Session instead of creating competing purchases. A Cart change or language change starts an independent Checkout context and may create another Order and Session; the plugin does not expire an earlier open Session because the customer may still be using it. An expired Session or a definitive Session-creation failure allows a replacement Order for the same context.
 
-After a hosted form failure that must reuse an existing attempt, Direct submission data additionally contains the exact normalized `items` and optional `shippingCountry` to render unchanged. If a purchase check blocks a form retry, the form keeps the original action and accepted input even when the first submission requested JSON. An initial validation failure still receives a fresh action.
+After a hosted form failure that must reuse an existing attempt, Direct submission data additionally contains the exact normalized `items` and optional `shippingCountry` to render unchanged. If a store currency change blocks recovery, the form keeps the original action because the existing Session may still be payable. An initial validation failure still receives a fresh action.
 
 Use `$product->reference()` for every Direct item. The built-in resolver returns a Kirby Page UUID such as `page://abc123`. A custom resolver can return a stable identifier such as an ERP SKU and must accept that identifier on subsequent lookups. Page paths and other aliases still work for catalogue lookup and Cart additions, but submitting an alias to Direct Checkout returns `selection.invalid`.
 
@@ -250,7 +250,11 @@ or:
 {"ok":true,"data":{"uiMode":"embedded","clientSecret":"..."}}
 ```
 
-A newly created Session returns `201`. A duplicate or successful recovery of the same saved attempt returns `200`; it creates no additional Order and does not run request customization again. Presentation is available only to the initiating browser with matching actor, language, cart and purchase context. Responses exclude Order identity and saved provider request data.
+A newly created Session returns `201`. A successful recovery returns `200` and uses the same Order. Presentation is available only to the initiating browser with matching actor, language, Cart and purchase context. Responses exclude Order identity and saved provider request data.
+
+Once the Order and its Stripe request are saved, an unchanged submission uses those saved facts even if the price, stock or product listing changes. Recovery skips product resolution, purchase hooks, Stripe Price lookups, shipping quotes and request customization. The plugin retrieves an open Session or retries eligible creation with the original request and idempotency key. Before an Order exists, a repeated submission still goes through purchase checks.
+
+If the plugin cannot read a previously saved Order, it returns `persistence.order_unavailable` and keeps the original action. Once the Order is available again, the same submission can resume within the original retry window.
 
 Failures contain `ok: false` and `error.code`, translated `error.message` and independent `error.retryable`. Never treat an error response as a payment result.
 

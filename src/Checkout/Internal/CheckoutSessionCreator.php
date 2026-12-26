@@ -17,13 +17,14 @@ use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\LifecycleNotification;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
+use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutSessionAssociation;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSerializer;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailure;
@@ -46,27 +47,67 @@ final class CheckoutSessionCreator
         private readonly CheckoutSessionFactory $sessionFactory = new CheckoutSessionFactory(),
     ) {}
 
+    public function submit(
+        CheckoutSubmission $submission,
+        BrowserAttemptStore $attemptStore,
+        DateTimeImmutable $now,
+    ): CheckoutSessionPresentation {
+        $attempt = $submission->attempt();
+        $purchase = $submission->purchase();
+
+        // Binding can reveal that another request saved the Order during product resolution.
+        // Recover it before a shipping or numbering failure can give the form a fresh token.
+        if ($purchase instanceof NewPurchase && $attempt->orderPersisted()) {
+            $data = $this->orderPageStore->orderData(OrderData::pageUuid($attempt->token()->orderUuid()))
+                ?? throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
+            $purchase = new SavedPurchase($data);
+        }
+
+        if ($purchase instanceof SavedPurchase) {
+            return $this->reuse(
+                purchase: $purchase,
+                context: $attempt->context(),
+                binding: AttemptBinding::fromBrowserAttempt($attempt),
+                token: $attempt->token(),
+                attemptStore: $attempt->orderPersisted() ? null : $attemptStore,
+                now: $now,
+            );
+        }
+
+        return $this->create(
+            checkoutContext: $purchase->checkoutContext,
+            shipping: $purchase->shipping,
+            binding: $purchase->binding,
+            token: $attempt->token(),
+            guestReference: $attempt->context()->guestReference(),
+            now: $now,
+            initiatingUrl: $attempt->initiatingUrl(),
+            attemptStore: $attemptStore,
+        );
+    }
+
     public function create(
-        CheckoutContext $checkout,
+        CheckoutContext $checkoutContext,
         ShippingContext $shipping,
         AttemptBinding $binding,
         AttemptToken $token,
         ?string $guestReference,
         DateTimeImmutable $now,
         ?string $initiatingUrl = null,
+        ?BrowserAttemptStore $attemptStore = null,
     ): CheckoutSessionPresentation {
-        $binding->assertCompatibleCheckout($checkout, $guestReference);
-        $page = $this->orderPageStore->order(OrderData::pageUuid($token->orderUuid()));
+        $binding->assertCompatibleCheckout($checkoutContext, $guestReference);
+        $data = $this->orderPageStore->orderData(OrderData::pageUuid($token->orderUuid()));
 
-        // This lookup only avoids unnecessary preparation.
-        // Reuse still verifies the full token and binding; the locked lookup below decides creation.
-        if ($page !== null) {
+        // Another request may have saved the Order while this submission was resolving products.
+        // This lookup avoids repeating preparation. The locked recheck still decides creation.
+        if ($data !== null) {
             return $this->reuse(
-                page: $page,
-                checkout: $checkout,
+                purchase: new SavedPurchase($data),
+                context: $checkoutContext,
                 binding: $binding,
                 token: $token,
-                guestReference: $guestReference,
+                attemptStore: $attemptStore,
                 now: $now,
             );
         }
@@ -76,7 +117,7 @@ final class CheckoutSessionCreator
         // Concurrent first submissions may both prepare; this is not an exactly-once boundary for preparation callbacks.
         $preparation = $this->preparationFactory->create(
             uuid: $token->orderUuid(),
-            checkout: $checkout,
+            checkout: $checkoutContext,
             shipping: $shipping,
             cartRevision: $binding->cartRevision(),
         );
@@ -97,10 +138,16 @@ final class CheckoutSessionCreator
             $now,
             $initiatingUrl,
             $preparation,
+            $attemptStore,
             &$requestContext,
             &$sessionRequest,
             &$checkoutAttempt,
         ): CheckoutAttempt {
+            // A concurrent request may have saved the Order since authorization, even if it is now unreadable.
+            if ($attemptStore?->orderPersisted($token, $now)) {
+                throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
+            }
+
             $requestContext = $this->requestContextFactory->create(
                 order: $order,
                 configuration: $this->configuration,
@@ -136,14 +183,17 @@ final class CheckoutSessionCreator
 
         if ($requestContext === null || $sessionRequest === null || $checkoutAttempt === null) {
             return $this->reuse(
-                page: $page,
-                checkout: $checkout,
+                purchase: new SavedPurchase($this->orderPageStore->data($page)),
+                context: $checkoutContext,
                 binding: $binding,
                 token: $token,
-                guestReference: $guestReference,
+                attemptStore: $attemptStore,
                 now: $now,
             );
         }
+
+        // A lost response must never let a later submission rebuild the request under the same key.
+        $attemptStore?->markOrderPersisted($token, $binding, $now);
 
         return $this->createSession(
             requestContext: $requestContext,
@@ -155,66 +205,53 @@ final class CheckoutSessionCreator
     }
 
     private function reuse(
-        OrderPage $page,
-        CheckoutContext $checkout,
+        SavedPurchase $purchase,
+        CheckoutContext|BrowserAttemptContext $context,
         AttemptBinding $binding,
         AttemptToken $token,
-        ?string $guestReference,
+        ?BrowserAttemptStore $attemptStore,
         DateTimeImmutable $now,
     ): CheckoutSessionPresentation {
-        $data = $this->orderPageStore->data($page);
-        $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
-        $persistedOrder = OrderSerializer::context($data);
-        $sessionRequest = new SessionRequest(OrderData::map($checkoutAttempt['sessionRequest']));
-        $requestContext = $this->contextFromAttempt(
-            order: $persistedOrder,
-            checkoutAttempt: $checkoutAttempt,
-            sessionRequest: $sessionRequest,
-            data: $data,
-        );
-
         $this->assertSameAttempt(
-            persistedOrder: $persistedOrder,
-            checkout: $checkout,
-            checkoutAttempt: $checkoutAttempt,
+            purchase: $purchase,
+            context: $context,
             binding: $binding,
             token: $token,
-            guestReference: $guestReference,
         );
 
-        $status = CheckoutStatus::from(OrderData::text($data['checkoutStatus']));
+        // Creation may have stopped between saving the Order and updating the browser attempt.
+        $attemptStore?->markOrderPersisted($token, $binding, $now);
 
-        if ($status === CheckoutStatus::Open) {
+        if ($purchase->openSessionAssociation !== null) {
             // Presentation credentials are intentionally not order content.
             // Retrieve the Session again to return a current URL/client secret.
             return $this->retrievePresentation(
-                page: $page,
-                requestContext: $requestContext,
-                sessionRequest: $sessionRequest,
+                persistedAssociation: $purchase->openSessionAssociation,
+                requestContext: $purchase->requestContext,
+                sessionRequest: $purchase->sessionRequest,
             );
         }
 
-        if (in_array($status, [CheckoutStatus::Creating, CheckoutStatus::CreationUncertain], true) === false) {
+        if (in_array($purchase->checkoutStatus, [CheckoutStatus::Creating, CheckoutStatus::CreationUncertain], true) === false) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
         }
 
-        $providerFailure = $checkoutAttempt['providerFailure'];
-
-        if ($providerFailure !== null) {
-            $providerFailure = OrderData::map($providerFailure);
-
-            if (OrderData::boolean($providerFailure['retryable'] ?? null) === false) {
-                throw $this->persistedFailureException($providerFailure);
-            }
+        if ($purchase->nonRetryableFailure !== null) {
+            throw new CheckoutSessionException(
+                errorCode: CheckoutErrorCode::forSessionFailure($purchase->nonRetryableFailure),
+                retryable: false,
+            );
         }
 
-        if ($now >= OrderData::date($checkoutAttempt['retryUntil'])) {
-            // The deadline closes mutation retries, not the provider outcome.
-            // Preserve unresolved creation so retention cannot delete an unconfirmed Session or payment.
+        if ($now >= $purchase->retryUntil) {
+            // A webhook or another retry may have associated the Session since the first read.
+            // Look up the UUID again because Kirby caches content on the original Page instance.
+            $data = $this->orderPageStore->orderData($purchase->requestContext->order()->pageUuid())
+                ?? throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
             $presentation = $this->presentationFromConcurrentAssociation(
-                page: $page,
-                requestContext: $requestContext,
-                sessionRequest: $sessionRequest,
+                data: $data,
+                requestContext: $purchase->requestContext,
+                sessionRequest: $purchase->sessionRequest,
             );
 
             if ($presentation !== null) {
@@ -227,28 +264,26 @@ final class CheckoutSessionCreator
         // This is recovery in a later PHP request after stripe-php has already exhausted its own retries.
         // Reusing the saved request and key is what prevents the recovery call from creating a second Session.
         return $this->createSession(
-            requestContext: $requestContext,
-            sessionRequest: $sessionRequest,
-            idempotencyKey: OrderData::text($checkoutAttempt['idempotencyKey'], 255),
+            requestContext: $purchase->requestContext,
+            sessionRequest: $purchase->sessionRequest,
+            idempotencyKey: $purchase->idempotencyKey,
             reused: true,
             now: $now,
         );
     }
 
-    /** @param array<string, mixed> $checkoutAttempt */
     private function assertSameAttempt(
-        OrderCreationContext $persistedOrder,
-        CheckoutContext $checkout,
-        array $checkoutAttempt,
+        SavedPurchase $purchase,
+        CheckoutContext|BrowserAttemptContext $context,
         AttemptBinding $binding,
         AttemptToken $token,
-        ?string $guestReference,
     ): void {
-        $binding->assertCompatibleOrder($persistedOrder, $guestReference);
-        $binding->assertMatchesFingerprint(OrderData::text($checkoutAttempt['bindingFingerprint']));
+        $persistedOrder = $purchase->requestContext->order();
+        $binding->assertCompatibleOrder($persistedOrder, $purchase->guestReference);
+        $binding->assertMatchesFingerprint($purchase->bindingFingerprint);
 
         // The embedded UUID locates a candidate Page; the nonce-bearing full token hash proves that candidate belongs to this exact attempt.
-        if (hash_equals(OrderData::text($checkoutAttempt['tokenHash']), $token->hash()) === false) {
+        if (hash_equals($purchase->tokenHash, $token->hash()) === false) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
@@ -256,59 +291,31 @@ final class CheckoutSessionCreator
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        if ($persistedOrder->currency() !== $checkout->currency()->getCurrencyCode()) {
+        $currency = $context instanceof CheckoutContext
+            ? $context->currency()->getCurrencyCode()
+            : $this->configuration->settings()->currency();
+
+        if ($persistedOrder->currency() !== $currency) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        if ($persistedOrder->uiMode() !== $checkout->uiMode()) {
+        if ($persistedOrder->uiMode() !== $context->uiMode() || $persistedOrder->languageCode() !== $context->languageCode()) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
         // A runtime upgrade must not retry the saved request under different API semantics.
-        if ($checkoutAttempt['stripeApiVersion'] !== $this->stripeApiVersion) {
+        if ($purchase->stripeApiVersion !== $this->stripeApiVersion) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        if ($checkoutAttempt['credentialMode'] !== $this->configuration->stripe()->secretKeyMode()->value) {
+        if ($purchase->credentialMode !== $this->configuration->stripe()->secretKeyMode()) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
         // Matching test/live mode does not prove that the current credential belongs to the original attempt.
-        if (hash_equals(
-            OrderData::text($checkoutAttempt['credentialFingerprint']),
-            $this->credentialFingerprint($persistedOrder),
-        ) === false) {
+        if (hash_equals($purchase->credentialFingerprint, $this->credentialFingerprint($persistedOrder)) === false) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
-
-        if ($checkoutAttempt['operation'] !== CheckoutAttempt::OPERATION) {
-            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
-        }
-    }
-
-    /**
-     * Rebuilds the context from saved evidence so retries never re-run mutable configuration or request customization with an existing idempotency key.
-     *
-     * @param array<string, mixed> $checkoutAttempt
-     * @param array<string, mixed> $data
-     */
-    private function contextFromAttempt(
-        OrderCreationContext $order,
-        array $checkoutAttempt,
-        SessionRequest $sessionRequest,
-        array $data,
-    ): SessionRequestContext {
-        $parameters = $sessionRequest->parameters();
-
-        return new SessionRequestContext(
-            order: $order,
-            locale: OrderData::text($parameters['locale'] ?? null, 80),
-            expiresAt: OrderData::date($data['checkoutExpiresAt']),
-            initiatingUrl: OrderData::text($checkoutAttempt['initiatingUrl'], 2048),
-            successDestination: OrderData::text($checkoutAttempt['successUrl'], 2048),
-            cancelDestination: OrderData::text($checkoutAttempt['cancelUrl'], 2048),
-            returnDestination: OrderData::text($checkoutAttempt['returnUrl'], 2048),
-        );
     }
 
     private function createSession(
@@ -332,7 +339,7 @@ final class CheckoutSessionCreator
                 now: $now,
             );
             $presentation = $this->presentationFromConcurrentAssociation(
-                page: $page,
+                data: $this->orderPageStore->data($page),
                 requestContext: $requestContext,
                 sessionRequest: $sessionRequest,
             );
@@ -363,7 +370,7 @@ final class CheckoutSessionCreator
                 now: $now,
             );
             $presentation = $this->presentationFromConcurrentAssociation(
-                page: $page,
+                data: $this->orderPageStore->data($page),
                 requestContext: $requestContext,
                 sessionRequest: $sessionRequest,
             );
@@ -431,26 +438,14 @@ final class CheckoutSessionCreator
     }
 
     private function retrievePresentation(
-        OrderPage $page,
+        CheckoutSessionAssociation $persistedAssociation,
         SessionRequestContext $requestContext,
         SessionRequest $sessionRequest,
     ): CheckoutSessionPresentation {
-        $data = $this->orderPageStore->data($page);
-        $sessionId = OrderData::string($data['stripeCheckoutSessionId'] ?? null);
-
         try {
-            $sessionRecord = $this->sessionGateway->retrieve(sessionId: $sessionId);
+            $sessionRecord = $this->sessionGateway->retrieve(sessionId: $persistedAssociation->sessionId());
         } catch (CheckoutSessionGatewayException $error) {
             throw $this->sessionException($error);
-        }
-
-        try {
-            $persistedAssociation = CheckoutSessionAssociation::fromOrderData($data, $sessionRequest);
-        } catch (OrderDataException $error) {
-            throw new CheckoutSessionException(
-                errorCode: CheckoutErrorCode::SESSION_INCOMPATIBLE,
-                previous: $error,
-            );
         }
 
         // Stripe can close the Session before its webhook reaches the local Order.
@@ -599,17 +594,26 @@ final class CheckoutSessionCreator
         return $data;
     }
 
-    /** Returns the presentation established by a concurrent successful observer. */
+    /** @param array<string, mixed> $data Fresh Order data after a failed or expired creation attempt. */
     private function presentationFromConcurrentAssociation(
-        OrderPage $page,
+        array $data,
         SessionRequestContext $requestContext,
         SessionRequest $sessionRequest,
     ): ?CheckoutSessionPresentation {
-        $status = CheckoutStatus::from(OrderData::text($this->orderPageStore->data($page)['checkoutStatus']));
+        $status = CheckoutStatus::from(OrderData::string($data['checkoutStatus']));
 
         if ($status === CheckoutStatus::Open) {
+            try {
+                $persistedAssociation = CheckoutSessionAssociation::fromOrderData($data, $sessionRequest);
+            } catch (OrderDataException $error) {
+                throw new CheckoutSessionException(
+                    errorCode: CheckoutErrorCode::SESSION_INCOMPATIBLE,
+                    previous: $error,
+                );
+            }
+
             return $this->retrievePresentation(
-                page: $page,
+                persistedAssociation: $persistedAssociation,
                 requestContext: $requestContext,
                 sessionRequest: $sessionRequest,
             );
@@ -628,17 +632,6 @@ final class CheckoutSessionCreator
             errorCode: CheckoutErrorCode::forSessionFailure($error->failure()->type()),
             retryable: $error->failure()->isRetryable(),
             previous: $error,
-        );
-    }
-
-    /** @param array<string, mixed> $providerFailure */
-    private function persistedFailureException(array $providerFailure): CheckoutSessionException
-    {
-        $type = CheckoutSessionFailureType::from(OrderData::text($providerFailure['type'] ?? null));
-
-        return new CheckoutSessionException(
-            errorCode: CheckoutErrorCode::forSessionFailure($type),
-            retryable: false,
         );
     }
 
