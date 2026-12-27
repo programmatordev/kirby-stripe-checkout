@@ -174,7 +174,6 @@ snippet('layout', ['title' => $name, 'cart' => $cart], slots: true);
                     'product' => $product,
                     'options' => $options,
                     'mixedShipping' => $mayRequireShipping && in_array(false, $shippingRequirements, true),
-                    'requiresShipping' => $requiresShipping === true,
                     'shippingCountryOptions' => $shippingCountryOptions,
                 ]) ?>
             <?php elseif ($product !== null): ?>

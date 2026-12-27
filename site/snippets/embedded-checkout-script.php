@@ -10,8 +10,8 @@
         const checkoutError = checkoutForm.querySelector('[data-checkout-error]');
         const checkoutFieldset = checkoutForm.querySelector('fieldset');
 
-        const showError = async error => {
-            await showCheckoutError(checkoutForm, error);
+        const showError = error => {
+            showCheckoutError(checkoutForm, error);
             checkoutMount.hidden = true;
             checkoutMount.removeAttribute('aria-busy');
             // A failed automatic resume must reveal the form because reloading loses the one-time result.
@@ -26,7 +26,7 @@
             try {
                 responsePayload = await submitCheckoutForm(checkoutForm);
             } catch (error) {
-                await showError();
+                showError();
 
                 throw error;
             }
@@ -39,7 +39,7 @@
                 return responsePayload.data.clientSecret;
             }
 
-            await showError(responsePayload.error);
+            showError(responsePayload.error);
             throw new Error('Embedded Checkout could not be initialized.');
         };
 
@@ -67,7 +67,7 @@
                 checkoutForm.removeAttribute('aria-busy');
             } catch {
                 if (checkoutError.hidden) {
-                    await showError({ message: 'Embedded Checkout is unavailable. Try again on this page.' });
+                    showError({ message: 'Embedded Checkout is unavailable. Try again on this page.' });
                 }
             }
         };

@@ -32,9 +32,9 @@
                 return;
             }
 
-            await showCheckoutError(checkoutForm, responsePayload.error);
+            showCheckoutError(checkoutForm, responsePayload.error);
         } catch {
-            await showCheckoutError(checkoutForm);
+            showCheckoutError(checkoutForm);
         }
 
         checkoutFieldset.disabled = false;

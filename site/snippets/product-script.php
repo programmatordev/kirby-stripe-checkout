@@ -44,7 +44,12 @@
             const shippingField = product.querySelector('[data-direct-shipping]');
 
             if (shippingField) {
-                updateDirectShippingField(shippingField, Boolean(variant?.requiresShipping));
+                const shippingSelect = shippingField.querySelector('select');
+                const requiresShipping = variant?.requiresShipping === true;
+
+                shippingField.hidden = !requiresShipping;
+                shippingSelect.disabled = !requiresShipping;
+                shippingSelect.required = requiresShipping;
             }
         };
 

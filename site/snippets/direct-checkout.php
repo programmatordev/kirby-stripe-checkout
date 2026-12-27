@@ -9,7 +9,6 @@ use ProgrammatorDev\StripeCheckout\Product\ProductOption;
 /** @var Product|null $product */
 /** @var list<ProductOption> $options */
 /** @var bool $mixedShipping */
-/** @var bool $requiresShipping */
 /** @var array<string, string> $shippingCountryOptions */
 
 $checkoutError = $checkoutBootstrap->error();
@@ -22,11 +21,6 @@ if (!$retainsAcceptedSubmission && $product === null) {
 }
 
 $embeddedCheckout = $checkoutBootstrap->uiMode() === UiMode::Embedded;
-
-// Without JavaScript the country picker cannot follow variant changes.
-// Keep it optional for mixed products and let Checkout enforce the submitted variant's shipping requirement.
-$showShippingCountry = $shippingCountryOptions !== [];
-$requireShippingCountry = $showShippingCountry && !$mixedShipping;
 ?>
 <section class="direct-checkout" aria-labelledby="direct-checkout-title">
     <h2 id="direct-checkout-title">Direct Checkout</h2>
@@ -47,9 +41,7 @@ $requireShippingCountry = $showShippingCountry && !$mixedShipping;
     >
         <p class="notice error" data-checkout-error role="alert" tabindex="-1" <?= $checkoutError === null ? 'hidden' : '' ?>><?= $checkoutError === null ? '' : esc($checkoutError->message()) ?></p>
         <fieldset <?= $embeddedCheckout ? 'disabled' : '' ?>>
-            <div hidden <?= $retainsAcceptedSubmission ? '' : 'data-direct-checkout-submission-fields' ?>>
-                <?php snippet('stripe-checkout/submission-fields', ['checkoutBootstrap' => $checkoutBootstrap]) ?>
-            </div>
+            <?php snippet('stripe-checkout/submission-fields', ['checkoutBootstrap' => $checkoutBootstrap]) ?>
             <?php if ($retainsAcceptedSubmission): ?>
                 <p class="checkout-note">This action keeps the product selection accepted by the previous Checkout attempt.</p>
             <?php else: ?>
@@ -71,18 +63,21 @@ $requireShippingCountry = $showShippingCountry && !$mixedShipping;
                 <?php endif ?>
                 <div class="direct-checkout-inputs">
                     <label>Quantity <input type="number" name="items[0][quantity]" min="1" step="1" value="1" required></label>
-                    <label data-direct-shipping="<?= $requiresShipping ? 'true' : 'false' ?>" <?= $showShippingCountry ? '' : 'hidden' ?>>
-                        Shipping country
-                        <?php if ($mixedShipping): ?>
-                            <noscript>(only for products that need shipping)</noscript>
-                        <?php endif ?>
-                        <select name="shippingCountry" <?= $requireShippingCountry ? 'required' : '' ?> <?= $showShippingCountry ? '' : 'disabled' ?>>
-                            <option value="">Choose a country</option>
-                            <?php foreach ($shippingCountryOptions as $country => $name): ?>
-                                <option value="<?= esc($country, 'attr') ?>"><?= esc($name) ?></option>
-                            <?php endforeach ?>
-                        </select>
-                    </label>
+                    <?php if ($shippingCountryOptions !== []): ?>
+                        <label data-direct-shipping>
+                            Shipping country
+                            <?php if ($mixedShipping): ?>
+                                <noscript>(only for products that need shipping)</noscript>
+                            <?php endif ?>
+                            <?php // Without JavaScript, requiring a country here would block digital variants. ?>
+                            <select name="shippingCountry" <?= $mixedShipping ? '' : 'required' ?>>
+                                <option value="">Choose a country</option>
+                                <?php foreach ($shippingCountryOptions as $country => $name): ?>
+                                    <option value="<?= esc($country, 'attr') ?>"><?= esc($name) ?></option>
+                                <?php endforeach ?>
+                            </select>
+                        </label>
+                    <?php endif ?>
                 </div>
             <?php endif ?>
             <?php if ($embeddedCheckout): ?>

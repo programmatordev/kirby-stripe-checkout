@@ -65,7 +65,7 @@
                     checkoutFieldset.replaceChildren(...freshFields.childNodes);
                     checkoutFieldset.form.querySelector('[data-checkout-error]').hidden = true;
                 } else {
-                    await showCheckoutError(checkoutFieldset.form, { message: 'Your cart changed. Review the cart to continue.' });
+                    showCheckoutError(checkoutFieldset.form, { message: 'Your cart changed. Review the cart to continue.' });
                 }
             }
 

@@ -22,18 +22,24 @@ final class StorefrontShippingTest extends KirbyTestCase
     public function testDirectCheckoutRequestsACountryOnlyWhenShippingIsRequired(
         bool $defaultRequiresShipping,
         string $requiresShipping,
-        bool $expected,
+        bool $expectsShippingCountry,
     ): void {
         $productPage = $this->productPage($defaultRequiresShipping, $requiresShipping);
         $dom = new Dom($productPage->render());
-        $select = $dom->query('//select[@name="shippingCountry"]')->item(0);
-        $this->assertInstanceOf(DOMElement::class, $select);
-        $this->assertSame($expected, $select->hasAttribute('required'));
-        $this->assertSame(!$expected, $select->hasAttribute('disabled'));
+        $form = $dom->query('//form[.//input[@name="source" and @value="direct"]]')->item(0);
+        $this->assertInstanceOf(DOMElement::class, $form);
+        $select = $dom->query('.//select[@name="shippingCountry"]', $form)->item(0);
 
-        if ($expected) {
-            $this->assertCount(1, $dom->query('option[@value="PT"]', $select));
+        if (!$expectsShippingCountry) {
+            $this->assertNull($select);
+
+            return;
         }
+
+        $this->assertInstanceOf(DOMElement::class, $select);
+        $this->assertTrue($select->hasAttribute('required'));
+        $this->assertFalse($select->hasAttribute('disabled'));
+        $this->assertCount(1, $dom->query('option[@value="PT"]', $select));
     }
 
     /** @return iterable<string, array{bool, string, bool}> */
