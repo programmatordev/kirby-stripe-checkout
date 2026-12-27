@@ -301,7 +301,7 @@ Failures contain `ok: false` and `error.code`, translated `error.message` and in
 | HTTP status | Meaning |
 | --- | --- |
 | `400` | Malformed body, unknown field or invalid selection. Correct the input. |
-| `403` | Invalid CSRF or Origin/Referer context. Refresh the store page. |
+| `403` | Invalid CSRF or Origin/Referer context. Return to the store and review the purchase. |
 | `405` / `406` | Unsupported method or requested response representation. |
 | `415` | Unsupported request media type. Send JSON with `application/json`. |
 | `409` | Stale or closed action, changed purchase/configuration, unavailable product, shipping input that needs review, or expired uncertain retry. |
@@ -339,7 +339,9 @@ Hosted forms are supported only in hosted Checkout mode. Embedded Checkout remai
 
 Bootstrap uses ordinary Kirby sessions and Kirby's CSRF token. It does not replace or extend the configured native session lifetime or timeout. Preserve the browser's session cookie when submitting.
 
-A fresh bootstrap issues a new action. A Hosted error or an Embedded return can restore an existing action. Keep the same issued action for duplicate submissions or retries. The plugin checks the token against browser state, including the actor, source, UI mode, language and, for Cart, saved identity and revision. A login, logout or changed context makes the old action unusable.
+A fresh bootstrap issues a new action. A Hosted error or an Embedded return can restore an existing action. Keep the same issued action for duplicate submissions or retries. The plugin checks the token against browser state, including the actor, source, UI mode, language and, for Cart, saved identity and revision.
+
+If a shopper signs in, signs out or switches accounts in another tab, Checkout rejects the old form even if the Cart hasn't changed. The Cart stays in the browser session. Returning to the store gives the shopper a fresh form. Display the error without automatically resubmitting the purchase or refreshing the POST response.
 
 Switching language allows a new bootstrap and independent Checkout in that language while preserving the Cart and its revision. Reusing an existing action retains its original language and navigation context.
 

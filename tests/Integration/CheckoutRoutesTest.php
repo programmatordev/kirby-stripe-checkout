@@ -479,6 +479,71 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
     }
 
+    #[DataProvider('cartAuthenticationChanges')]
+    public function testAuthenticationChangeRejectsTheOldCheckoutButPreservesTheCart(
+        UiMode $uiMode,
+        ?string $initialEmail,
+        ?string $nextEmail,
+    ): void {
+        $this->restart($uiMode);
+
+        if ($initialEmail !== null) {
+            $this->createCustomer($initialEmail)->loginPasswordless();
+        }
+
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $stripeCheckout->cart()?->add('product', 2);
+        $originalSubmissionData = $stripeCheckout->checkout()->submissionData();
+        $this->assertArrayHasKey('revision', $originalSubmissionData);
+        $this->assertSame(201, $this->sendForm($originalSubmissionData, 'application/json')->code());
+
+        if ($nextEmail === null) {
+            $this->kirby->auth()->logout();
+            $expectedUserUuid = null;
+            $httpStatus = 403;
+            $code = 'request.csrf_invalid';
+            $message = 'Your session could not be verified. Return to the store and review your purchase.';
+        } else {
+            $customer = $this->createCustomer($nextEmail);
+            $customer->loginPasswordless();
+            $expectedUserUuid = self::uuidString($customer);
+            $httpStatus = 409;
+            $code = 'checkout.attempt_conflict';
+            $message = 'Checkout details have changed. Return to the store and review your purchase.';
+        }
+
+        $response = $this->sendForm($originalSubmissionData, 'application/json');
+        $this->assertError($response, $httpStatus, $code, false);
+        $json = $this->body($response);
+        $this->assertIsArray($json['error']);
+        $this->assertSame($message, $json['error']['message']);
+        $this->assertArrayNotHasKey('submissionData', $json);
+
+        if ($uiMode === UiMode::Hosted) {
+            $response = $this->sendForm($originalSubmissionData);
+            $this->assertSame($httpStatus, $response->code());
+            $this->assertArrayNotHasKey('Location', $response->headers());
+            $this->assertStringContainsString($message, $response->body());
+        }
+
+        $this->assertCount(1, $this->requests);
+        $this->createdSessionId = 'cs_test_current_customer';
+        $submissionData = $this->checkoutAt('https://kirby-stripe-checkout.test/en/shop', CheckoutSource::Cart)->submissionData();
+        $this->assertSame($originalSubmissionData['revision'], $submissionData['revision'] ?? null);
+        $this->assertNotSame($originalSubmissionData['attemptToken'], $submissionData['attemptToken']);
+        $this->assertSame(201, $this->sendForm($submissionData, 'application/json')->code());
+        $this->assertSame($expectedUserUuid, $this->orderData($submissionData)['userUuid'] ?? null);
+    }
+
+    /** @return iterable<string, array{UiMode, ?string, ?string}> */
+    public static function cartAuthenticationChanges(): iterable
+    {
+        foreach (self::checkoutCustomerChanges() as $change => [$initialEmail, $nextEmail]) {
+            yield 'hosted ' . $change => [UiMode::Hosted, $initialEmail, $nextEmail];
+            yield 'embedded ' . $change => [UiMode::Embedded, $initialEmail, $nextEmail];
+        }
+    }
+
     #[DataProvider('checkoutModesAndSources')]
     public function testUncertainMutationRetriesTheExactSavedRequestAndKeyAfterProductRemoval(UiMode $uiMode, CheckoutSource $checkoutSource): void
     {
@@ -1838,7 +1903,11 @@ final class CheckoutRoutesTest extends KirbyTestCase
     {
         $body = $this->submission();
         $this->assertError($this->send($body, headers: ['X-CSRF' => 'wrong']), 403, 'request.csrf_invalid', false);
-        $this->assertError($this->send($body, headers: ['Origin' => 'https://foreign.test']), 403, 'request.origin_invalid', false);
+        $response = $this->send($body, headers: ['Origin' => 'https://foreign.test']);
+        $this->assertError($response, 403, 'request.origin_invalid', false);
+        $error = $this->body($response)['error'];
+        $this->assertIsArray($error);
+        $this->assertSame('Return to the store to start checkout.', $error['message']);
         $this->assertSame(0, $this->resolutions);
         $this->assertCount(0, $this->requests);
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
@@ -2143,7 +2212,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertError($failure, 403, 'request.csrf_invalid', false);
         $error = $this->body($failure)['error'];
         $this->assertIsArray($error);
-        $this->assertSame('Não foi possível verificar a sessão. Atualize a página e tente novamente.', $error['message']);
+        $this->assertSame('Não foi possível verificar a sessão. Volte à loja e reveja a compra.', $error['message']);
         $response = $this->send($body, languageCode: 'pt');
         $this->assertSame(201, $response->code());
         $parameters = $this->requests[0]['parameters'];
