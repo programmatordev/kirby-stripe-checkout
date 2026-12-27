@@ -156,6 +156,103 @@ final class CheckoutRoutesTest extends KirbyTestCase
     }
 
     #[DataProvider('uiModes')]
+    public function testRepeatingAnAcceptedDirectEditWithTheOriginalFormRecoversOnlyThatEdit(UiMode $uiMode): void
+    {
+        $this->restart($uiMode);
+        $original = $this->submission();
+        $this->assertSame(201, $this->send($original)->code());
+        $this->assertIsString($original['attemptToken']);
+        $input = new CheckoutSubmissionInput(
+            checkoutSource: CheckoutSource::Direct,
+            attemptToken: new AttemptToken($original['attemptToken']),
+            cartRevision: null,
+            directSelection: new DirectSelection([new ProductRequest('product', 3)]),
+        );
+        $runtime = new RuntimeFactory($this->kirby);
+        $submissionFactory = $runtime->checkoutSubmissionFactory();
+        $now = new DateTimeImmutable();
+        $authorization = $submissionFactory->authorize($input, $now);
+        $this->price = '19.00';
+        $this->createdSessionId = 'cs_test_edit';
+        // Start after the decision to allow this edit. Only the repeat goes through the route with the old token.
+        $submission = $submissionFactory->createNewSubmission($authorization, $now);
+        $editedAttempt = $submission->attempt();
+        $this->assertNotSame($original['attemptToken'], $editedAttempt->token()->value());
+
+        // A second request was authorized before the first finished validating the edit.
+        $duplicate = $submissionFactory->createNewSubmission($authorization, $now->modify('+1 second'));
+        $this->assertSame($editedAttempt->token()->value(), $duplicate->attempt()->token()->value());
+        $this->assertSame($editedAttempt->boundAt(), $duplicate->attempt()->boundAt());
+
+        $runtime->checkoutSessionCreator()->submit(
+            submission: $submission,
+            attemptStore: $runtime->browserAttemptStore(),
+            now: $now,
+        );
+        $this->assertSame('32.00', $this->orderData($original)['subtotal']);
+        $this->assertSame('57.00', $this->orderData(['attemptToken' => $editedAttempt->token()->value()])['subtotal']);
+        $this->assertNotSame($this->requests[0]['idempotencyKey'], $this->requests[1]['idempotencyKey']);
+        $this->assertSame(3, A::get($this->requests[1]['parameters'], 'line_items.0.quantity'));
+
+        // The browser still has the original token and submits the same combined quantity.
+        $this->price = '25.00';
+        $edited = $original;
+        $edited['items'] = [['reference' => 'product'], ['reference' => 'product', 'quantity' => 2]];
+        $resolutions = $this->resolutions;
+        $this->assertSame(200, $this->sendForm($edited, 'application/json')->code());
+        $this->assertSame($resolutions, $this->resolutions);
+        $this->assertSame(['post', 'post', 'get'], array_column($this->requests, 'method'));
+        $this->assertCount(2, $runtime->orderPageStore()->orders());
+
+        if ($uiMode === UiMode::Embedded) {
+            $this->assertSame($editedAttempt->token()->value(), $editedAttempt->acceptedInput()?->attemptToken()->value());
+        }
+
+        $independent = $this->submission();
+        $independent['items'] = $edited['items'];
+        $this->createdSessionId = 'cs_test_independent';
+        $this->assertSame(201, $this->send($independent)->code());
+        $this->assertSame('75.00', $this->orderData($independent)['subtotal']);
+    }
+
+    public function testHostedFormRecoversAnUncertainDirectEditWithItsOwnRequestAndKey(): void
+    {
+        $original = $this->submission();
+        $this->assertSame(201, $this->send($original)->code());
+        $this->assertIsString($original['attemptToken']);
+        $input = new CheckoutSubmissionInput(
+            checkoutSource: CheckoutSource::Direct,
+            attemptToken: new AttemptToken($original['attemptToken']),
+            cartRevision: null,
+            directSelection: new DirectSelection([new ProductRequest('other')]),
+        );
+        $runtime = new RuntimeFactory($this->kirby);
+        $submissionFactory = $runtime->checkoutSubmissionFactory();
+        $now = new DateTimeImmutable();
+        $submission = $submissionFactory->createNewSubmission($submissionFactory->authorize($input, $now), $now);
+        $this->uncertain = true;
+
+        try {
+            $runtime->checkoutSessionCreator()->submit(
+                submission: $submission,
+                attemptStore: $runtime->browserAttemptStore(),
+                now: $now,
+            );
+            $this->fail('Expected uncertain creation.');
+        } catch (CheckoutSessionException $failure) {
+            $this->assertSame('checkout.session_uncertain', $failure->errorCode());
+        }
+
+        $this->price = '25.00';
+        $this->createdSessionId = 'cs_test_edit';
+        $response = $this->sendForm($input->toFormData());
+        $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_edit', $response->headers()['Location']);
+        $this->assertNotSame($this->requests[0]['idempotencyKey'], $this->requests[1]['idempotencyKey']);
+        $this->assertSame($this->requests[1], $this->requests[2]);
+        $this->assertCount(2, $runtime->orderPageStore()->orders());
+    }
+
+    #[DataProvider('uiModes')]
     public function testIndependentFormsForTheSameCartCreateSeparateOrdersAndSessions(UiMode $uiMode): void
     {
         $this->restart($uiMode);
@@ -754,15 +851,18 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(2, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
     }
 
-    #[DataProvider('uiModes')]
-    public function testConcurrentSubmissionsOfOneCartTokenShareOneSession(UiMode $uiMode): void
+    #[DataProvider('checkoutModesAndSources')]
+    public function testConcurrentSubmissionsReuseTheSavedOrderWhenThePriceChanges(UiMode $uiMode, CheckoutSource $checkoutSource): void
     {
         $this->restart($uiMode);
-        $body = $this->submission(CheckoutSource::Cart);
-        $submit = fn(): Response => $this->send($body);
+        $body = $this->submission($checkoutSource);
+        $submit = function () use ($body): Response {
+            $this->price = '19.00';
+            return $this->send($body);
+        };
         $createdResponse = null;
 
-        // A duplicate reaches Stripe while the original request is still validating the purchase.
+        // The first request saw a unit price of €16. The duplicate saves the Order at €19 per item.
         $this->kirby->extend(['hooks' => [
             'programmatordev.stripe-checkout.purchase.validate' => function () use ($submit, &$createdResponse): void {
                 $createdResponse = $submit();
@@ -774,8 +874,29 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(201, $createdResponse->code());
         $this->assertSame(200, $reusedResponse->code());
         $this->assertSame($this->body($createdResponse), $this->body($reusedResponse));
+        $this->assertSame('38.00', $this->orderData($body)['subtotal']);
         $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testConcurrentDirectSubmissionsCannotReuseADifferentQuantity(): void
+    {
+        $body = $this->submission();
+        $changed = $body;
+        $changed['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $submit = fn(): Response => $this->send($changed);
+        $createdResponse = null;
+
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => function () use ($submit, &$createdResponse): void {
+                $createdResponse = $submit();
+            },
+        ]]);
+
+        $response = $this->send($body);
+        $this->assertSame(201, $createdResponse?->code());
+        $this->assertError($response, 409, 'checkout.attempt_conflict', false);
+        $this->assertSame(['post'], array_column($this->requests, 'method'));
     }
 
     public function testClosedProviderResultStillRequiresTheSavedSessionIdentity(): void
@@ -1132,6 +1253,28 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertError($this->send($this->submission()), 409, 'product.unavailable', false);
         $this->assertCount(0, $this->requests);
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testMalformedDirectCountryIsRejectedBeforeAndAfterBinding(): void
+    {
+        $body = $this->submission();
+        // URL-encoded fields can contain bytes that a JSON request cannot represent.
+        $body['shippingCountry'] = "P\xFF";
+        $this->assertError($this->sendForm($body, 'application/json'), 409, 'shipping.country_invalid', false);
+
+        $response = $this->sendForm($body);
+        $this->assertSame(303, $response->code());
+        $location = $response->headers()['Location'];
+        $this->assertIsString($location);
+        $this->assertSame('shipping.country_invalid', $this->checkoutAt($location)->error()?->code());
+        $this->assertCount(0, $this->requests);
+
+        $body['shippingCountry'] = 'PT';
+        $this->assertSame(201, $this->sendForm($body, 'application/json')->code());
+
+        $body['shippingCountry'] = "P\xFF";
+        $this->assertError($this->sendForm($body, 'application/json'), 409, 'checkout.attempt_conflict', false);
+        $this->assertCount(1, $this->requests);
     }
 
     #[DataProvider('uiModes')]

@@ -51,17 +51,7 @@ final readonly class CheckoutSubmissionFactory
     {
         $uiMode = $this->configuration->settings()->uiMode();
 
-        if ($input->checkoutSource() === CheckoutSource::Cart && $this->configuration->cartEnabled() === false) {
-            throw new CheckoutInputException(CheckoutErrorCode::CART_DISABLED);
-        }
-
-        // Use one snapshot for revision, selections and country so they cannot come from different cart versions.
-        $cart = $input->checkoutSource() === CheckoutSource::Cart ? $this->cartStore->read() : null;
-
-        if ($input->cartRevision() !== $cart?->revision()) {
-            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
-        }
-
+        $cart = $input->checkoutSource() === CheckoutSource::Cart ? $this->submittedCart($input) : null;
         $context = BrowserAttemptContext::capture(
             checkoutSource: $input->checkoutSource(),
             uiMode: $uiMode,
@@ -71,10 +61,12 @@ final readonly class CheckoutSubmissionFactory
             cart: $cart,
         );
         // Verify browser authority before resolver callbacks; purchase acceptance follows successful resolution.
-        $attempt = $this->attemptStore->load($input->attemptToken(), $context, $checkedAt);
+        $attempt = $cart !== null
+            ? $this->attemptStore->load($input->attemptToken(), $context, $checkedAt)
+            : $this->attemptStore->loadDirect($input, $context, $checkedAt);
 
         return new CheckoutSubmissionAuthorization(
-            input: $input,
+            input: $input->forAttempt($attempt),
             attempt: $attempt,
             context: $context,
             cart: $cart,
@@ -87,7 +79,6 @@ final readonly class CheckoutSubmissionFactory
     ): CheckoutSubmission {
         $input = $authorization->input();
         $attempt = $authorization->attempt();
-        $cart = $authorization->cart();
 
         if ($attempt->boundAt() !== null) {
             if ($attempt->conflictsWithDirectInput($input)) {
@@ -107,13 +98,47 @@ final readonly class CheckoutSubmissionFactory
             }
         }
 
-        if ($cart !== null) {
-            // Another Checkout can complete the Cart after this token is bound but before its Order is saved.
-            $currentCart = $this->cartClearer->clearIfCheckoutCompleted($acceptedAt, $cart);
+        return $this->createNewSubmission($authorization, $acceptedAt);
+    }
 
-            if ($currentCart->revision() !== $cart->revision()) {
-                throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
-            }
+    /** Resolve and bind a purchase only after the caller has ruled out recovery of a saved Order. */
+    public function createNewSubmission(
+        CheckoutSubmissionAuthorization $authorization,
+        DateTimeImmutable $acceptedAt,
+    ): CheckoutSubmission {
+        $cart = $authorization->cart();
+
+        return $cart !== null
+            ? $this->createCartSubmission($authorization, $cart, $acceptedAt)
+            : $this->createDirectSubmission($authorization, $acceptedAt);
+    }
+
+    private function submittedCart(CheckoutSubmissionInput $input): CartSnapshot
+    {
+        if ($this->configuration->cartEnabled() === false) {
+            throw new CheckoutInputException(CheckoutErrorCode::CART_DISABLED);
+        }
+
+        // Use one snapshot for the revision, selections and country.
+        $cart = $this->cartStore->read();
+
+        if ($input->cartRevision() !== $cart->revision()) {
+            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+        }
+
+        return $cart;
+    }
+
+    private function createCartSubmission(
+        CheckoutSubmissionAuthorization $authorization,
+        CartSnapshot $cart,
+        DateTimeImmutable $acceptedAt,
+    ): CheckoutSubmission {
+        // Another Checkout can complete the Cart after this token is bound but before its Order is saved.
+        $currentCart = $this->cartClearer->clearIfCheckoutCompleted($acceptedAt, $cart);
+
+        if ($currentCart->revision() !== $cart->revision()) {
+            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
         }
 
         $purchase = $this->prepareNewPurchase($authorization);
@@ -121,12 +146,10 @@ final readonly class CheckoutSubmissionFactory
         // Hooks can change the Cart while we resolve products or shipping.
         // Keep the final Cart read and binding under the same session lock.
         $attempt = SessionWriteLock::run($this->kirby->session(), function () use ($authorization, $cart, $purchase, $acceptedAt): BrowserAttempt {
-            if ($cart !== null) {
-                $currentCart = $this->cartStore->read();
+            $currentCart = $this->cartStore->read();
 
-                if ($currentCart->id() !== $cart->id() || $currentCart->revision() !== $cart->revision()) {
-                    throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
-                }
+            if ($currentCart->id() !== $cart->id() || $currentCart->revision() !== $cart->revision()) {
+                throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
             }
 
             return $this->attemptStore->bind(
@@ -140,18 +163,36 @@ final readonly class CheckoutSubmissionFactory
         return new CheckoutSubmission($attempt, $purchase);
     }
 
+    private function createDirectSubmission(
+        CheckoutSubmissionAuthorization $authorization,
+        DateTimeImmutable $acceptedAt,
+    ): CheckoutSubmission {
+        $input = $authorization->input();
+        $context = $authorization->context();
+        $purchase = $this->prepareNewPurchase($authorization);
+
+        // Use the binding seen at authorization. A concurrent first submission cannot turn this one into an edit.
+        $attempt = $authorization->attempt()->conflictsWithDirectInput($input)
+            ? $this->attemptStore->bindDirectChange($input, $context, $acceptedAt, $purchase->binding)
+            : $this->attemptStore->bind($input, $context, $acceptedAt, $purchase->binding);
+
+        return new CheckoutSubmission($attempt, $purchase);
+    }
+
     private function prepareNewPurchase(CheckoutSubmissionAuthorization $authorization): NewPurchase
     {
         $input = $authorization->input();
         $cart = $authorization->cart();
         $context = $authorization->context();
 
-        $shippingContext = $cart !== null
-            ? $this->resolver->shippingContext($cart->shippingCountry())
-            : $this->resolver->directShippingContext($input->directSelection()->shippingCountry);
-        $checkoutContext = $cart !== null
-            ? $this->cartCheckoutContext($cart)
-            : $this->resolver->directCheckoutContext($input->directSelection());
+        if ($cart !== null) {
+            $shippingContext = $this->resolver->shippingContext($cart->shippingCountry());
+            $checkoutContext = $this->cartCheckoutContext($cart);
+        } else {
+            $directSelection = $input->directSelection();
+            $shippingContext = $this->resolver->directShippingContext($directSelection->shippingCountry);
+            $checkoutContext = $this->resolver->directCheckoutContext($directSelection);
+        }
 
         // A rejected destination must leave the token free for a correction.
         $initiatingShippingSnapshot = $this->checkoutPreparationFactory->initiatingShippingSnapshot($checkoutContext, $shippingContext);

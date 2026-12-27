@@ -18,6 +18,8 @@ The plugin saves one Order before requesting a Session. This gives the browser, 
 
 The plugin uses the authorized attempt token to identify a purchase. The Cart revision tells the plugin whether the customer’s selections are still current. Two forms can share a revision and create separate payable Sessions, so a retry must preserve its original token. See [browser ownership and lifetime](../docs/checkout.md#browser-ownership-and-lifetime).
 
+For Direct Checkout, an accepted change of selection needs its own Order and creation key. The browser may still send the original form token after a lost response. The plugin records the new attempt against that form and the normalized choices so a repeated edit recovers the same purchase. This association identifies an accepted edit. It does not decide whether a new purchase is safe.
+
 ## Retrying a request after a lost response
 
 Stripe's [network error guidance](https://docs.stripe.com/error-low-level) calls for retrying the original operation with the same parameters and idempotency key. For API v1, Stripe can [remove keys once they are at least 24 hours old](https://docs.stripe.com/api/idempotent_requests). Reusing a removed key can create a new resource.

@@ -7,13 +7,15 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 
 /** @internal The same merged customer choices drive retry matching, purchase hooks and pricing. */
-final readonly class DirectSelection
+final class DirectSelection
 {
     /** @var non-empty-list<ProductRequest> */
-    public array $items;
+    public readonly array $items;
+
+    private ?string $fingerprint = null;
 
     /** @param non-empty-list<ProductRequest> $items */
-    public function __construct(array $items, public ?string $shippingCountry = null)
+    public function __construct(array $items, public readonly ?string $shippingCountry = null)
     {
         $merged = [];
         $totalQuantity = 0;
@@ -41,9 +43,11 @@ final readonly class DirectSelection
     public function fingerprint(): string
     {
         // A repeat submission must be recognizable even if the catalogue or purchase hooks have changed.
-        return hash('sha256', json_encode([
+        // Only the form country can still contain invalid UTF-8 during comparison.
+        // A replacement character cannot match an accepted country code or change the input used for shipping.
+        return $this->fingerprint ??= hash('sha256', json_encode([
             'items' => array_map(ProductRequestData::toArray(...), $this->items),
             'shippingCountry' => $this->shippingCountry,
-        ], JSON_THROW_ON_ERROR));
+        ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
     }
 }

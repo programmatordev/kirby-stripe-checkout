@@ -19,7 +19,8 @@ use Throwable;
  *
  * The UUID addresses the not-yet-created Order directly on retries.
  * The nonce keeps the public Order UUID from being the complete retry token.
- * Only a hash of the complete transport value is persisted; this token is not authorization.
+ * The Order stores only the token hash. The Kirby session can retain the full token for recovery.
+ * The token alone does not authorize a purchase.
  *
  * @internal
  */

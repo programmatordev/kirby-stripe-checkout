@@ -72,7 +72,6 @@ final readonly class BrowserAttempt
     public function conflictsWithDirectInput(CheckoutSubmissionInput $input): bool
     {
         // Cart choices are already identified by the Cart ID and revision in the browser context.
-        // A Direct match still needs the resolved binding to verify the purchase.
         return $this->directFingerprint !== null && $this->directFingerprint !== $input->directFingerprint();
     }
 
@@ -83,6 +82,17 @@ final readonly class BrowserAttempt
     ): self {
         $binding->assertCompatibleBrowserContext($this->context);
 
+        // Once persistence is confirmed, compare the shopper's choices even if catalogue prices have changed.
+        // CheckoutSessionCreator verifies the saved Order against the original binding.
+        if ($this->orderPersisted) {
+            if ($this->conflictsWithDirectInput($acceptedInput)) {
+                throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+            }
+
+            return $this;
+        }
+
+        // The creator marks persistence after order.created returns. Until then the full binding must still match.
         if ($this->bindingFingerprint !== null) {
             $binding->assertMatchesFingerprint($this->bindingFingerprint);
 
