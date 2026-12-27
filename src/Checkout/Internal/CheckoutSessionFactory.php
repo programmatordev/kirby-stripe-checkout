@@ -26,6 +26,19 @@ final class CheckoutSessionFactory
         SessionRequest $request,
         ?bool $liveMode,
     ): CheckoutSession {
+        return $this->forPresentation(
+            record: $record,
+            context: $context,
+            association: $this->association($record, $context->order(), $request, $liveMode),
+        );
+    }
+
+    /** The caller has already correlated this Session with the Order and checked any saved association. */
+    public function forPresentation(
+        CheckoutSessionRecord $record,
+        SessionRequestContext $context,
+        CheckoutSessionAssociation $association,
+    ): CheckoutSession {
         if (
             $record->expiresAt !== $context->expiresAt()->getTimestamp()
             || $record->status !== Session::STATUS_OPEN
@@ -37,12 +50,10 @@ final class CheckoutSessionFactory
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        // Reject malformed presentation before the Creator persists the association,
-        // so it follows the existing incompatible-response recovery path.
         $this->validatePresentation($record, $context->uiMode());
 
         return new CheckoutSession(
-            association: $this->association($record, $context->order(), $request, $liveMode),
+            association: $association,
             url: $record->url,
             clientSecret: $record->clientSecret,
         );
@@ -130,7 +141,7 @@ final class CheckoutSessionFactory
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        // Historical reads include closed Sessions; create() separately requires a Session that can still open Checkout.
+        // Closed Sessions still identify the purchase. Only presentation requires an open Session.
         if (in_array($record->status, [Session::STATUS_OPEN, Session::STATUS_COMPLETE, Session::STATUS_EXPIRED], true) === false) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }

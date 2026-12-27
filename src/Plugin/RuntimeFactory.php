@@ -104,6 +104,8 @@ final class RuntimeFactory
 
     private ?CheckoutPreparationFactory $checkoutPreparationFactory = null;
 
+    private ?CheckoutSessionCreator $checkoutSessionCreator = null;
+
     private ?StripeClient $stripeClient = null;
 
     public function __construct(
@@ -209,6 +211,8 @@ final class RuntimeFactory
                 checkoutResolver: $checkoutResolver,
                 checkoutPreparationFactory: $checkoutPreparationFactory,
                 browserAttemptStore: $browserAttemptStore,
+                // Missing credentials must fail before form recovery can issue a replacement for an unverified purchase.
+                checkoutSessionCreator: $this->checkoutSessionCreator(),
             ),
         );
     }
@@ -429,7 +433,7 @@ final class RuntimeFactory
     {
         $configuration = $this->configurationReport()->configurationOrFail();
 
-        return new CheckoutSessionCreator(
+        return $this->checkoutSessionCreator ??= new CheckoutSessionCreator(
             configuration: $configuration,
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             orderPageStore: new OrderPageStore($this->kirby),

@@ -29,6 +29,7 @@ use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailure;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailureType;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionGatewayInterface;
+use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionRecord;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\Exception\CheckoutSessionGatewayException;
 use Stripe\Checkout\Session;
 use Throwable;
@@ -83,6 +84,30 @@ final class CheckoutSessionCreator
             initiatingUrl: $attempt->initiatingUrl(),
             attemptStore: $attemptStore,
         );
+    }
+
+    /** This check never replays Session creation or updates the Order. */
+    public function verifiedCheckoutStatus(SavedPurchase $purchase, BrowserAttempt $browserAttempt): CheckoutStatus
+    {
+        $this->assertSameAttempt(
+            purchase: $purchase,
+            context: $browserAttempt->context(),
+            binding: AttemptBinding::fromBrowserAttempt($browserAttempt),
+            token: $browserAttempt->token(),
+        );
+
+        if ($purchase->openSessionAssociation === null) {
+            return $purchase->checkoutStatus;
+        }
+
+        // Stripe can close an open Session before its webhook reaches the Order.
+        $sessionRecord = $this->retrieveAssociatedSession(
+            persistedAssociation: $purchase->openSessionAssociation,
+            requestContext: $purchase->requestContext,
+            sessionRequest: $purchase->sessionRequest,
+        );
+
+        return $this->associatedCheckoutStatus($sessionRecord);
     }
 
     public function create(
@@ -387,48 +412,54 @@ final class CheckoutSessionCreator
         SessionRequestContext $requestContext,
         SessionRequest $sessionRequest,
     ): CheckoutSessionPresentation {
+        $sessionRecord = $this->retrieveAssociatedSession($persistedAssociation, $requestContext, $sessionRequest);
+        $checkoutStatus = $this->associatedCheckoutStatus($sessionRecord);
+
+        if ($checkoutStatus !== CheckoutStatus::Open) {
+            // Canonical state remains with reconciliation; this read only blocks presentation of a closed Session.
+            throw CheckoutSessionException::closed($checkoutStatus);
+        }
+
+        return $this->presentation(
+            requestContext: $requestContext,
+            session: $this->sessionFactory->forPresentation($sessionRecord, $requestContext, $persistedAssociation),
+            reused: true,
+        );
+    }
+
+    private function retrieveAssociatedSession(
+        CheckoutSessionAssociation $persistedAssociation,
+        SessionRequestContext $requestContext,
+        SessionRequest $sessionRequest,
+    ): CheckoutSessionRecord {
         try {
             $sessionRecord = $this->sessionGateway->retrieve(sessionId: $persistedAssociation->sessionId());
         } catch (CheckoutSessionGatewayException $error) {
             throw $this->sessionException($error);
         }
 
-        // Stripe can close the Session before its webhook reaches the local Order.
-        // Verify purchase correlation and the saved association before reporting a closed customer action.
-        if (in_array($sessionRecord->status, [Session::STATUS_COMPLETE, Session::STATUS_EXPIRED], true)) {
-            $association = $this->sessionFactory->association(
-                record: $sessionRecord,
-                order: $requestContext->order(),
-                request: $sessionRequest,
-                liveMode: $this->liveMode(),
-            );
-
-            if ($persistedAssociation->equals($association) === false) {
-                throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
-            }
-
-            // Canonical state remains with reconciliation; this read only blocks presentation of a closed Session.
-            throw CheckoutSessionException::closed(
-                $sessionRecord->status === Session::STATUS_EXPIRED ? CheckoutStatus::Expired : CheckoutStatus::Complete,
-            );
-        }
-
-        $session = $this->sessionFactory->create(
+        $association = $this->sessionFactory->association(
             record: $sessionRecord,
-            context: $requestContext,
+            order: $requestContext->order(),
             request: $sessionRequest,
             liveMode: $this->liveMode(),
         );
 
-        if ($persistedAssociation->equals($session->association()) === false) {
+        if ($persistedAssociation->equals($association) === false) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        return $this->presentation(
-            requestContext: $requestContext,
-            session: $session,
-            reused: true,
-        );
+        return $sessionRecord;
+    }
+
+    private function associatedCheckoutStatus(CheckoutSessionRecord $sessionRecord): CheckoutStatus
+    {
+        return match ($sessionRecord->status) {
+            Session::STATUS_OPEN => CheckoutStatus::Open,
+            Session::STATUS_COMPLETE => CheckoutStatus::Complete,
+            Session::STATUS_EXPIRED => CheckoutStatus::Expired,
+            default => throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE),
+        };
     }
 
     private function associate(string $orderPageUuid, CheckoutSession $session): OrderPage

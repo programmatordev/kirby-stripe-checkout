@@ -47,7 +47,9 @@ Use `$product->reference()` for every Direct item. The built-in resolver returns
 
 Direct Checkout combines quantities for identical references and option selections in the order they first appear. Changing the order of option keys makes no difference. Changing a product, option, combined quantity, line order or shipping country changes the selection.
 
-For example, a shopper can go back from Stripe, change the quantity from two to three and submit the same form. If the original Order is open, expired or definitively rejected, the server issues a fresh token and starts a separate purchase. A missing Order, unresolved creation or completed Checkout blocks the change. Before the first selection is accepted, the shopper can still correct the form using its original token.
+For example, a shopper can go back from Stripe, change the quantity from two to three and submit the same form. If the original Order still shows an open Checkout, the plugin checks the Session with Stripe first. A confirmed open or expired Session allows a separate purchase with a fresh token. The same applies if Stripe definitively rejected the original creation request.
+
+The plugin blocks the change if Checkout is complete, creation is unresolved, the Order is missing or the Session cannot be verified. Before the first selection is accepted, the shopper can still correct the form using its original token.
 
 **The original token still belongs to the original selection.** Repeating the changed selection with that old token can create another Order and payable Session, even if the previous response was lost. Avoid automatic resubmission. Use the submission data returned with a Hosted form error or an Embedded return when available.
 
@@ -276,7 +278,7 @@ Failures contain `ok: false` and `error.code`, translated `error.message` and in
 | `415` | Unsupported request media type. Send JSON with `application/json`. |
 | `409` | Stale or closed action, changed purchase/configuration, unavailable product, shipping input that needs review, or expired uncertain retry. |
 | `422` | Product, shipping, order number or customized Session request configuration needs attention. |
-| `503` | Invalid Settings, unavailable storage or a temporary product/Session dependency. |
+| `503` | Missing Stripe secret key, invalid Settings, unavailable storage or a temporary product/Session dependency. |
 | `502` | Definitive Stripe rejection or unverifiable Session facts. |
 | `202` | Session creation is uncertain. Check `error.retryable` before offering a retry. |
 | `500` | Unexpected local failure. Contact the store before trying again. |
@@ -285,7 +287,9 @@ If the first submission returns `shipping.country_required` or `shipping.unavail
 
 An uncertain JSON mutation receives `checkout.session_uncertain`. Offer an explicit retry of the **same** original submission only when `error.retryable` is true. If the server issued a new token for changed Direct selections, the JSON client still has the old token, so the error reports `retryable: false`. Hosted forms receive the error through `CheckoutBootstrap::error()` and retain the exact submission data needed for recovery. A retry uses the saved request and idempotency key without extending the deadline. `checkout.attempt_retry_expired` retains the unresolved Order and requires store guidance.
 
-A temporarily unavailable duplicate presentation read receives `503` with `checkout.session_unavailable`, rather than `202`; it does not create another Session. A correlated Session that Stripe has already completed or expired receives `409` even if its webhook has not updated the local Order yet. This read does not change payment state.
+If the Stripe secret key is missing at submission, Checkout returns `503` without issuing a new attempt or redirecting the Hosted form. After restoring the key, resubmit the original form to check the existing purchase.
+
+When resuming the same selection, a temporary failure to retrieve the Session returns `503` with `checkout.session_unavailable`. A completed or expired Session returns `409` even if its webhook has not updated the local Order yet. This read does not change payment state.
 
 For Hosted forms, render the submission data returned by `checkout()` after the redirect. A definitive creation failure or confirmed Session expiry gives the shopper a fresh attempt. After a completed Session, failed lookup, mismatched Session or elapsed creation retry window, the form keeps the original token while the browser context and any Cart revision still match. For example, once the store restores access to Stripe after a failed lookup, submitting the unchanged form retrieves the original Session.
 

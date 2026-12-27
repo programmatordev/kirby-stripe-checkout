@@ -12,7 +12,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
-use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 
@@ -70,20 +69,17 @@ final readonly class CheckoutSubmissionResolver
             $pageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
             $orderData = $this->orderPageStore->orderData($pageUuid);
 
-            // Browser Back can restore a Direct form whose token already belongs to a different selection.
-            // If another request binds the token after authorization, bindAttempt() must reject different choices.
             if ($checkoutSubmissionAuthorization->changesDirectSelection()) {
-                return match ($orderData['checkoutStatus'] ?? null) {
-                    CheckoutStatus::Open->value,
-                    CheckoutStatus::Expired->value,
-                    CheckoutStatus::CreationFailed->value => $this->directSubmissionFactory->create(
-                        checkoutSubmissionInput: $checkoutSubmissionInput,
-                        browserAttempt: $browserAttempt,
-                        acceptedAt: $acceptedAt,
-                        issueNewAttempt: true,
-                    ),
-                    default => throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT),
-                };
+                if ($orderData === null) {
+                    throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+                }
+
+                return $this->directSubmissionFactory->create(
+                    checkoutSubmissionInput: $checkoutSubmissionInput,
+                    browserAttempt: $browserAttempt,
+                    acceptedAt: $acceptedAt,
+                    originalPurchase: new SavedPurchase($orderData),
+                );
             }
 
             // A retry must use the saved request even if prices, stock or shipping have changed.

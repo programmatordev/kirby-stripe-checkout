@@ -170,13 +170,15 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->price = '19.00';
         $this->createdSessionId = 'cs_test_changed';
         $this->assertSame(201, $this->sendForm($changed, 'application/json')->code());
-        $this->assertSame(3, A::get($this->requests[1]['parameters'], 'line_items.0.quantity'));
-        $this->assertNotSame($this->requests[0]['idempotencyKey'], $this->requests[1]['idempotencyKey']);
+        $this->assertSame(3, A::get($this->requests[2]['parameters'], 'line_items.0.quantity'));
+        $this->assertNotSame($this->requests[0]['idempotencyKey'], $this->requests[2]['idempotencyKey']);
 
         // The old token still identifies only the original selection, even after the same change.
+        $this->session = $originalSession;
+        $this->sessionRequest = $originalSessionRequest;
         $this->createdSessionId = 'cs_test_another';
         $this->assertSame(201, $this->send($changed)->code());
-        $this->assertNotSame($this->requests[1]['idempotencyKey'], $this->requests[2]['idempotencyKey']);
+        $this->assertNotSame($this->requests[2]['idempotencyKey'], $this->requests[4]['idempotencyKey']);
         $this->assertCount(3, (new OrderPageStore($this->kirby))->orders());
 
         $this->session = $originalSession;
@@ -184,7 +186,63 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $original['items'] = [['reference' => 'product'], ['reference' => 'product']];
         $this->assertSame(200, $this->send($original)->code());
         $this->assertSame('32.00', $this->orderData($original)['subtotal']);
-        $this->assertSame(['post', 'post', 'post', 'get'], array_column($this->requests, 'method'));
+        $this->assertSame(['post', 'get', 'post', 'get', 'post', 'get'], array_column($this->requests, 'method'));
+    }
+
+    #[DataProvider('uiModes')]
+    public function testChangedDirectSelectionCannotReplaceACompletedSessionBeforeItsWebhook(UiMode $uiMode): void
+    {
+        $this->restart($uiMode);
+        $body = $this->submission();
+        $this->assertSame(201, $this->send($body)->code());
+
+        $this->sessionStatus = 'complete';
+        $body['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $this->assertError($this->send($body), 409, 'checkout.attempt_conflict', false);
+        $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+        $this->assertSame(1, $this->resolutions);
+    }
+
+    #[DataProvider('uiModes')]
+    public function testChangedDirectSelectionRequiresAMatchingSessionBeforeAcceptingExpiry(UiMode $uiMode): void
+    {
+        $this->restart($uiMode);
+        $body = $this->submission();
+        $this->assertSame(201, $this->send($body)->code());
+
+        $body['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $this->readUnavailable = true;
+        $this->assertError($this->send($body), 503, 'checkout.session_unavailable', true);
+
+        $this->readUnavailable = false;
+        $this->sessionStatus = 'expired';
+        $this->assertIsArray($this->session);
+        $this->session['id'] = 'another-session';
+        $this->assertError($this->send($body), 502, 'checkout.session_incompatible', false);
+        $this->assertSame(['post', 'get', 'get'], array_column($this->requests, 'method'));
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+
+        $this->session['id'] = 'cs_test_browser';
+        $this->createdSessionId = 'cs_test_changed';
+        $this->assertSame(201, $this->send($body)->code());
+        $this->assertSame(['post', 'get', 'get', 'get', 'post'], array_column($this->requests, 'method'));
+        $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    #[DataProvider('uiModes')]
+    public function testChangedDirectSelectionCanReplaceADefinitivelyRejectedCreation(UiMode $uiMode): void
+    {
+        $this->restart($uiMode);
+        $body = $this->submission();
+        $this->providerStatus = 400;
+        $this->assertError($this->send($body), 502, 'checkout.session_rejected', false);
+
+        $this->providerStatus = null;
+        $body['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $this->assertSame(201, $this->send($body)->code());
+        $this->assertSame(['post', 'post'], array_column($this->requests, 'method'));
+        $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
     }
 
     #[DataProvider('uiModes')]
@@ -197,7 +255,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $body['items'] = [['reference' => 'product', 'quantity' => 3]];
         $this->uncertain = true;
         $this->assertError($this->send($body), 202, 'checkout.session_uncertain', false);
-        $this->assertNotSame($this->requests[0]['idempotencyKey'], $this->requests[1]['idempotencyKey']);
+        $this->assertNotSame($this->requests[0]['idempotencyKey'], $this->requests[2]['idempotencyKey']);
     }
 
     public function testHostedFormRetriesAChangedSelectionWithItsNewTokenAndSavedRequest(): void
@@ -220,7 +278,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->createdSessionId = 'cs_test_changed';
         $response = $this->sendForm($retryData);
         $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_changed', $response->headers()['Location']);
-        $this->assertSame($this->requests[1], $this->requests[2]);
+        $this->assertSame($this->requests[2], $this->requests[3]);
         $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
     }
 
@@ -240,7 +298,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertError($this->send($original), 409, 'shipping.country_required', false);
         $this->createdSessionId = 'cs_test_other';
         $this->assertSame(201, $this->send($otherForm)->code());
-        $this->assertCount(2, $this->requests);
+        $this->assertSame(['post', 'get', 'post'], array_column($this->requests, 'method'));
     }
 
     #[DataProvider('uiModes')]
@@ -368,7 +426,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame($guestRevision, $userRevision);
         $this->assertNotSame($guestBody['attemptToken'], $userBody['attemptToken']);
 
-        $this->completeCartCheckout($guestBody);
+        $this->completeCheckout($guestBody);
         $this->createdSessionId = 'cs_test_signed_in';
         $this->assertSame(201, $this->send($userBody)->code());
 
@@ -686,12 +744,35 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, $this->requests);
     }
 
+    public function testMissingSecretKeyCannotReleaseACompletedHostedDirectPurchase(): void
+    {
+        $body = $this->submission();
+        $this->assertSame(303, $this->sendForm($body)->code());
+        $this->completeCheckout($body);
+        $this->assertSame(CheckoutStatus::Complete->value, $this->orderData($body)['checkoutStatus']);
+        $requestCount = count($this->requests);
+
+        $body['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $this->changeStoreConfiguration(['stripe' => ['secretKey' => null]]);
+        $response = $this->sendForm($body);
+        $this->assertSame(503, $response->code());
+        $this->assertArrayNotHasKey('Location', $response->headers());
+
+        $this->changeStoreConfiguration(['stripe' => ['secretKey' => 'sk_test_server']]);
+        $this->assertError($this->sendForm($body, 'application/json'), 409, 'checkout.attempt_conflict', false);
+        $this->assertCount($requestCount, $this->requests);
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
     public function testCurrencyChangeBlocksRecoveryAndPreservesTheHostedDirectAction(): void
     {
         $body = $this->submission();
         $this->assertSame(201, $this->send($body)->code());
 
-        $this->changeStoreCurrency('USD');
+        $this->changeStoreConfiguration(['settings' => ['currency' => 'USD']]);
+        $changed = $body;
+        $changed['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $this->assertError($this->send($changed), 409, 'checkout.attempt_conflict', false);
         $this->assertError($this->send($body), 409, 'checkout.attempt_conflict', false);
         $response = $this->sendForm($body);
         $this->assertSame(303, $response->code());
@@ -705,7 +786,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(1, $this->resolutions);
         $this->assertCount(1, $this->requests);
 
-        $this->changeStoreCurrency('EUR');
+        $this->changeStoreConfiguration(['settings' => ['currency' => 'EUR']]);
         $retried = $this->sendForm($retryData);
         $this->assertSame(303, $retried->code());
         $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $retried->headers()['Location']);
@@ -845,7 +926,6 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame('checkout.attempt_closed', $checkoutBootstrap->error()?->code());
         $this->assertNotSame($body['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
 
-        $this->sessionStatus = 'open';
         $this->createdSessionId = 'cs_test_replacement';
         $this->assertSame(201, $this->sendForm($checkoutBootstrap->submissionData(), 'application/json')->code());
         $this->assertSame(['post', 'get', 'post'], array_column($this->requests, 'method'));
@@ -864,7 +944,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $secondBody = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Cart)->submissionData();
         unset($secondBody['csrf']);
 
-        $this->completeCartCheckout($firstBody);
+        $this->completeCheckout($firstBody);
         $providerRequestCount = count($this->requests);
 
         $this->assertError($this->send($secondBody, languageCode: $languageCode), 409, 'checkout.attempt_closed', false);
@@ -899,7 +979,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertError($this->sendForm($secondBody, 'application/json'), 422, 'order.number_invalid', false);
         $orderNumber = 'ORD-SECOND';
 
-        $this->completeCartCheckout($firstBody);
+        $this->completeCheckout($firstBody);
         $providerRequestCount = count($this->requests);
         $this->assertError($this->sendForm($secondBody, 'application/json'), 409, 'checkout.attempt_closed', false);
         $this->assertCount($providerRequestCount, $this->requests);
@@ -1439,7 +1519,12 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $location = $response->headers()['Location'];
         $this->assertIsString($location);
         $this->assertSame('shipping.country_invalid', $this->checkoutAt($location)->error()?->code());
-        $this->assertCount(1, $this->requests);
+        $this->assertSame(['post', 'get', 'get'], array_column($this->requests, 'method'));
+
+        // A correctable field error must not release a fresh action after the original Session completes.
+        $this->sessionStatus = 'complete';
+        $this->assertError($this->sendForm($body, 'application/json'), 409, 'checkout.attempt_conflict', false);
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
     }
 
     #[DataProvider('uiModes')]
@@ -1780,7 +1865,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $changedBody = (new StripeCheckout($this->kirby))->checkout()->submissionData();
         unset($changedBody['csrf']);
 
-        $this->completeCartCheckout($body);
+        $this->completeCheckout($body);
         $this->createdSessionId = 'cs_test_edited';
         $this->assertSame(201, $this->send($changedBody)->code());
 
@@ -1932,16 +2017,18 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
     }
 
-    public function testEmbeddedReturnResumesTheChangedSelectionWithItsOwnToken(): void
+    #[DataProvider('replaceableSessionStatuses')]
+    public function testEmbeddedReturnResumesTheChangedSelectionWithItsOwnToken(string $originalSessionStatus): void
     {
         $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
         $body = $this->submission();
         $this->assertSame(201, $this->send($body)->code());
 
+        $this->sessionStatus = $originalSessionStatus;
         $body['items'] = [['reference' => 'product', 'quantity' => 3]];
         $this->createdSessionId = 'cs_test_changed';
         $this->assertSame(201, $this->send($body)->code());
-        $returnUrl = $this->requests[1]['parameters']['return_url'];
+        $returnUrl = $this->requests[2]['parameters']['return_url'];
         $this->assertIsString($returnUrl);
         $returned = $this->sendNavigation(str_replace('{CHECKOUT_SESSION_ID}', $this->createdSessionId, $returnUrl));
         $location = $returned->headers()['Location'] ?? null;
@@ -1956,6 +2043,14 @@ final class CheckoutRoutesTest extends KirbyTestCase
         unset($resumeData['csrf']);
         $this->assertSame(200, $this->send($resumeData)->code());
         $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
+        $this->assertCount(2, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function replaceableSessionStatuses(): iterable
+    {
+        yield 'original Session still open' => ['open'];
+        yield 'original Session expired' => ['expired'];
     }
 
     public function testEmbeddedOpenReturnReissuesTheAcceptedDirectInput(): void
@@ -2097,7 +2192,6 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $fresh = $stripeCheckout->checkout()->submissionData();
         $this->assertNotSame($body['attemptToken'], $fresh['attemptToken']);
 
-        $this->sessionStatus = 'open';
         $this->createdSessionId = 'cs_test_after_expiry';
         $this->assertSame(201, $this->sendForm($fresh, 'application/json')->code());
         $this->assertSame('cs_test_after_expiry', $this->orderData($fresh)['stripeCheckoutSessionId']);
@@ -2560,7 +2654,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     }
 
     /** @param array<string, mixed> $body */
-    private function completeCartCheckout(array $body): void
+    private function completeCheckout(array $body): void
     {
         $attemptToken = $body['attemptToken'];
         $this->assertIsString($attemptToken);
@@ -2569,19 +2663,15 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->sessionPaymentStatus = 'paid';
         $this->paymentIntentStatus = 'succeeded';
         (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcile($pageUuid, 'cs_test_browser');
-
-        // Subsequent creation requests represent a separate, open Session.
-        $this->sessionStatus = 'open';
-        $this->sessionPaymentStatus = 'unpaid';
-        $this->paymentIntentStatus = 'requires_payment_method';
     }
 
-    private function changeStoreCurrency(string $currency): void
+    /** @param array<string, mixed> $options */
+    private function changeStoreConfiguration(array $options): void
     {
         // Keep the submitting browser and its accepted action across configuration changes.
         $sessions = $this->kirby->sessions();
         $this->kirby = $this->kirby->clone(['options' => [
-            'programmatordev.stripe-checkout' => ['settings' => ['currency' => $currency]],
+            'programmatordev.stripe-checkout' => $options,
         ]]);
         $this->kirby->setCurrentLanguage('en');
         (new ReflectionProperty(App::class, 'sessions'))->setValue($this->kirby, $sessions);
@@ -2650,6 +2740,13 @@ final class CheckoutRoutesTest extends KirbyTestCase
             if ($method === 'post') {
                 $expiresAt = $parameters['expires_at'] ?? null;
                 $this->assertIsInt($expiresAt);
+
+                // Subsequent reads belong to the new Session, even if the previous one expired or completed.
+                $this->sessionStatus = 'open';
+                $this->sessionPaymentStatus = 'unpaid';
+                $this->paymentIntentStatus = 'requires_payment_method';
+                $this->paymentNextAction = null;
+
                 /** @var array<string, mixed> $parameters */
                 $this->sessionRequest = $parameters;
                 $this->session = [
@@ -2657,8 +2754,6 @@ final class CheckoutRoutesTest extends KirbyTestCase
                     'object' => 'checkout.session',
                     'created' => $expiresAt - 86400,
                     'expires_at' => $expiresAt,
-                    'status' => 'open',
-                    'payment_status' => 'unpaid',
                     'livemode' => false,
                     'mode' => 'payment',
                     'ui_mode' => $parameters['ui_mode'],

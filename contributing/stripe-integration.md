@@ -20,6 +20,8 @@ The plugin uses the authorized attempt token to identify a purchase. The Cart re
 
 For Direct Checkout, the plugin treats a changed selection on an eligible form as a new payment attempt. The server issues a fresh token for a separate Order, idempotency key and Checkout Session. The original token still identifies its original purchase. Stripe recommends a new Session per payment attempt. Defining an attempt by the submitted token and customer choices is a plugin decision.
 
+An Order can still show an open Checkout while a completion webhook is in transit. Before accepting a changed selection on that form, the plugin [retrieves the original Session](https://docs.stripe.com/api/checkout/sessions/retrieve) and verifies it against the saved purchase. Only a matching [Session status](https://docs.stripe.com/api/checkout/sessions/object#checkout_session_object-status) of `open` or `expired` permits the change. A failed lookup or a completed Session blocks it, even if payment is still pending. If the Order already records expiry or definitive creation rejection, no lookup is necessary.
+
 The plugin stores no link between the two attempts. Submitting the changed selection again with the original token can create another payable Session, including after a lost response. A Hosted form error can return the new token and Embedded Checkout can resume it on return. A JSON error cannot offer a safe retry with the old token.
 
 ## Retrying a request after a lost response
