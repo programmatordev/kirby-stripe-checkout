@@ -30,6 +30,8 @@ The plugin saves the exact Session request, API version and idempotency key on t
 
 The plugin stops creation retries **23 hours after the Order was created**. This leaves an hour of margin. Reaching the deadline says nothing about whether Stripe received the request.
 
+Stripe's [retry directive](https://docs.stripe.com/error-low-level#should-retry) applies to the failed request. The plugin decides separately whether a Hosted form can offer a replacement. A definitive creation failure or a verified [expired Session](https://docs.stripe.com/api/checkout/sessions/object#checkout_session_object-status) permits a fresh attempt. A failed lookup or a rejected replay of an uncertain creation leaves the original purchase unresolved.
+
 For example, if the customer submitted a €16 item and the merchant later changed its price to €19, recovery uses the saved €16 request. A new purchase uses current pricing. See [creation and safe retries](../docs/session-requests.md#creation-and-safe-retries).
 
 ## Leaving Checkout and Session expiry

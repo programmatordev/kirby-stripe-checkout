@@ -76,11 +76,14 @@ final readonly class SavedPurchase
 
         $type = CheckoutSessionFailureType::from($providerFailure['type']);
 
-        // A replay can be rejected without resolving the original POST. Keep the rejection on the Order for diagnosis.
-        if ($type === CheckoutSessionFailureType::Rejected && $data['checkoutStatus'] === CheckoutStatus::CreationUncertain->value) {
-            return CheckoutSessionFailureType::Uncertain;
+        if ($data['checkoutStatus'] !== CheckoutStatus::CreationUncertain->value) {
+            return $type;
         }
 
-        return $type;
+        // A failed replay cannot settle the original POST. Keep the provider failure on the Order for diagnosis.
+        return match ($type) {
+            CheckoutSessionFailureType::Rejected, CheckoutSessionFailureType::Unavailable => CheckoutSessionFailureType::Uncertain,
+            default => $type,
+        };
     }
 }

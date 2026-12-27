@@ -10,6 +10,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutSessionException;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\InvalidSessionRequestException;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Exception\MoneyException;
+use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
@@ -28,7 +29,7 @@ enum CheckoutRecoveryDecision
     public static function afterFailure(
         CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization,
         BrowserAttempt $browserAttempt,
-        bool $submissionResolved,
+        ?CheckoutSubmission $checkoutSubmission,
         Throwable $failure,
     ): self {
         if ($browserAttempt->boundAt() === null) {
@@ -37,28 +38,30 @@ enum CheckoutRecoveryDecision
 
         // A matching request may still be saving the Order when validation fails.
         // Use the original authorization because the token may have been bound during validation.
-        if ($submissionResolved === false && $checkoutSubmissionAuthorization->changesDirectSelection() === false) {
+        if ($checkoutSubmission === null && $checkoutSubmissionAuthorization->changesDirectSelection() === false) {
             return self::Reuse;
         }
 
         if ($failure instanceof CheckoutSessionException) {
-            return match ($failure->errorCode()) {
-                CheckoutErrorCode::SESSION_UNCERTAIN,
-                CheckoutErrorCode::SESSION_UNAVAILABLE,
-                CheckoutErrorCode::SESSION_ATTACHMENT_FAILED => $failure->isRetryable() ? self::Reuse : self::Stop,
-                default => self::Fresh,
+            // A rejected lookup says nothing about whether the original Session can still be paid.
+            return match ($failure->checkoutStatus()) {
+                CheckoutStatus::CreationFailed, CheckoutStatus::Expired => self::Fresh,
+                default => $failure->isRetryable() ? self::Reuse : self::Stop,
             };
         }
 
-        if ($failure instanceof CheckoutInputException) {
-            return match ($failure->errorCode()) {
-                CheckoutErrorCode::ATTEMPT_CONFLICT, CheckoutErrorCode::ATTEMPT_LIMIT_REACHED => self::Stop,
-                default => self::Fresh,
-            };
+        if ($failure instanceof CheckoutInputException && in_array($failure->errorCode(), [
+            CheckoutErrorCode::ATTEMPT_CONFLICT,
+            CheckoutErrorCode::ATTEMPT_LIMIT_REACHED,
+        ], true)) {
+            return self::Stop;
         }
 
+        // Only a known preparation error can release a new purchase. An unexpected failure may follow a write.
         return match (true) {
             $failure instanceof OrderStorageException, $failure instanceof OrderQueryException => self::Reuse,
+            $checkoutSubmission?->purchase() instanceof SavedPurchase => self::Stop,
+            $failure instanceof CheckoutInputException,
             $failure instanceof OrderDataException && $failure->errorCode() === OrderErrorCode::NUMBER_INVALID,
             $failure instanceof InvalidSessionRequestException, $failure instanceof ConfigurationException,
             $failure instanceof ProductException, $failure instanceof ShippingException, $failure instanceof MoneyException => self::Fresh,

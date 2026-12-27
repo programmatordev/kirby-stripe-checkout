@@ -1252,8 +1252,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
                 now: $now,
             );
             $this->fail('Expected the terminal observation to close the attempt.');
-        } catch (CheckoutInputException $error) {
+        } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.attempt_closed', $error->errorCode());
+            $this->assertSame(CheckoutStatus::Expired, $error->checkoutStatus());
         }
     }
 

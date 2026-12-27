@@ -196,7 +196,7 @@ final class CheckoutSessionCreator
         }
 
         if (in_array($purchase->checkoutStatus, [CheckoutStatus::Creating, CheckoutStatus::CreationUncertain], true) === false) {
-            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
+            throw CheckoutSessionException::closed($purchase->checkoutStatus);
         }
 
         if ($purchase->nonRetryableFailure !== null) {
@@ -211,17 +211,11 @@ final class CheckoutSessionCreator
             // Look up the UUID again because Kirby caches content on the original Page instance.
             $data = $this->orderPageStore->orderData($purchase->requestContext->order()->pageUuid())
                 ?? throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
-            $presentation = $this->presentationFromConcurrentAssociation(
+            return $this->recoverRecordedOutcome(
                 data: $data,
                 requestContext: $purchase->requestContext,
                 sessionRequest: $purchase->sessionRequest,
-            );
-
-            if ($presentation !== null) {
-                return $presentation;
-            }
-
-            throw new CheckoutSessionException(CheckoutErrorCode::ATTEMPT_RETRY_EXPIRED);
+            ) ?? throw new CheckoutSessionException(CheckoutErrorCode::ATTEMPT_RETRY_EXPIRED);
         }
 
         // The original POST may still be in flight or its response may have been lost.
@@ -301,27 +295,12 @@ final class CheckoutSessionCreator
                 orderPageUuid: $orderPageUuid,
                 failure: $error->failure(),
             );
-            $data = $this->orderPageStore->data($page);
-            $presentation = $this->presentationFromConcurrentAssociation(
-                data: $data,
+            return $this->recoverRecordedOutcome(
+                data: $this->orderPageStore->data($page),
                 requestContext: $requestContext,
                 sessionRequest: $sessionRequest,
-            );
-
-            if ($presentation !== null) {
-                return $presentation;
-            }
-
-            $nonRetryableFailure = SavedPurchase::nonRetryableFailureFromOrderData($data);
-
-            if ($nonRetryableFailure !== null) {
-                throw new CheckoutSessionException(
-                    errorCode: CheckoutErrorCode::forSessionFailure($nonRetryableFailure),
-                    previous: $error,
-                );
-            }
-
-            throw $this->sessionException($error);
+                previous: $error,
+            ) ?? throw $this->sessionException($error);
         }
 
         try {
@@ -341,17 +320,12 @@ final class CheckoutSessionCreator
                     requestId: $sessionRecord->requestId,
                 ),
             );
-            $presentation = $this->presentationFromConcurrentAssociation(
+            return $this->recoverRecordedOutcome(
                 data: $this->orderPageStore->data($page),
                 requestContext: $requestContext,
                 sessionRequest: $sessionRequest,
-            );
-
-            if ($presentation !== null) {
-                return $presentation;
-            }
-
-            throw $error;
+                previous: $error,
+            ) ?? throw $error;
         }
 
         try {
@@ -391,7 +365,7 @@ final class CheckoutSessionCreator
         $status = CheckoutStatus::from(OrderData::text($data['checkoutStatus']));
 
         if (in_array($status, [CheckoutStatus::Complete, CheckoutStatus::Expired], true)) {
-            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
+            throw CheckoutSessionException::closed($status);
         }
 
         if ($status !== CheckoutStatus::Open) {
@@ -434,7 +408,9 @@ final class CheckoutSessionCreator
             }
 
             // Canonical state remains with reconciliation; this read only blocks presentation of a closed Session.
-            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
+            throw CheckoutSessionException::closed(
+                $sessionRecord->status === Session::STATUS_EXPIRED ? CheckoutStatus::Expired : CheckoutStatus::Complete,
+            );
         }
 
         $session = $this->sessionFactory->create(
@@ -557,10 +533,11 @@ final class CheckoutSessionCreator
     }
 
     /** @param array<string, mixed> $data Fresh Order data after a failed or expired creation attempt. */
-    private function presentationFromConcurrentAssociation(
+    private function recoverRecordedOutcome(
         array $data,
         SessionRequestContext $requestContext,
         SessionRequest $sessionRequest,
+        ?Throwable $previous = null,
     ): ?CheckoutSessionPresentation {
         $status = CheckoutStatus::from(OrderData::string($data['checkoutStatus']));
 
@@ -582,7 +559,18 @@ final class CheckoutSessionCreator
         }
 
         if (in_array($status, [CheckoutStatus::Complete, CheckoutStatus::Expired], true)) {
-            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
+            throw CheckoutSessionException::closed($status);
+        }
+
+        // A concurrent submission may have recorded a stronger outcome than the failure we just observed.
+        $nonRetryableFailure = SavedPurchase::nonRetryableFailureFromOrderData($data);
+
+        if ($nonRetryableFailure !== null) {
+            throw new CheckoutSessionException(
+                errorCode: CheckoutErrorCode::forSessionFailure($nonRetryableFailure),
+                previous: $previous,
+                checkoutStatus: $status,
+            );
         }
 
         return null;

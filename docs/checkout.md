@@ -287,6 +287,10 @@ An uncertain JSON mutation receives `checkout.session_uncertain`. Offer an expli
 
 A temporarily unavailable duplicate presentation read receives `503` with `checkout.session_unavailable`, rather than `202`; it does not create another Session. A correlated Session that Stripe has already completed or expired receives `409` even if its webhook has not updated the local Order yet. This read does not change payment state.
 
+For Hosted forms, render the submission data returned by `checkout()` after the redirect. A definitive creation failure or confirmed Session expiry gives the shopper a fresh attempt. After a completed Session, failed lookup, mismatched Session or elapsed creation retry window, the form keeps the original token while the browser context and any Cart revision still match. For example, once the store restores access to Stripe after a failed lookup, submitting the unchanged form retrieves the original Session.
+
+If a webhook has already confirmed completion, `checkout()` clears the matching Cart and issues a fresh token for the empty Cart. An edited Cart keeps its contents and receives a token for its current revision.
+
 Known errors expose no raw callback/provider details. All endpoint responses are private/no-store and use `Referrer-Policy: no-referrer`, with no permissive CORS. Treat authorized URLs and client secrets as ephemeral private values; do not persist them in content, session state, analytics or logs.
 
 Hosted forms are supported only in hosted Checkout mode. Embedded Checkout remains JSON-only and rejects form/HTML submission with `406`. Both transports use the same safe error mapping; there are no separate plugin pending/error pages.

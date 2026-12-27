@@ -109,7 +109,7 @@ final class CheckoutEndpoint
                     $checkoutRecoveryDecision = CheckoutRecoveryDecision::afterFailure(
                         checkoutSubmissionAuthorization: $checkoutSubmissionAuthorization,
                         browserAttempt: $browserAttempt,
-                        submissionResolved: $checkoutSubmission !== null,
+                        checkoutSubmission: $checkoutSubmission,
                         failure: $failure,
                     );
 
