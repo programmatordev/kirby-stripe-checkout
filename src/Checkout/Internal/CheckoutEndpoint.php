@@ -93,7 +93,10 @@ final class CheckoutEndpoint
                 return $checkoutResponse->failure($httpFailure);
             }
 
-            if ($checkoutRecovery->decision === CheckoutRecoveryDecision::Stop) {
+            // A verified completion supersedes the losing submission's validation error.
+            if ($checkoutRecovery->completedDuringValidation) {
+                $httpFailure = $checkoutFailureMapper->completedCheckout();
+            } elseif ($checkoutRecovery->decision === CheckoutRecoveryDecision::Stop) {
                 $httpFailure = $httpFailure->withoutRetry();
             }
 

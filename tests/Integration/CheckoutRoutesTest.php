@@ -2907,45 +2907,85 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertFreshSubmissionAfterValidationFailure($response, $body, $checkoutSource);
     }
 
-    #[DataProvider('checkoutResponses')]
-    public function testTemporaryValidationFailureCannotInviteARetryAfterCompletion(UiMode $uiMode, string $accept): void
-    {
+    #[DataProvider('checkoutResponsesBySource')]
+    public function testVerifiedCompletionTakesPrecedenceOverLateValidationFailure(
+        CheckoutSource $checkoutSource,
+        UiMode $uiMode,
+        string $accept,
+    ): void {
         $this->restart($uiMode);
-        $body = $this->submission();
+        $body = $this->submission($checkoutSource);
         $providerRequestCount = 0;
-        $this->failValidationAfter(function () use ($body, &$providerRequestCount): void {
+        $this->failValidationAfter(function () use ($body, $checkoutSource, &$providerRequestCount): void {
             $this->send($body);
             $this->completeCheckout($body);
             $providerRequestCount = count($this->requests);
-            // The helper's default product rejection is already non-retryable. A temporary failure exercises the override.
-            throw new RuntimeException('Temporary validation failure.');
+
+            // Cover a temporary failure as well as the helper's default product rejection.
+            if ($checkoutSource === CheckoutSource::Direct) {
+                throw new RuntimeException('Temporary validation failure.');
+            }
         });
 
         $response = $this->sendForm($body, $accept);
         $this->assertSame(CheckoutStatus::Complete->value, $this->orderData($body)['checkoutStatus']);
-        $this->assertCount($providerRequestCount, $this->requests);
+        $message = 'This checkout has already been completed.';
 
         if ($accept === 'application/json') {
-            $this->assertError($response, 503, 'product.resolution_unavailable', false);
-            return;
+            $this->assertError($response, 409, 'checkout.attempt_closed', false);
+            $json = $this->body($response);
+            $this->assertIsArray($json['error']);
+            $this->assertSame($message, $json['error']['message']);
+            $this->assertFalse($json['canSubmit']);
+            $this->assertArrayNotHasKey('submissionData', $json);
+        } else {
+            $this->assertSame(303, $response->code());
+            $location = $response->headers()['Location'];
+            $this->assertIsString($location);
+            $checkoutBootstrap = $this->checkoutAt($location, $checkoutSource);
+            $checkoutError = $checkoutBootstrap->error();
+            $this->assertNotNull($checkoutError);
+            $this->assertSame('checkout.attempt_closed', $checkoutError->code());
+            $this->assertSame($message, $checkoutError->message());
+            $this->assertFalse($checkoutError->retryable());
+
+            if ($checkoutSource === CheckoutSource::Cart) {
+                // Reading cart() here could clear the Cart and hide a missed clear on redirect.
+                $cartStore = new KirbySessionCartStore($this->kirby->session(), static fn(): string => 'cart');
+                $this->assertSame([], $cartStore->read()->entries());
+            } else {
+                $this->assertFalse($checkoutBootstrap->canSubmit());
+                $this->assertSame($body['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
+            }
         }
 
-        $location = $response->headers()['Location'];
-        $this->assertIsString($location);
-        $checkoutBootstrap = $this->checkoutAt($location);
-        $checkoutError = $checkoutBootstrap->error();
-        $this->assertNotNull($checkoutError);
-        $this->assertSame('product.resolution_unavailable', $checkoutError->code());
-        $this->assertFalse($checkoutError->retryable());
-        $this->assertSame($body['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
+        $this->assertCount($providerRequestCount, $this->requests);
     }
 
-    /** @return iterable<string, array{UiMode, string}> */
-    public static function checkoutResponses(): iterable
+    /** @return iterable<string, array{CheckoutSource, UiMode, string}> */
+    public static function checkoutResponsesBySource(): iterable
     {
-        yield 'Hosted HTML' => [UiMode::Hosted, 'text/html'];
-        yield 'Hosted JSON' => [UiMode::Hosted, 'application/json'];
-        yield 'Embedded JSON' => [UiMode::Embedded, 'application/json'];
+        foreach (CheckoutSource::cases() as $checkoutSource) {
+            yield $checkoutSource->value . ' Hosted HTML' => [$checkoutSource, UiMode::Hosted, 'text/html'];
+            yield $checkoutSource->value . ' Hosted JSON' => [$checkoutSource, UiMode::Hosted, 'application/json'];
+            yield $checkoutSource->value . ' Embedded JSON' => [$checkoutSource, UiMode::Embedded, 'application/json'];
+        }
+    }
+
+    public function testCompletionForADifferentDirectQuantityPreservesTheValidationError(): void
+    {
+        $body = $this->submission(CheckoutSource::Direct);
+        $changed = $body;
+        $changed['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $this->failValidationAfter(function () use ($changed): void {
+            $this->send($changed);
+            $this->completeCheckout($changed);
+        });
+
+        $response = $this->send($body);
+        $this->assertSame(CheckoutStatus::Complete->value, $this->orderData($changed)['checkoutStatus']);
+        $this->assertError($response, 409, 'product.unavailable', false);
+        $this->assertFalse($this->body($response)['canSubmit']);
     }
 
     #[DataProvider('uncertainCreationRetries')]

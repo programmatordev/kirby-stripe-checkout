@@ -170,6 +170,8 @@ If a webhook completes Checkout and the browser never follows the return URL, th
 
 For example, the customer opens two Cart forms and completes Checkout in the first tab. If submitting the second form triggers the deferred clear, the plugin rejects the submission with `checkout.attempt_closed` without creating another Order or calling Stripe. This also applies when the tabs use different languages. If the Cart has already been cleared or edited, the usual revision check rejects the stale form.
 
+If two submissions use the same attempt and one completes Checkout while the other is still validating, a verified completion takes precedence over the validation error only when the selections match. The matching submission receives `checkout.attempt_closed` with the [translatable](translations.md) message `checkout.already_completed`. Checkout completion alone does not confirm payment.
+
 Embedded resume is intended for a customer who leaves Embedded Checkout for an external payment step and returns without completing Checkout. For example, a bank authorization may be cancelled or fail while the Stripe Checkout Session remains open. The return destination can then mount that same Session again so the customer can retry or choose another payment method without creating another Order or Session.
 
 On a page that already renders the original form, use the usual `checkout()` call with the same source and optional ID. If you want to mount Checkout automatically, do so only when that form's `$checkoutBootstrap->isResuming()` is true.

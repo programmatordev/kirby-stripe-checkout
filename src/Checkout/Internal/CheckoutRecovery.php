@@ -13,6 +13,7 @@ final readonly class CheckoutRecovery
         public BrowserAttempt $browserAttempt,
         public CheckoutRecoveryDecision $decision,
         public CheckoutSubmissionInput $submittedInput,
+        public bool $completedDuringValidation = false,
     ) {}
 
     public function retryInput(?CheckoutSubmissionInput $previousRetryInput): ?CheckoutSubmissionInput

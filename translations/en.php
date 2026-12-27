@@ -493,6 +493,7 @@ return [
     'programmatordev.stripe-checkout.checkout.attempt_token_invalid' => 'This checkout action is unavailable. Return to the store and review your purchase.',
     'programmatordev.stripe-checkout.checkout.attempt_conflict' => 'Checkout details have changed. Return to the store and review your purchase.',
     'programmatordev.stripe-checkout.checkout.attempt_closed' => 'This checkout action is closed. Return to the store to review its current result.',
+    'programmatordev.stripe-checkout.checkout.already_completed' => 'This checkout has already been completed.',
     'programmatordev.stripe-checkout.checkout.attempt_retry_expired' => 'We cannot confirm whether Checkout was created. The retry period has ended; contact the store.',
     'programmatordev.stripe-checkout.checkout.cart_disabled' => 'Cart checkout is unavailable. Return to the store.',
     'programmatordev.stripe-checkout.checkout.session_missing' => 'This Checkout is unavailable. Return to the store or contact the store for help.',

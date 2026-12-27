@@ -13,6 +13,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
+use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use Throwable;
@@ -122,6 +123,8 @@ final readonly class CheckoutSubmissionResolver
         DateTimeImmutable $acceptedAt,
     ): CheckoutRecovery {
         $browserAttempt = $checkoutSubmission?->attempt() ?? $checkoutSubmissionAuthorization->attempt();
+        $submittedInput = $checkoutSubmissionAuthorization->input();
+        $completedDuringValidation = false;
 
         // A matching submission can save the Order while validation runs, even on an already bound token.
         // A changed Direct selection has its own check against the original purchase.
@@ -136,12 +139,14 @@ final readonly class CheckoutSubmissionResolver
                 checkedAt: $acceptedAt,
             );
             $savedPurchase = $this->checkoutSessionCreator->verifiedSavedPurchase($browserAttempt);
+
+            // Another submission may have bound this token to different Direct choices after authorization.
+            $completedDuringValidation = $savedPurchase?->checkoutStatus === CheckoutStatus::Complete
+                && $browserAttempt->conflictsWithDirectInput($submittedInput) === false;
             $decision = CheckoutRecoveryDecision::afterValidationFailure($browserAttempt, $savedPurchase);
         } else {
             $decision = CheckoutRecoveryDecision::afterFailure($checkoutSubmission, $failure, $error);
         }
-
-        $submittedInput = $checkoutSubmissionAuthorization->input();
 
         // Keep the token for corrections. A Direct edit only gets its own attempt once accepted.
         if (
@@ -160,6 +165,7 @@ final readonly class CheckoutSubmissionResolver
             browserAttempt: $browserAttempt,
             decision: $decision,
             submittedInput: $submittedInput,
+            completedDuringValidation: $completedDuringValidation,
         );
     }
 }

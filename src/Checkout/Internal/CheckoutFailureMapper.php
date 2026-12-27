@@ -47,6 +47,18 @@ final readonly class CheckoutFailureMapper
 
     public function __construct(private App $kirby) {}
 
+    public function completedCheckout(): CheckoutHttpFailure
+    {
+        return new CheckoutHttpFailure(
+            error: new CheckoutError(
+                code: CheckoutErrorCode::ATTEMPT_CLOSED,
+                message: $this->message('checkout.already_completed'),
+                retryable: false,
+            ),
+            httpStatus: self::HTTP_CONFLICT,
+        );
+    }
+
     public function map(Throwable $failure): CheckoutHttpFailure
     {
         $code = match (true) {

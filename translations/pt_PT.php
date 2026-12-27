@@ -493,6 +493,7 @@ return [
     'programmatordev.stripe-checkout.checkout.attempt_token_invalid' => 'Esta ação de checkout está indisponível. Volte à loja e reveja a compra.',
     'programmatordev.stripe-checkout.checkout.attempt_conflict' => 'Os dados do checkout mudaram. Volte à loja e reveja a compra.',
     'programmatordev.stripe-checkout.checkout.attempt_closed' => 'Esta ação de checkout está encerrada. Volte à loja para consultar o resultado atual.',
+    'programmatordev.stripe-checkout.checkout.already_completed' => 'Este checkout já foi concluído.',
     'programmatordev.stripe-checkout.checkout.attempt_retry_expired' => 'Não foi possível confirmar se o Checkout foi criado. O prazo para repetir terminou; contacte a loja.',
     'programmatordev.stripe-checkout.checkout.cart_disabled' => 'O checkout pelo carrinho está indisponível. Volte à loja.',
     'programmatordev.stripe-checkout.checkout.session_missing' => 'Este Checkout está indisponível. Volte à loja ou contacte a loja para obter ajuda.',
