@@ -21,12 +21,15 @@ use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ValueError;
 
 /** @internal Consumes the current destination reference and projects safe Order facts. */
-final readonly class CheckoutResultResolver
+final class CheckoutResultResolver
 {
+    private ?string $checkoutResultActor = null;
+    private ?CheckoutResult $checkoutResult = null;
+
     public function __construct(
-        private App $kirby,
-        private CheckoutResultStore $results,
-        private OrderPageStore $orders,
+        private readonly App $kirby,
+        private readonly CheckoutResultStore $results,
+        private readonly OrderPageStore $orders,
     ) {}
 
     public function resolve(): ?CheckoutResult
@@ -45,6 +48,18 @@ final readonly class CheckoutResultResolver
 
         $userUuid = $this->kirby->user()?->uuid()?->toString();
         $guestReference = BrowserAttemptContext::guestReferenceFor($userUuid, (string) $this->kirby->csrf());
+        // Kirby user UUIDs include the user:// scheme, so they cannot collide with hexadecimal guest references.
+        $checkoutResultActor = $userUuid ?? $guestReference;
+
+        if ($this->checkoutResultActor === $checkoutResultActor) {
+            return $this->checkoutResult;
+        }
+
+        // The session reference was consumed. Keep the result for its owner across temporary impersonation.
+        if ($this->checkoutResult !== null) {
+            return null;
+        }
+
         $state = $this->results->consume(
             reference: $reference,
             userUuid: $userUuid,
@@ -53,10 +68,14 @@ final readonly class CheckoutResultResolver
             checkedAt: new DateTimeImmutable(),
         );
 
-        if ($state === null) {
-            return null;
-        }
+        $this->checkoutResult = $state === null ? null : $this->resultFromState($state);
+        $this->checkoutResultActor = $checkoutResultActor;
 
+        return $this->checkoutResult;
+    }
+
+    private function resultFromState(CheckoutResultState $state): CheckoutResult
+    {
         $pageUuid = $state->pageUuid();
 
         if ($pageUuid === null) {

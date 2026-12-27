@@ -439,12 +439,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
     public function testLoginPreservesTheCartWhenTheGuestCheckoutCompletesBeforeSubmission(): void
     {
-        /** @var User $user */
-        $user = $this->kirby->impersonate('kirby', fn() => $this->kirby->users()->create([
-            'email' => 'checkout@example.test',
-            'role' => 'admin',
-            'password' => 'test-password-123',
-        ]));
+        $user = $this->createCustomer('checkout@example.test');
         $stripeCheckout = new StripeCheckout($this->kirby);
         $cart = $stripeCheckout->cart();
         $this->assertNotNull($cart);
@@ -2257,6 +2252,66 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
     }
 
+    public function testTemporaryImpersonationPreservesTheCustomersEmbeddedReturn(): void
+    {
+        $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        $this->followEmbeddedReturn();
+
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        // Impersonation must leave both the unread session reference and the customer's memoized result intact.
+        $this->assertNull($this->kirby->impersonate('kirby', $stripeCheckout->checkoutResult(...)));
+        $checkoutResult = $stripeCheckout->checkoutResult();
+        $this->assertNotNull($checkoutResult?->order());
+
+        $this->assertNull($this->kirby->impersonate('kirby', $stripeCheckout->checkoutResult(...)));
+        $this->assertSame($checkoutResult, $stripeCheckout->checkoutResult());
+        $this->assertSame($body['attemptToken'], $stripeCheckout->checkout()->submissionData()['attemptToken']);
+    }
+
+    #[DataProvider('checkoutCustomerChanges')]
+    public function testEmbeddedReturnIsPrivateAfterTheCustomerChangesInTheSameRequest(?string $initialEmail, ?string $nextEmail): void
+    {
+        $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
+
+        if ($initialEmail !== null) {
+            $this->createCustomer($initialEmail)->loginPasswordless();
+        }
+
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        $this->followEmbeddedReturn();
+
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $checkoutResult = $stripeCheckout->checkoutResult();
+        $this->assertNotNull($checkoutResult?->order());
+        $this->assertSame($body['attemptToken'], $stripeCheckout->checkout()->submissionData()['attemptToken']);
+
+        if ($nextEmail === null) {
+            $this->kirby->auth()->logout();
+        } else {
+            $this->createCustomer($nextEmail)->loginPasswordless();
+        }
+
+        $this->assertNull($stripeCheckout->checkoutResult());
+        $checkoutBootstrap = $stripeCheckout->checkout();
+        $this->assertFalse($checkoutBootstrap->isResuming());
+        $submissionData = $checkoutBootstrap->submissionData();
+        $this->assertArrayHasKey('revision', $submissionData);
+        $this->assertSame($body['revision'], $submissionData['revision']);
+        $this->assertNotSame($body['attemptToken'], $submissionData['attemptToken']);
+    }
+
+    /** @return iterable<string, array{?string, ?string}> */
+    public static function checkoutCustomerChanges(): iterable
+    {
+        yield 'login' => [null, 'first@example.test'];
+        yield 'logout' => ['first@example.test', null];
+        yield 'switch accounts' => ['first@example.test', 'second@example.test'];
+        yield 'guest CSRF rotation' => [null, null];
+    }
+
     public function testEmbeddedOpenReturnRejectsResumeAfterTheCartChanges(): void
     {
         $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
@@ -3445,6 +3500,28 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertInstanceOf(Response::class, $response);
 
         return $response;
+    }
+
+    private function followEmbeddedReturn(): void
+    {
+        $returnUrl = $this->requests[0]['parameters']['return_url'];
+        $this->assertIsString($returnUrl);
+        $returned = $this->sendNavigation(str_replace('{CHECKOUT_SESSION_ID}', $this->createdSessionId, $returnUrl));
+        $location = $returned->headers()['Location'];
+        $this->assertIsString($location);
+        $this->setRequest($location);
+    }
+
+    private function createCustomer(string $email): User
+    {
+        /** @var User $user */
+        $user = $this->kirby->impersonate('kirby', fn() => $this->kirby->users()->create([
+            'email' => $email,
+            'role' => 'admin',
+            'password' => 'test-password-123',
+        ]));
+
+        return $user;
     }
 
     private function setRequest(string $url, string $method = 'GET'): void

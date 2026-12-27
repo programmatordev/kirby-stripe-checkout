@@ -14,6 +14,7 @@ use ProgrammatorDev\StripeCheckout\Cart\Cart;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutBootstrap;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResult;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResultResolver;
 use ProgrammatorDev\StripeCheckout\Configuration\Settings;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Money\MoneyFormatter;
@@ -26,9 +27,7 @@ use Throwable;
  */
 final class StripeCheckout
 {
-    private bool $checkoutResultResolved = false;
-
-    private ?CheckoutResult $checkoutResult = null;
+    private ?CheckoutResultResolver $checkoutResultResolver = null;
 
     /**
      * Keeps every operation tied to the Site's active App instead of relying
@@ -76,18 +75,14 @@ final class StripeCheckout
 
     public function checkoutResult(): ?CheckoutResult
     {
-        if ($this->checkoutResultResolved === false) {
-            try {
-                $this->checkoutResult = (new RuntimeFactory($this->kirby))->checkoutResultResolver()->resolve();
-            } catch (Throwable) {
-                // Short-lived presentation state is optional and must not prevent the destination Page from rendering.
-                $this->checkoutResult = null;
-            }
+        try {
+            $this->checkoutResultResolver ??= (new RuntimeFactory($this->kirby))->checkoutResultResolver();
 
-            $this->checkoutResultResolved = true;
+            return $this->checkoutResultResolver->resolve();
+        } catch (Throwable) {
+            // Short-lived presentation state is optional and must not prevent the destination Page from rendering.
+            return null;
         }
-
-        return $this->checkoutResult;
     }
 
     /** @return Pages<Page> */
