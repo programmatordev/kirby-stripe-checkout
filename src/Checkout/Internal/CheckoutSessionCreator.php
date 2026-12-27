@@ -32,7 +32,6 @@ use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailureType;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionGatewayInterface;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionRecord;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\Exception\CheckoutSessionGatewayException;
-use Stripe\Checkout\Session;
 use Throwable;
 
 /** Creates, resumes, and repairs one persisted idempotent Checkout Session attempt. */
@@ -504,12 +503,8 @@ final class CheckoutSessionCreator
 
     private function associatedCheckoutStatus(CheckoutSessionRecord $sessionRecord): CheckoutStatus
     {
-        return match ($sessionRecord->status) {
-            Session::STATUS_OPEN => CheckoutStatus::Open,
-            Session::STATUS_COMPLETE => CheckoutStatus::Complete,
-            Session::STATUS_EXPIRED => CheckoutStatus::Expired,
-            default => throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE),
-        };
+        return CheckoutStatus::fromStripe($sessionRecord->status)
+            ?? throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
     }
 
     private function associate(string $orderPageUuid, CheckoutSession $session): OrderPage

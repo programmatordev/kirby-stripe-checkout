@@ -32,12 +32,7 @@ final class CheckoutSessionReducer
      */
     public function reduce(array $data, CheckoutSessionObservation $observation, DateTimeImmutable $now): array
     {
-        $checkoutStatus = match ($observation->status()) {
-            Session::STATUS_OPEN => CheckoutStatus::Open,
-            Session::STATUS_COMPLETE => CheckoutStatus::Complete,
-            Session::STATUS_EXPIRED => CheckoutStatus::Expired,
-            default => throw new OrderDataException(),
-        };
+        $checkoutStatus = CheckoutStatus::fromStripe($observation->status()) ?? throw new OrderDataException();
         $paymentStatus = $this->paymentStatus($observation, $checkoutStatus);
         $previousStatus = PaymentStatus::from(OrderData::string($data['paymentStatus']));
         $previousCheckout = CheckoutStatus::from(OrderData::string($data['checkoutStatus']));
