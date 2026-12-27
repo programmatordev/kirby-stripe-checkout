@@ -268,7 +268,7 @@ Once the Order and its Stripe request are saved, an unchanged submission uses th
 
 If the plugin cannot read a previously saved Order, it returns `persistence.order_unavailable` and keeps the original action. Once the Order is available again, the same submission can resume within the original retry window.
 
-Failures contain `ok: false` and `error.code`, translated `error.message` and independent `error.retryable`. Never treat an error response as a payment result.
+Failures contain `ok: false` and `error.code`, translated `error.message` and independent `error.retryable`. Hosted forms and JSON use the same recovery decision. If another request has already recorded Checkout completion or ruled out retrying an uncertain creation, a late validation failure reports `retryable: false`. Never treat an error response as a payment result.
 
 | HTTP status | Meaning |
 | --- | --- |

@@ -23,9 +23,6 @@ final class CheckoutEndpoint
         'Referrer-Policy' => 'no-referrer',
     ];
 
-    private const HTTP_OK = 200;
-    private const HTTP_CREATED = 201;
-    private const HTTP_SEE_OTHER = 303;
     private const HTTP_NOT_ACCEPTABLE = 406;
 
     public function __construct(private readonly App $kirby) {}
@@ -39,101 +36,64 @@ final class CheckoutEndpoint
             return new Response('', code: self::HTTP_NOT_ACCEPTABLE, headers: self::HEADERS);
         }
 
-        $checkoutSubmission = null;
-        $attemptTokenChanged = false;
-        $htmlResponse = $responseType === 'text/html';
         $acceptedAt = new DateTimeImmutable();
         $runtimeFactory = new RuntimeFactory($this->kirby);
+        $checkoutFailureMapper = new CheckoutFailureMapper($this->kirby);
+        $isHtml = $responseType === 'text/html';
+        $checkoutResponse = $isHtml
+            ? new CheckoutHtmlResponse(
+                runtimeFactory: $runtimeFactory,
+                checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
+                acceptedAt: $acceptedAt,
+            )
+            : new CheckoutJsonResponse();
 
         try {
-            // Embedded Checkout has no HTML representation; reject it before parsing or creating anything.
-            if ($htmlResponse && $runtimeFactory->settings()->uiMode() === UiMode::Embedded) {
+            // Embedded Checkout requires JSON, even when the request body is a form.
+            if ($isHtml && $runtimeFactory->settings()->uiMode() === UiMode::Embedded) {
                 throw new CheckoutInputException(RequestErrorCode::UNSUPPORTED_REPRESENTATION);
             }
 
-            // Content-Type owns request decoding independently from the negotiated response representation.
-            $checkoutHttpRequestParser = new CheckoutHttpRequestParser($this->kirby);
-            $checkoutSubmissionInput = CheckoutSubmissionParser::parse($this->kirby, $checkoutHttpRequestParser);
+            $checkoutSubmissionInput = CheckoutSubmissionParser::parse($this->kirby);
             $checkoutSubmissionResolver = $runtimeFactory->checkoutSubmissionResolver();
-            // Keep the authorized attempt so a failed submission can return to its initiating page.
             $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($checkoutSubmissionInput, $acceptedAt);
+        } catch (Throwable $failure) {
+            // Until authorization succeeds there is no trusted attempt or return URL.
+            return $checkoutResponse->failure($checkoutFailureMapper->map($failure));
+        }
+
+        $checkoutSubmission = null;
+
+        try {
             $checkoutSubmission = $checkoutSubmissionResolver->resolve($checkoutSubmissionAuthorization, $acceptedAt);
-            $attemptTokenChanged = $checkoutSubmission->attempt()->token()->value() !== $checkoutSubmissionInput->attemptToken()->value();
             $checkoutSessionPresentation = $runtimeFactory->checkoutSessionCreator()->submit(
                 submission: $checkoutSubmission,
                 attemptStore: $runtimeFactory->browserAttemptStore(),
                 now: $acceptedAt,
             );
 
-            if ($htmlResponse) {
-                $redirectUrl = $checkoutSessionPresentation->redirectUrl();
-
-                if ($redirectUrl === null) {
-                    throw new \LogicException('Hosted Checkout requires a redirect URL.');
-                }
-
-                return $this->redirect($redirectUrl);
-            }
-
-            // The creator validates and authorizes presentation; project only the configured mode's ephemeral credential.
-            $data = ['uiMode' => $checkoutSessionPresentation->uiMode()->value];
-
-            if ($checkoutSessionPresentation->uiMode() === UiMode::Hosted) {
-                $data['redirectUrl'] = $checkoutSessionPresentation->redirectUrl();
-            } else {
-                $data['clientSecret'] = $checkoutSessionPresentation->clientSecret();
-            }
-
-            return Response::json([
-                'ok' => true,
-                'data' => $data,
-            ], code: $checkoutSessionPresentation->isReused() ? self::HTTP_OK : self::HTTP_CREATED, headers: self::HEADERS);
+            return $checkoutResponse->success($checkoutSessionPresentation);
         } catch (Throwable $failure) {
-            $httpFailure = (new CheckoutFailureMapper($this->kirby))->map($failure);
+            $httpFailure = $checkoutFailureMapper->map($failure);
 
-            if ($htmlResponse && isset($checkoutSubmissionResolver, $checkoutSubmissionAuthorization)) {
-                try {
-                    $reference = $checkoutSubmissionResolver->saveFormFailure(
-                        checkoutSubmissionAuthorization: $checkoutSubmissionAuthorization,
-                        checkoutSubmission: $checkoutSubmission,
-                        failure: $failure,
-                        error: $httpFailure->error(),
-                        acceptedAt: $acceptedAt,
-                    );
-                    $location = (new CheckoutUrlBuilder($this->kirby))->formResultUrl(
-                        $checkoutSubmissionAuthorization->attempt()->initiatingUrl(),
-                        $reference,
-                    );
-
-                    return $this->redirect($location);
-                } catch (Throwable) {
-                    // Preserve the original HTTP failure if session storage fails before a safe redirect.
-                }
+            try {
+                $checkoutRecovery = $checkoutSubmissionResolver->recoveryAfterFailure(
+                    checkoutSubmissionAuthorization: $checkoutSubmissionAuthorization,
+                    checkoutSubmission: $checkoutSubmission,
+                    failure: $failure,
+                    error: $httpFailure->error(),
+                    acceptedAt: $acceptedAt,
+                );
+            } catch (Throwable) {
+                // Preserve the original HTTP failure when the browser attempt cannot be recovered.
+                return $checkoutResponse->failure($httpFailure);
             }
 
-            if ($htmlResponse) {
-                return new Response('', code: $httpFailure->httpStatus(), headers: self::HEADERS);
+            if ($checkoutRecovery->decision === CheckoutRecoveryDecision::Stop) {
+                $httpFailure = $httpFailure->withoutRetry();
             }
 
-            $error = $httpFailure->error()->toArray();
-
-            // JSON clients still hold the submitted token. Replaying it after a token change starts another purchase.
-            if ($attemptTokenChanged) {
-                $error['retryable'] = false;
-            }
-
-            return Response::json([
-                'ok' => false,
-                'error' => $error,
-            ], code: $httpFailure->httpStatus(), headers: self::HEADERS);
+            return $checkoutResponse->failure($httpFailure, $checkoutRecovery);
         }
-    }
-
-    private function redirect(string $location): Response
-    {
-        return new Response('', code: self::HTTP_SEE_OTHER, headers: [
-            ...self::HEADERS,
-            'Location' => $location,
-        ]);
     }
 }

@@ -19,9 +19,20 @@ enum CheckoutRecoveryDecision
     case Reuse;
     case Stop;
 
-    public static function allowsReplacement(?CheckoutStatus $checkoutStatus): bool
+    public static function afterValidationFailure(BrowserAttempt $browserAttempt, ?SavedPurchase $savedPurchase): self
     {
-        return $checkoutStatus === CheckoutStatus::CreationFailed || $checkoutStatus === CheckoutStatus::Expired;
+        if ($browserAttempt->boundAt() === null || self::allowsReplacement($savedPurchase?->checkoutStatus)) {
+            return self::Fresh;
+        }
+
+        // A rejected replay can block further creation requests while the original outcome remains uncertain.
+        // If the Session has since been found, the same attempt can still retrieve it.
+        if ($savedPurchase?->checkoutStatus === CheckoutStatus::CreationUncertain && $savedPurchase->nonRetryableFailure !== null) {
+            return self::Stop;
+        }
+
+        // A concurrent submission may still be saving the Order. Only its original attempt can recover it.
+        return $savedPurchase?->checkoutStatus === CheckoutStatus::Complete ? self::Stop : self::Reuse;
     }
 
     public static function afterFailure(?CheckoutSubmission $checkoutSubmission, Throwable $failure, CheckoutError $error): self
@@ -49,5 +60,10 @@ enum CheckoutRecoveryDecision
             CheckoutErrorCode::ATTEMPT_CONFLICT, CheckoutErrorCode::ATTEMPT_LIMIT_REACHED, InternalErrorCode::ERROR => self::Stop,
             default => self::Fresh,
         };
+    }
+
+    private static function allowsReplacement(?CheckoutStatus $checkoutStatus): bool
+    {
+        return $checkoutStatus === CheckoutStatus::CreationFailed || $checkoutStatus === CheckoutStatus::Expired;
     }
 }

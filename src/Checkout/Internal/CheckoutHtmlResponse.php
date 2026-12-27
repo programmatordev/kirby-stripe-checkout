@@ -1,0 +1,63 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
+
+use DateTimeImmutable;
+use Kirby\Http\Response;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSessionPresentation;
+use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
+use Throwable;
+
+/** @internal Redirects a Hosted form to Stripe or back to its initiating page. */
+final readonly class CheckoutHtmlResponse
+{
+    private const HTTP_SEE_OTHER = 303;
+
+    public function __construct(
+        private RuntimeFactory $runtimeFactory,
+        private CheckoutUrlBuilder $checkoutUrlBuilder,
+        private DateTimeImmutable $acceptedAt,
+    ) {}
+
+    public function success(CheckoutSessionPresentation $checkoutSessionPresentation): Response
+    {
+        $redirectUrl = $checkoutSessionPresentation->redirectUrl()
+            ?? throw new \LogicException('Hosted Checkout requires a redirect URL.');
+
+        return $this->redirect($redirectUrl);
+    }
+
+    public function failure(CheckoutHttpFailure $httpFailure, ?CheckoutRecovery $checkoutRecovery = null): Response
+    {
+        if ($checkoutRecovery !== null) {
+            try {
+                // Constructing the store accesses Kirby's session, so defer it until an authorized form needs a redirect.
+                $reference = $this->runtimeFactory->checkoutFormResultStore()->save(
+                    error: $httpFailure->error(),
+                    attempt: $checkoutRecovery->browserAttempt,
+                    retryInput: $checkoutRecovery->retryInput(),
+                    savedAt: $this->acceptedAt,
+                );
+
+                return $this->redirect($this->checkoutUrlBuilder->formResultUrl(
+                    $checkoutRecovery->browserAttempt->initiatingUrl(),
+                    $reference,
+                ));
+            } catch (Throwable) {
+                // Without a saved result, redirecting could issue a competing Checkout attempt.
+            }
+        }
+
+        return new Response('', code: $httpFailure->httpStatus(), headers: CheckoutEndpoint::HEADERS);
+    }
+
+    private function redirect(string $location): Response
+    {
+        return new Response('', code: self::HTTP_SEE_OTHER, headers: [
+            ...CheckoutEndpoint::HEADERS,
+            'Location' => $location,
+        ]);
+    }
+}

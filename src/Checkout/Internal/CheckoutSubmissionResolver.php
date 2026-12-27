@@ -31,7 +31,6 @@ final readonly class CheckoutSubmissionResolver
         private BrowserAttemptStore $browserAttemptStore,
         private OrderPageStore $orderPageStore,
         private CheckoutSessionCreator $checkoutSessionCreator,
-        private CheckoutFormResultStore $checkoutFormResultStore,
         private CartSubmissionFactory $cartSubmissionFactory,
         private DirectSubmissionFactory $directSubmissionFactory,
     ) {}
@@ -115,13 +114,13 @@ final readonly class CheckoutSubmissionResolver
         );
     }
 
-    public function saveFormFailure(
+    public function recoveryAfterFailure(
         CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization,
         ?CheckoutSubmission $checkoutSubmission,
         Throwable $failure,
         CheckoutError $error,
         DateTimeImmutable $acceptedAt,
-    ): string {
+    ): CheckoutRecovery {
         $browserAttempt = $checkoutSubmission?->attempt() ?? $checkoutSubmissionAuthorization->attempt();
 
         // A matching submission can save the Order while validation runs, even on an already bound token.
@@ -136,21 +135,16 @@ final readonly class CheckoutSubmissionResolver
                 browserAttemptContext: $browserAttempt->context(),
                 checkedAt: $acceptedAt,
             );
-            $checkoutStatus = $this->checkoutSessionCreator->verifiedLocalCheckoutStatus($browserAttempt);
-            $issueFreshAttempt = $browserAttempt->boundAt() === null || CheckoutRecoveryDecision::allowsReplacement($checkoutStatus);
+            $savedPurchase = $this->checkoutSessionCreator->verifiedSavedPurchase($browserAttempt);
+            $decision = CheckoutRecoveryDecision::afterValidationFailure($browserAttempt, $savedPurchase);
         } else {
-            $checkoutRecoveryDecision = CheckoutRecoveryDecision::afterFailure($checkoutSubmission, $failure, $error);
-            $issueFreshAttempt = $checkoutRecoveryDecision === CheckoutRecoveryDecision::Fresh;
+            $decision = CheckoutRecoveryDecision::afterFailure($checkoutSubmission, $failure, $error);
         }
 
-        // Only a fresh form can discard the submitted token. A stopped purchase must keep its binding too.
-        return $this->checkoutFormResultStore->save(
-            error: $error,
-            attempt: $browserAttempt,
-            retryInput: $issueFreshAttempt
-                ? null
-                : $checkoutSubmissionAuthorization->input()->withAttemptToken($browserAttempt->token()),
-            savedAt: $acceptedAt,
+        return new CheckoutRecovery(
+            browserAttempt: $browserAttempt,
+            decision: $decision,
+            submittedInput: $checkoutSubmissionAuthorization->input(),
         );
     }
 }

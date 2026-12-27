@@ -17,14 +17,14 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
  */
 final class CheckoutSubmissionParser
 {
-    public static function parse(App $kirby, ?CheckoutHttpRequestParser $requestParser = null): CheckoutSubmissionInput
+    public static function parse(App $kirby): CheckoutSubmissionInput
     {
-        $requestParser ??= new CheckoutHttpRequestParser($kirby);
-        $body = $requestParser->body();
-        $requestParser->assertCsrf($body);
+        $checkoutHttpRequestParser = new CheckoutHttpRequestParser($kirby);
+        $body = $checkoutHttpRequestParser->body();
+        $checkoutHttpRequestParser->assertCsrf($body);
         self::assertOrigin($kirby);
 
-        if ($requestParser->isJson() === false) {
+        if ($checkoutHttpRequestParser->isJson() === false) {
             unset($body['csrf']);
         }
 
@@ -59,10 +59,10 @@ final class CheckoutSubmissionParser
                 throw new CheckoutInputException(RequestErrorCode::INVALID_BODY);
             }
         } else {
-            $items = ProductRequestData::parseHttpList($body['items'] ?? null, json: $requestParser->isJson());
+            $items = ProductRequestData::parseHttpList($body['items'] ?? null, json: $checkoutHttpRequestParser->isJson());
             $shippingCountry = $body['shippingCountry'] ?? null;
 
-            if ($requestParser->isJson() === false && $shippingCountry === '') {
+            if ($checkoutHttpRequestParser->isJson() === false && $shippingCountry === '') {
                 $shippingCountry = null;
             }
 

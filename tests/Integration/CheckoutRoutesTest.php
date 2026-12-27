@@ -2681,6 +2681,75 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertFreshSubmissionAfterValidationFailure($response, $body, $checkoutSource);
     }
 
+    #[DataProvider('checkoutResponses')]
+    public function testTemporaryValidationFailureCannotInviteARetryAfterCompletion(UiMode $uiMode, string $accept): void
+    {
+        $this->restart($uiMode);
+        $body = $this->submission();
+        $providerRequestCount = 0;
+        $this->failValidationAfter(function () use ($body, &$providerRequestCount): void {
+            $this->send($body);
+            $this->completeCheckout($body);
+            $providerRequestCount = count($this->requests);
+            // The helper's default product rejection is already non-retryable. A temporary failure exercises the override.
+            throw new RuntimeException('Temporary validation failure.');
+        });
+
+        $response = $this->sendForm($body, $accept);
+        $this->assertSame(CheckoutStatus::Complete->value, $this->orderData($body)['checkoutStatus']);
+        $this->assertCount($providerRequestCount, $this->requests);
+
+        if ($accept === 'application/json') {
+            $this->assertError($response, 503, 'product.resolution_unavailable', false);
+            return;
+        }
+
+        $location = $response->headers()['Location'];
+        $this->assertIsString($location);
+        $checkoutBootstrap = $this->checkoutAt($location);
+        $checkoutError = $checkoutBootstrap->error();
+        $this->assertNotNull($checkoutError);
+        $this->assertSame('product.resolution_unavailable', $checkoutError->code());
+        $this->assertFalse($checkoutError->retryable());
+        $this->assertSame($body['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
+    }
+
+    /** @return iterable<string, array{UiMode, string}> */
+    public static function checkoutResponses(): iterable
+    {
+        yield 'Hosted HTML' => [UiMode::Hosted, 'text/html'];
+        yield 'Hosted JSON' => [UiMode::Hosted, 'application/json'];
+        yield 'Embedded JSON' => [UiMode::Embedded, 'application/json'];
+    }
+
+    #[DataProvider('uncertainCreationRetries')]
+    public function testLateValidationFailureRespectsTheSavedRetryDecision(bool $retryable): void
+    {
+        $body = $this->submission();
+        $this->failValidationAfter(function () use ($body, $retryable): void {
+            $this->uncertain = true;
+            $this->send($body);
+
+            // Both replays leave creation uncertain. Only one rules out another attempt with the same key.
+            $this->providerStatus = 429;
+            $this->providerErrorHeaders = $retryable ? [] : ['stripe-should-retry' => 'false'];
+            $this->send($body);
+            throw new RuntimeException('Temporary validation failure.');
+        });
+
+        $response = $this->send($body);
+        $this->assertSame(CheckoutStatus::CreationUncertain->value, $this->orderData($body)['checkoutStatus']);
+        $this->assertSame(['post', 'post'], array_column($this->requests, 'method'));
+        $this->assertError($response, 503, 'product.resolution_unavailable', $retryable);
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function uncertainCreationRetries(): iterable
+    {
+        yield 'temporary rate limit' => [true];
+        yield 'provider declined a retry' => [false];
+    }
+
     public function testCartRetryAfterLateValidationFailureReusesTheAcceptedOrder(): void
     {
         $body = $this->submission(CheckoutSource::Cart);

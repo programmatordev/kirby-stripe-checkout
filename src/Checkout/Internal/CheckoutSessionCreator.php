@@ -87,7 +87,7 @@ final class CheckoutSessionCreator
     }
 
     /** A failed validation can consult the winning Order, but must never contact Stripe. */
-    public function verifiedLocalCheckoutStatus(BrowserAttempt $browserAttempt): ?CheckoutStatus
+    public function verifiedSavedPurchase(BrowserAttempt $browserAttempt): ?SavedPurchase
     {
         // The creator records persistence before contacting Stripe, so an earlier failure has no provider outcome to check.
         if ($browserAttempt->orderPersisted() === false) {
@@ -101,9 +101,9 @@ final class CheckoutSessionCreator
                 return null;
             }
 
-            $purchase = new SavedPurchase($data);
-            $this->assertSameBrowserAttempt($purchase, $browserAttempt);
-            return $purchase->checkoutStatus;
+            $savedPurchase = new SavedPurchase($data);
+            $this->assertSameBrowserAttempt($savedPurchase, $browserAttempt);
+            return $savedPurchase;
         } catch (OrderQueryException|CheckoutInputException) {
             return null;
         }

@@ -146,13 +146,18 @@ final class RuntimeFactory
                 $browserAttemptStore,
             ),
             browserAttemptStore: $browserAttemptStore,
-            formResultStore: new CheckoutFormResultStore($session),
+            formResultStore: $this->checkoutFormResultStore(),
         );
     }
 
     public function browserAttemptStore(): BrowserAttemptStore
     {
         return new BrowserAttemptStore($this->kirby->session());
+    }
+
+    public function checkoutFormResultStore(): CheckoutFormResultStore
+    {
+        return new CheckoutFormResultStore($this->kirby->session());
     }
 
     public function checkoutResultStore(): CheckoutResultStore
@@ -196,7 +201,6 @@ final class RuntimeFactory
             browserAttemptStore: $browserAttemptStore,
             orderPageStore: $this->orderPageStore(),
             checkoutSessionCreator: $checkoutSessionCreator,
-            checkoutFormResultStore: new CheckoutFormResultStore($session),
             cartSubmissionFactory: new CartSubmissionFactory(
                 cartEnabled: $configuration->cartEnabled(),
                 session: $session,
