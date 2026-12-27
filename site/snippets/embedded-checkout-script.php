@@ -20,18 +20,11 @@
             checkoutForm.removeAttribute('aria-busy');
         };
 
-        const fetchClientSecret = async formData => {
+        const fetchClientSecret = async () => {
             let responsePayload;
 
             try {
-                const response = await fetch(checkoutForm.action, {
-                    method: 'POST',
-                    headers: {
-                        Accept: 'application/json',
-                    },
-                    body: new URLSearchParams(formData),
-                });
-                responsePayload = await response.json();
+                responsePayload = await submitCheckoutForm(checkoutForm);
             } catch (error) {
                 await showError();
 
@@ -57,17 +50,11 @@
                 return;
             }
 
-            // FormData excludes the fields once the fieldset is disabled.
-            const formData = new FormData(checkoutForm);
-            checkoutError.hidden = true;
-            checkoutError.textContent = '';
-            checkoutFieldset.disabled = true;
-            checkoutForm.setAttribute('aria-busy', 'true');
             checkoutMount.setAttribute('aria-busy', 'true');
 
             try {
                 // Resolve plugin validation before Stripe creates any embedded visual state.
-                const clientSecret = await fetchClientSecret(formData);
+                const clientSecret = await fetchClientSecret();
                 const stripe = Stripe(checkoutForm.dataset.publishableKey);
                 const checkout = await stripe.createEmbeddedCheckoutPage({
                     fetchClientSecret: async () => clientSecret,

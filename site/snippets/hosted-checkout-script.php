@@ -14,28 +14,13 @@
         event.preventDefault();
 
         const checkoutFieldset = checkoutForm.querySelector('fieldset');
-        const checkoutError = checkoutForm.querySelector('[data-checkout-error]');
 
         if (checkoutFieldset.disabled) {
             return;
         }
 
-        const formData = new FormData(checkoutForm);
-
-        checkoutError.hidden = true;
-        checkoutError.textContent = '';
-        checkoutFieldset.disabled = true;
-        checkoutForm.setAttribute('aria-busy', 'true');
-
         try {
-            const response = await fetch(checkoutForm.action, {
-                method: 'POST',
-                headers: {
-                    Accept: 'application/json',
-                },
-                body: new URLSearchParams(formData),
-            });
-            const responsePayload = await response.json();
+            const responsePayload = await submitCheckoutForm(checkoutForm);
 
             if (
                 responsePayload.ok === true

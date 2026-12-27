@@ -1,4 +1,29 @@
 <script>
+    async function submitCheckoutForm(checkoutForm) {
+        // FormData excludes controls inside a disabled fieldset.
+        const body = new URLSearchParams(new FormData(checkoutForm));
+        const checkoutError = checkoutForm.querySelector('[data-checkout-error]');
+
+        checkoutError.hidden = true;
+        checkoutError.textContent = '';
+        checkoutForm.querySelector('fieldset').disabled = true;
+        checkoutForm.setAttribute('aria-busy', 'true');
+
+        const response = await fetch(checkoutForm.action, {
+            method: 'POST',
+            headers: { Accept: 'application/json' },
+            body,
+        });
+        const responsePayload = await response.json();
+
+        // Even a successful submission can replace the token before a redirect or mount fails.
+        for (const [name, value] of Object.entries(responsePayload.submissionData ?? {})) {
+            checkoutForm.elements.namedItem(name).value = value;
+        }
+
+        return responsePayload;
+    }
+
     function updateDirectShippingField(shippingField, requiresShipping) {
         const shippingSelect = shippingField.querySelector('select');
         const showShippingCountry = requiresShipping && shippingSelect.options.length > 1;

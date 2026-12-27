@@ -237,6 +237,12 @@ const response = await fetch(form.action, {
   headers: { Accept: "application/json" },
   body: new URLSearchParams(new FormData(form))
 });
+const result = await response.json();
+
+// Keep the form up to date before displaying an error, redirecting or mounting Checkout.
+for (const [name, value] of Object.entries(result.submissionData ?? {})) {
+  form.elements.namedItem(name).value = value;
+}
 ```
 
 The form's `csrf` field remains in that encoded body. A client may instead submit JSON to the issued `actionUrl`; retain the native browser session cookie, put `csrf` in the `X-CSRF` header and send the remaining issued fields in the body. Cart selections and shipping country come from the saved cart; do not add replacement `items` or `shippingCountry` fields to Cart submissions.
