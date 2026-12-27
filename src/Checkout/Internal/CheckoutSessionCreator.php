@@ -229,6 +229,12 @@ final class CheckoutSessionCreator
         // Creation may have stopped between saving the Order and updating the browser attempt.
         $attemptStore?->markOrderPersisted($token, $binding, $now);
 
+        if ($purchase->checkoutStatus === CheckoutStatus::Creating && $now < $purchase->retryUntil) {
+            // Either POST can be rejected while the other succeeds. Record the uncertainty before replaying.
+            // https://docs.stripe.com/error-low-level#post-requests
+            $purchase = $this->markCreationUncertain($purchase->requestContext->order()->pageUuid());
+        }
+
         if ($purchase->openSessionAssociation !== null) {
             // Presentation credentials are intentionally not order content.
             // Retrieve the Session again to return a current URL/client secret.
@@ -271,6 +277,21 @@ final class CheckoutSessionCreator
             idempotencyKey: $purchase->idempotencyKey,
             reused: true,
         );
+    }
+
+    private function markCreationUncertain(string $orderPageUuid): SavedPurchase
+    {
+        $orderPage = $this->orderPageStore->update($orderPageUuid, static function (array $data): array {
+            // The original request or a webhook may have settled creation since the first read.
+            if ($data['checkoutStatus'] === CheckoutStatus::Creating->value) {
+                $data['checkoutStatus'] = CheckoutStatus::CreationUncertain->value;
+                $data['creationUncertainAt'] = OrderData::timestamp(new DateTimeImmutable());
+            }
+
+            return $data;
+        });
+
+        return new SavedPurchase($this->orderPageStore->data($orderPage));
     }
 
     private function assertSameBrowserAttempt(SavedPurchase $purchase, BrowserAttempt $browserAttempt): void

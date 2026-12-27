@@ -18,9 +18,9 @@ Before submission, the plugin generates an opaque attempt token containing the f
 
 The hosted URL and client secret are not stored either. An eligible retry uses the exact saved request and key within the 23-hour deadline. Request customization runs only once.
 
-A definitive rejection of the initial request sets the Order to `creation_failed`. A lost connection or an incompatible response during creation leaves the Order in `creation_uncertain`.
+A definitive rejection of a single creation request sets the Order to `creation_failed`. A lost connection or an incompatible response during creation leaves the Order in `creation_uncertain`.
 
-If Stripe rejects a retry after a lost response, the original request may still have succeeded. The Order remains `creation_uncertain`. When Stripe rules out another retry, the plugin stops sending creation requests for that attempt and waits for reconciliation.
+Before repeating a request for an Order still in `creating`, the plugin marks it `creation_uncertain`. Either request can succeed even if Stripe rejects the other. The form keeps the original attempt so the next submission can retrieve the Session once it is saved. If Stripe rules out further retries and no Session has been confirmed, the plugin waits for reconciliation.
 
 ## Customize the request
 

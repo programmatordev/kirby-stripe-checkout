@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use Brick\Money\Money;
 use Closure;
 use DateTimeImmutable;
+use Fiber;
 use Kirby\Cms\App;
 use Kirby\Cms\User;
 use Kirby\Filesystem\Dir;
@@ -15,6 +16,7 @@ use Kirby\Http\Request;
 use Kirby\Http\Response;
 use Kirby\Session\Sessions;
 use Kirby\Toolkit\A;
+use PHPUnit\Framework\Attributes\BackupGlobals;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\KirbySessionCartStore;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
@@ -82,6 +84,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
     private int $resolutions = 0;
     private int $customizations = 0;
+    private bool $pauseSessionCreation = false;
     private bool $uncertain = false;
     private bool $readUnavailable = false;
     private ?int $providerStatus = null;
@@ -854,6 +857,35 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, $this->requests);
     }
 
+    public function testReplayUsesTheSessionOpenedAfterTheFirstOrderRead(): void
+    {
+        $body = $this->submission();
+        $this->assertIsString($body['attemptToken']);
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $acceptedAt = new DateTimeImmutable();
+
+        $this->pauseSessionCreation = true;
+        $original = new Fiber(fn(): Response => $this->send($body));
+        $original->start();
+        $checkoutSubmission = $this->resolveDirectSubmission(
+            runtimeFactory: $runtimeFactory,
+            attemptToken: new AttemptToken($body['attemptToken']),
+            acceptedAt: $acceptedAt,
+        );
+
+        // The original Session is saved between resolving the replay and submitting it.
+        $this->pauseSessionCreation = false;
+        $original->resume();
+        $presentation = $runtimeFactory->checkoutSessionCreator()->submit(
+            submission: $checkoutSubmission,
+            attemptStore: $runtimeFactory->browserAttemptStore(),
+            now: $acceptedAt,
+        );
+
+        $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $presentation->redirectUrl());
+        $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
+    }
+
     public function testRetryAtTheDeadlineRetrievesASessionAssociatedAfterTheFirstOrderRead(): void
     {
         $body = $this->submission();
@@ -1306,6 +1338,52 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(['post', 'post'], array_column($this->requests, 'method'));
         $this->assertNotSame($this->requests[0]['idempotencyKey'], $this->requests[1]['idempotencyKey']);
         $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    // The fibers can finish out of order, leaving the first request's headers in $_SERVER after send() returns.
+    #[BackupGlobals(true)]
+    #[DataProvider('overlappingCreations')]
+    public function testRejectionCannotReplaceAnOverlappingHostedCheckout(CheckoutSource $checkoutSource, bool $rejectOriginal): void
+    {
+        $body = $this->submission($checkoutSource);
+        $submit = fn(): Response => $this->sendForm($body);
+        $original = new Fiber($submit);
+        $replay = new Fiber($submit);
+
+        // Hold both POSTs at the Stripe boundary so either rejection can arrive before the successful response.
+        $this->pauseSessionCreation = true;
+        $original->start();
+        $replay->start();
+        $this->pauseSessionCreation = false;
+        $this->assertSame($this->requests[0], $this->requests[1]);
+
+        $rejected = $rejectOriginal ? $original : $replay;
+        $successful = $rejectOriginal ? $replay : $original;
+        $this->providerStatus = 429;
+        $rejected->resume();
+        $rejectedResponse = $rejected->getReturn();
+        $this->assertInstanceOf(Response::class, $rejectedResponse);
+        $location = $rejectedResponse->headers()['Location'];
+        $this->assertIsString($location);
+        $this->assertSame(CheckoutStatus::CreationUncertain->value, $this->orderData($body)['checkoutStatus']);
+        $checkoutBootstrap = $this->checkoutAt($location, $checkoutSource);
+        $this->assertSame($body['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
+
+        $this->providerStatus = null;
+        $successful->resume();
+        $response = $this->sendForm($checkoutBootstrap->submissionData());
+        $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $response->headers()['Location']);
+        $this->assertSame(['post', 'post', 'get'], array_column($this->requests, 'method'));
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    /** @return iterable<string, array{CheckoutSource, bool}> */
+    public static function overlappingCreations(): iterable
+    {
+        foreach (CheckoutSource::cases() as $checkoutSource) {
+            yield $checkoutSource->value . ' original rejected' => [$checkoutSource, true];
+            yield $checkoutSource->value . ' replay rejected' => [$checkoutSource, false];
+        }
     }
 
     #[DataProvider('checkoutSources')]
@@ -2814,6 +2892,10 @@ final class CheckoutRoutesTest extends KirbyTestCase
                 'parameters' => $parameters,
                 'idempotencyKey' => $idempotencyKey,
             ];
+
+            if ($method === 'post' && $this->pauseSessionCreation) {
+                Fiber::suspend();
+            }
 
             if ($method === 'post' && $this->uncertain) {
                 $this->uncertain = false;

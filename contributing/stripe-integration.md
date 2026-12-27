@@ -34,6 +34,8 @@ The plugin stops creation retries **23 hours after the Order was created**. This
 
 Stripe's [retry directive](https://docs.stripe.com/error-low-level#should-retry) applies to the failed request. The plugin decides separately whether a Hosted form can offer a replacement. A definitive creation failure or a verified [expired Session](https://docs.stripe.com/api/checkout/sessions/object#checkout_session_object-status) permits a fresh attempt. A failed lookup or a rejected replay of an uncertain creation leaves the original purchase unresolved.
 
+Stripe advises [checking that an earlier POST did not succeed and is no longer running](https://docs.stripe.com/error-low-level#post-requests) before switching keys. Before replaying a `creating` Order, the plugin records `creation_uncertain` under the existing Order lock and releases it before contacting Stripe. The plugin does not count in-flight requests, so even two rejections leave the attempt unresolved.
+
 For example, if the customer submitted a €16 item and the merchant later changed its price to €19, recovery uses the saved €16 request. A new purchase uses current pricing. See [creation and safe retries](../docs/session-requests.md#creation-and-safe-retries).
 
 ## Leaving Checkout and Session expiry
