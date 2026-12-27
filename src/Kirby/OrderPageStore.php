@@ -110,7 +110,11 @@ final class OrderPageStore
         CheckoutAttempt $checkoutAttempt,
         DateTimeImmutable $createdAt,
     ): OrderPage {
-        return $this->dispatchCreated($this->persistCreation($context, $checkoutAttempt, $createdAt));
+        $page = $this->persistCreation($context, $checkoutAttempt, $createdAt);
+        $this->dispatchCreated($page);
+
+        // Listeners may update custom fields before delivery finishes.
+        return $this->requirePage($page->id());
     }
 
     private function persistCreation(
@@ -156,7 +160,7 @@ final class OrderPageStore
         return $this->requirePage(OrderSchema::ORDERS_PAGE_ID . '/' . $uuid);
     }
 
-    private function dispatchCreated(OrderPage $page): OrderPage
+    private function dispatchCreated(OrderPage $page): void
     {
         /** @var list<array<string, mixed>> $deliveries */
         $deliveries = $this->data($page)['lifecycleDeliveries'];
@@ -166,9 +170,6 @@ final class OrderPageStore
             uuid: OrderData::string($eventData['pageUuid']),
             deliveryId: OrderData::string($eventData['deliveryId']),
         );
-
-        // Listeners may update custom fields; return the post-hook Page rather than the model read before dispatch and outcome persistence.
-        return $this->requirePage($page->id());
     }
 
     /**
@@ -214,9 +215,17 @@ final class OrderPageStore
             },
         );
 
-        // Only the creator dispatches the event. Listeners can safely reopen the Order once the creation lock is released.
-        if ($createdPage !== null) {
-            $this->dispatchCreated($createdPage);
+        if ($createdPage === null) {
+            return $attempt;
+        }
+
+        // A duplicate can reach Stripe while the creator delivers the hook outside the creation lock.
+        $this->dispatchCreated($createdPage);
+        $data = $this->data($this->requireDraft($createdPage->id()));
+        $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
+
+        if ($data['checkoutStatus'] !== CheckoutStatus::Creating->value || $checkoutAttempt['providerFailure'] !== null) {
+            return new SavedPurchase($data);
         }
 
         return $attempt;
@@ -545,7 +554,6 @@ final class OrderPageStore
         return $this->deleteWhenEligible(
             uuid: $uuid,
             isEligible: static fn(array $data): bool => $policy->isEligible($data, $now),
-            now: $now,
         );
     }
 
@@ -560,16 +568,15 @@ final class OrderPageStore
         return $this->deleteWhenEligible(
             uuid: $uuid,
             isEligible: static fn(array $data): bool => RetentionPolicy::isManuallyEligible($data, $checkedAt),
-            now: $checkedAt,
         );
     }
 
     /** @param Closure(array<string, mixed>): bool $isEligible Checked against current persisted facts under the lock. */
-    private function deleteWhenEligible(string $uuid, Closure $isEligible, ?DateTimeImmutable $now): bool
+    private function deleteWhenEligible(string $uuid, Closure $isEligible): bool
     {
         OrderData::uuid($uuid);
         $pageId = OrderSchema::ORDERS_PAGE_ID . '/' . (new Uri($uuid))->host();
-        $deletion = OrderWriteLock::run($this->kirby, $pageId, function () use ($pageId, $isEligible, $now): ?OrderDeletion {
+        $deletion = OrderWriteLock::run($this->kirby, $pageId, function () use ($pageId, $isEligible): ?OrderDeletion {
             // An earlier cleanup candidate may since have been paid.
             // Eligibility must be checked again against the record protected by this lock.
             $page = $this->requireDraft($pageId);
@@ -582,7 +589,8 @@ final class OrderPageStore
             $customFields = array_filter($page->version('latest')->read('default') ?? [], static fn(string $field): bool => OrderSchema::isReserved($field) === false, ARRAY_FILTER_USE_KEY);
             /** @var list<array<string, mixed>> $entries */
             $entries = $data['lifecycleDeliveries'] ?? [];
-            $data['updatedAt'] = OrderData::timestamp($now ?? new DateTimeImmutable());
+            // The retention cutoff can predate an expiry observed during this same batch.
+            $data['updatedAt'] = max($data['updatedAt'], OrderData::timestamp(new DateTimeImmutable()));
             $event = HookDeliveryLedger::event($data, $customFields, LifecycleEventType::OrderDeleted, HookDeliveryLedger::nextRevision($entries));
 
             try {
@@ -698,7 +706,7 @@ final class OrderPageStore
 
         $allowedCheckoutStatuses = match (CheckoutStatus::from(OrderData::string($before['checkoutStatus']))) {
             CheckoutStatus::Creating => ['creating', 'creation_uncertain', 'creation_failed', 'open', 'complete', 'expired'],
-            CheckoutStatus::CreationUncertain => ['creation_uncertain', 'creation_failed', 'open', 'complete', 'expired'],
+            CheckoutStatus::CreationUncertain => ['creation_uncertain', 'open', 'complete', 'expired'],
             CheckoutStatus::Open => ['open', 'complete', 'expired'],
             // A correlated provider Session can repair a locally closed creation attempt without replaying its POST.
             CheckoutStatus::CreationFailed => ['creation_failed', 'open', 'complete', 'expired'],

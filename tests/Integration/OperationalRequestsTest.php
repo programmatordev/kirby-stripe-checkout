@@ -961,7 +961,7 @@ final class OperationalRequestsTest extends KirbyTestCase
 
         $this->restartRequest($permissions);
         $order = $this->createOrder(new DateTimeImmutable('2026-09-01T00:00:00Z'), 'order-corrupt-dialog');
-        $order->version('latest')->update(['schemaVersion' => '2'], 'default');
+        $order->version('latest')->update(['subtotal' => 'invalid'], 'default');
 
         $this->assertSame([
             'message' => 'Housekeeping completed with some order failures. Review the updated diagnostics before running it again.',
@@ -1146,9 +1146,9 @@ final class OperationalRequestsTest extends KirbyTestCase
     {
         $this->restartRequest(['housekeeping.run' => true]);
         $order = $this->createOrder(new DateTimeImmutable('2026-09-01T00:00:00Z'), 'order-corrupt');
-        $order->version('latest')->update(['schemaVersion' => '2'], 'default');
+        $order->version('latest')->update(['subtotal' => 'invalid'], 'default');
 
-        $response = Panel::router(self::HOUSEKEEPING_PATH);
+        $response = $this->kirby->panel()->router()?->call(self::HOUSEKEEPING_PATH);
 
         $this->assertNotNull($response);
         $this->assertSame(200, $response->code(), $response->body());

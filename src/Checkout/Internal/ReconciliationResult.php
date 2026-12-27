@@ -14,6 +14,7 @@ final readonly class ReconciliationResult
     private function __construct(
         private ReconciliationOutcome $outcome,
         private ?OrderPage $orderPage,
+        private bool $checkoutStatusChanged,
         private ?string $paymentIntentId = null,
         private ?PaymentAction $nextAction = null,
         private ?string $errorCode = null,
@@ -23,6 +24,7 @@ final readonly class ReconciliationResult
     public static function committed(
         OrderPage $orderPage,
         bool $updated,
+        bool $checkoutStatusChanged,
         ?string $paymentIntentId = null,
         ?PaymentAction $nextAction = null,
     ): self {
@@ -33,6 +35,7 @@ final readonly class ReconciliationResult
         return new self(
             outcome: $updated ? ReconciliationOutcome::Updated : ReconciliationOutcome::NoChange,
             orderPage: $orderPage,
+            checkoutStatusChanged: $checkoutStatusChanged,
             paymentIntentId: $paymentIntentId,
             nextAction: $nextAction,
         );
@@ -43,6 +46,7 @@ final readonly class ReconciliationResult
         return new self(
             outcome: ReconciliationOutcome::Failed,
             orderPage: null,
+            checkoutStatusChanged: false,
             errorCode: $errorCode,
             retryable: $retryable,
         );
@@ -51,6 +55,11 @@ final readonly class ReconciliationResult
     public function outcome(): ReconciliationOutcome
     {
         return $this->outcome;
+    }
+
+    public function checkoutStatusChanged(): bool
+    {
+        return $this->checkoutStatusChanged;
     }
 
     public function orderPage(): ?OrderPage

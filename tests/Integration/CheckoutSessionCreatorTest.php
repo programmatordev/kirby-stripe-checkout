@@ -573,9 +573,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
     }
 
-    public function testDiscoveryAfterUncertainCreationDoesNotReplayOrInferFailureFromNoMatch(): void
+    public function testHousekeepingDeletesAnUncertainOrderWithoutContactingStripe(): void
     {
-        $createdAt = new DateTimeImmutable('2026-09-11T12:00:00Z');
+        $createdAt = new DateTimeImmutable('-15 days');
         $configuration = $this->configure(UiMode::Hosted);
         $checkoutContext = $this->checkoutContext();
         $gateway = new FakeCheckoutSessionGateway();
@@ -601,28 +601,19 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $pageUuid = OrderData::pageUuid(self::ORDER_UUID);
         $store = new OrderPageStore($this->kirby);
         $before = $store->data($store->order($pageUuid) ?? $this->fail('Missing uncertain order.'));
+        $this->assertSame(CheckoutStatus::CreationUncertain->value, $before['checkoutStatus']);
         $this->kirby->impersonate('kirby', fn() => (new StripeCheckoutPageStore($this->kirby))->initialize()->update([
             'incompleteOrderRetentionDays' => '14',
         ]));
         $http = $this->createMock(ClientInterface::class);
-        $http->expects($this->once())->method('request')->willReturnCallback(function (string $method, string $url): array {
-            $this->assertSame('get', $method);
-            $this->assertSame('https://api.stripe.com/v1/checkout/sessions', $url);
-
-            return ['{"object":"list","has_more":false,"data":[]}', 200, []];
-        });
+        $http->expects($this->never())->method('request');
         ApiRequestor::setHttpClient($http);
-        $recovery = (new RuntimeFactory($this->kirby))->incompleteOrderRecovery();
-        $this->assertNull($recovery->recover($pageUuid, $createdAt->modify('+7 days')));
-        $progress = $recovery->recover($pageUuid, $createdAt->modify('+14 days'))
-            ?? $this->fail('Expected completed discovery.');
+        $runtimeFactory = new RuntimeFactory($this->kirby);
 
-        $this->assertTrue($progress->complete);
-        $this->assertNull($progress->candidateSessionId);
-        $this->assertSame($before, $store->data($store->order($pageUuid) ?? $this->fail('Discovery removed an unresolved order.')));
-        $this->assertSame(CheckoutStatus::CreationUncertain->value, $before['checkoutStatus']);
+        $outcome = $runtimeFactory->housekeepingRunner()->run()->toArray();
+        $this->assertSame(1, $outcome['deletedOrders']);
+        $this->assertNull($store->order($pageUuid));
         $this->assertCount(1, $gateway->requests);
-        $this->assertFalse($store->deleteEligible(uuid: $pageUuid, policy: new RetentionPolicy($configuration->settings()), now: $createdAt->modify('+40 days')));
     }
 
     public function testAnUncertainFailurePersistsTheExactAttemptBeforeItCanBeRetried(): void
@@ -862,9 +853,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertSame($before, $store->data($page));
         $this->assertSame([], $retryGateway->requests);
         $policy = new RetentionPolicy($configuration->settings());
-        $this->assertFalse($store->deleteEligible($order->pageUuid(), $policy, new DateTimeImmutable('+40 days')));
-        $this->assertFalse($store->deleteManually($order->pageUuid()));
-        $this->assertNotNull($store->order($order->pageUuid()));
+        $this->assertFalse($store->deleteEligible($order->pageUuid(), $policy, $now->modify('+23 hours')));
+        $this->assertFalse($store->deleteManually($order->pageUuid(), $now->modify('+7 days')));
+        $this->assertTrue($store->deleteEligible($order->pageUuid(), $policy, $now->modify('+7 days')));
     }
 
     /** @return iterable<string, array{CheckoutSessionFailureType, CheckoutStatus, string}> */
@@ -1093,6 +1084,108 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $data = $store->data($store->order($order->pageUuid()) ?? $this->fail('Order missing.'));
         $this->assertSame(CheckoutStatus::Open->value, $data['checkoutStatus']);
         $this->assertNull(OrderData::map($data['checkoutAttempt'])['providerFailure']);
+    }
+
+    public function testEarlierSubmissionCanRecordARejectedReplayOnALaterOrder(): void
+    {
+        $acceptedAt = new DateTimeImmutable('-1 minute');
+        $configuration = $this->configure(UiMode::Hosted);
+        $checkoutContext = $this->checkoutContext();
+        // A later submission won the creation lock while the earlier one was still preparing the purchase.
+        $createdAt = $acceptedAt->modify('+1 second');
+        $this->persistUncertainAttempt($configuration, $checkoutContext, $createdAt, retryable: true);
+
+        $checkoutSessionGateway = new FakeCheckoutSessionGateway();
+        $checkoutSessionGateway->creationFailure = new CheckoutSessionGatewayException(
+            failure: new CheckoutSessionFailure(CheckoutSessionFailureType::Rejected, false),
+            error: new RuntimeException('Rejected'),
+        );
+        $beforeReplay = new DateTimeImmutable();
+
+        try {
+            $this->creator($configuration, $checkoutSessionGateway)->create(
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
+                binding: $this->binding(),
+                token: $this->token(),
+                guestReference: 'guest-browser',
+                now: $acceptedAt,
+            );
+            $this->fail('Expected the replay to be rejected.');
+        } catch (CheckoutSessionException $error) {
+            $this->assertSame('checkout.session_uncertain', $error->errorCode());
+            $this->assertFalse($error->isRetryable());
+        }
+
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderData = $orderPageStore->orderData(OrderData::pageUuid(self::ORDER_UUID)) ?? $this->fail('Order missing.');
+        $checkoutAttempt = OrderData::map($orderData['checkoutAttempt']);
+        $providerFailure = OrderData::map($checkoutAttempt['providerFailure']);
+        $this->assertFalse($providerFailure['retryable']);
+        $this->assertGreaterThanOrEqual(OrderData::timestamp($beforeReplay), $providerFailure['occurredAt']);
+    }
+
+    public function testEarlierSubmissionCanAttachASessionToALaterOrder(): void
+    {
+        $acceptedAt = new DateTimeImmutable('-1 minute');
+        $createdAt = $acceptedAt->modify('+1 second');
+        $configuration = $this->configure(UiMode::Embedded);
+        $checkoutContext = $this->checkoutContext(uiMode: UiMode::Embedded);
+        $this->persistUncertainAttempt($configuration, $checkoutContext, $createdAt, retryable: true);
+
+        $orderCreationContext = $this->order($checkoutContext);
+        $sessionRequest = $this->request(checkoutContext: $checkoutContext, configuration: $configuration, now: $createdAt);
+        $checkoutSessionRecord = $this->sessionRecord(order: $orderCreationContext, request: $sessionRequest, now: $createdAt);
+        $beforeReplay = new DateTimeImmutable();
+        $checkoutSessionPresentation = $this->creator($configuration, new FakeCheckoutSessionGateway([$checkoutSessionRecord]))->create(
+            checkoutContext: $checkoutContext,
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
+            binding: $this->binding(),
+            token: $this->token(),
+            guestReference: 'guest-browser',
+            now: $acceptedAt,
+        );
+
+        $this->assertTrue($checkoutSessionPresentation->isReused());
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderData = $orderPageStore->orderData($orderCreationContext->pageUuid()) ?? $this->fail('Order missing.');
+        $this->assertSame($checkoutSessionRecord->id, $orderData['stripeCheckoutSessionId']);
+        $this->assertGreaterThanOrEqual(OrderData::timestamp($beforeReplay), $orderData['checkoutOpenedAt']);
+    }
+
+    public function testLateTimeoutCannotUndoAConcurrentNoRetryDecision(): void
+    {
+        $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
+        $configuration = $this->configure(UiMode::Hosted);
+        $checkoutContext = $this->checkoutContext();
+        $gateway = new FakeCheckoutSessionGateway();
+        $gateway->creationFailure = new CheckoutSessionGatewayException(
+            failure: new CheckoutSessionFailure(CheckoutSessionFailureType::Uncertain, true),
+            error: new RuntimeException('Timeout'),
+        );
+        $gateway->beforeCreate = function () use ($configuration, $checkoutContext, $now): void {
+            $this->persistUncertainAttempt($configuration, $checkoutContext, $now, retryable: false);
+        };
+
+        try {
+            $this->creator($configuration, $gateway)->create(
+                checkoutContext: $checkoutContext,
+                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
+                binding: $this->binding(),
+                token: $this->token(),
+                guestReference: 'guest-browser',
+                now: $now,
+            );
+            $this->fail('Expected the uncertain attempt to wait for reconciliation.');
+        } catch (CheckoutSessionException $error) {
+            $this->assertSame('checkout.session_uncertain', $error->errorCode());
+            $this->assertFalse($error->isRetryable());
+        }
+
+        $store = new OrderPageStore($this->kirby);
+        $data = $store->orderData(OrderData::pageUuid(self::ORDER_UUID)) ?? $this->fail('Order missing.');
+        $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
+        $this->assertFalse(OrderData::map($checkoutAttempt['providerFailure'])['retryable']);
     }
 
     public function testNonRetryableUncertainAttemptWaitsForReconciliation(): void

@@ -245,14 +245,14 @@ The Settings tab provides four policy values. All follow the same Page/PHP prece
 
 | Setting / typed accessor | Default | Meaning |
 | --- | --- | --- |
-| `cleanupIncompleteOrders()` | `true` | Allow cleanup of definite creation failures without a Session and confirmed expired unpaid checkouts. |
-| `incompleteOrderRetentionDays()` | `7` | Whole days from order creation before confirmed incomplete orders can be deleted. |
+| `cleanupIncompleteOrders()` | `true` | Clean up abandoned or failed creation attempts and expired unpaid checkouts. |
+| `incompleteOrderRetentionDays()` | `7` | Whole days from order creation before incomplete orders can be cleaned up. |
 | `cleanupUnpaidOrders()` | `true` | Allow cleanup of completed checkouts whose payment failed. |
 | `unpaidOrderRetentionDays()` | `30` | Whole days after both Checkout completion and payment failure are known. |
 
 For example, `$site->stripeCheckout()->settings()->unpaidOrderRetentionDays()` returns the effective number. The same names without parentheses are available through `setting()` and `all()`, and under `settings` in PHP configuration. PHP booleans must be actual booleans; day counts must be positive integers. `null` leaves the Page/default value in control. Use the category toggle to disable cleanup, not `0` days.
 
-Incomplete means Checkout never completed; it does not mean an unresolved attempt can be deleted by age alone. Still-creating, uncertain and open orders remain protected until a safe terminal outcome is established. A later expiry observation does not restart the incomplete order's creation-based retention period. Pending, paid and no-payment-required orders are protected; refunds and disputes do not erase historical payment success.
+[Housekeeping](orders.md#retention-policy) checks known open Sessions directly with Stripe. It can remove abandoned attempts without a Session ID locally. Pending or failed Stripe events block automatic deletion. Learning about an expiry later does not restart the retention period. Open Sessions and pending, paid or no-payment-required orders remain protected. Refunds and disputes do not erase historical payment success.
 
 Shortening a period can make existing records eligible on the next housekeeping run. The plugin does not schedule housekeeping itself; invoke its CLI command directly or through the host's scheduler.
 

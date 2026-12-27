@@ -9,7 +9,7 @@ use ProgrammatorDev\StripeCheckout\Configuration\Settings;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 
-/** @internal Terminal unpaid eligibility and automatic retention policy; never scans, reconciles or deletes an order. */
+/** @internal Determines when housekeeping can reconcile or delete an Order and when manual deletion is allowed. */
 final readonly class RetentionPolicy
 {
     private const MANUAL_DELETION_SAFETY_DAYS = 1;
@@ -17,42 +17,50 @@ final readonly class RetentionPolicy
     public function __construct(private Settings $settings) {}
 
     /** @param array<string, mixed> $data Validated, freshly loaded canonical facts. */
-    public function needsCheckoutRecovery(array $data, DateTimeImmutable $checkedAt): bool
+    public function sessionIdForRecovery(array $data, DateTimeImmutable $now): ?string
     {
-        if ($this->settings->cleanupIncompleteOrders() === false) {
-            return false;
+        if (in_array($data['checkoutStatus'], [CheckoutStatus::Complete->value, CheckoutStatus::Expired->value], true)) {
+            return null;
         }
 
-        if (in_array($data['checkoutStatus'], [CheckoutStatus::Creating->value, CheckoutStatus::CreationUncertain->value, CheckoutStatus::Open->value], true) === false) {
-            return false;
+        if ($this->incompleteRetentionElapsed($data, $now) === false) {
+            return null;
         }
 
-        // The retention threshold starts recovery, not deletion of an unresolved attempt.
-        return self::oldEnough($data['createdAt'], $this->settings->incompleteOrderRetentionDays(), $checkedAt);
-    }
-
-    /** @param array<string, mixed> $data Validated, freshly loaded canonical facts. */
-    public function needsSessionDiscovery(array $data, DateTimeImmutable $checkedAt): bool
-    {
         if (isset($data['stripeCheckoutSessionId'])) {
-            return false;
+            return OrderData::string($data['stripeCheckoutSessionId']);
         }
 
-        return $this->needsCheckoutRecovery($data, $checkedAt);
+        // A verified webhook can record the Session before its reconciliation succeeds.
+        /** @var list<array<string, mixed>> $events */
+        $events = $data['events'] ?? [];
+
+        return StripeEventLedger::checkoutSessionId($events);
     }
 
     /** @param array<string, mixed> $data Validated, freshly loaded canonical facts. */
     public function isEligible(array $data, DateTimeImmutable $now): bool
     {
+        /** @var list<array<string, mixed>> $events */
+        $events = $data['events'] ?? [];
+
+        // A Session refresh can confirm expiry while a webhook still has work to finish.
+        // Keep the Order available for redelivery of that event.
+        if (StripeEventLedger::hasUnresolvedEvents($events)) {
+            return false;
+        }
+
+        // Checkout only exposes a redirect URL or client secret after the Session association is saved.
+        if (in_array($data['checkoutStatus'], [CheckoutStatus::Creating->value, CheckoutStatus::CreationUncertain->value], true)) {
+            return $this->incompleteRetentionElapsed($data, $now);
+        }
+
         if (self::isTerminalUnpaid($data) === false) {
             return false;
         }
 
         if ($data['checkoutStatus'] !== CheckoutStatus::Complete->value) {
-            // Terminal eligibility is established above; age alone cannot resolve an open or uncertain Checkout.
-            // Recovery may observe expiry later, but it must not restart an incomplete order's retention clock.
-            return $this->settings->cleanupIncompleteOrders()
-                && self::oldEnough($data['createdAt'], $this->settings->incompleteOrderRetentionDays(), $now);
+            return $this->incompleteRetentionElapsed($data, $now);
         }
 
         if ($this->settings->cleanupUnpaidOrders() === false) {
@@ -91,6 +99,14 @@ final readonly class RetentionPolicy
             CheckoutStatus::Complete->value => $data['paymentStatus'] === PaymentStatus::Failed->value,
             default => false,
         };
+    }
+
+    /** @param array<string, mixed> $data */
+    private function incompleteRetentionElapsed(array $data, DateTimeImmutable $now): bool
+    {
+        // The one-day minimum covers the retry window and the Session deadline fixed at Order creation.
+        return $this->settings->cleanupIncompleteOrders()
+            && self::oldEnough($data['createdAt'], $this->settings->incompleteOrderRetentionDays(), $now);
     }
 
     private static function oldEnough(mixed $timestamp, int $days, DateTimeImmutable $now): bool

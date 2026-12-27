@@ -412,6 +412,29 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
     }
 
+    #[DataProvider('uiModes')]
+    public function testRejectedReplayCannotReleaseAnUncertainDirectPurchase(UiMode $uiMode): void
+    {
+        $this->restart($uiMode);
+        $body = $this->submission();
+        $this->uncertain = true;
+        $this->assertError($this->send($body), 202, 'checkout.session_uncertain', true);
+
+        $this->providerStatus = 403;
+        $this->assertError($this->send($body), 202, 'checkout.session_uncertain', false);
+        $orderData = $this->orderData($body);
+        $checkoutAttempt = OrderData::map($orderData['checkoutAttempt']);
+        $this->assertSame(CheckoutStatus::CreationUncertain->value, $orderData['checkoutStatus']);
+        $this->assertSame('provider_rejected', OrderData::map($checkoutAttempt['providerFailure'])['type']);
+
+        $this->providerStatus = null;
+        $this->assertError($this->send($body), 202, 'checkout.session_uncertain', false);
+        $body['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $this->assertError($this->send($body), 409, 'checkout.attempt_conflict', false);
+        $this->assertSame(['post', 'post'], array_column($this->requests, 'method'));
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
     public function testHostedRetryWaitsForTheOriginalOrderToBecomeAvailable(): void
     {
         $body = $this->submission();
@@ -492,6 +515,29 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $this->sendForm($checkout->submissionData())->headers()['Location']);
         $this->assertSame($this->requests[0], $this->requests[1]);
         $this->assertCount(1, $store->orders());
+    }
+
+    #[DataProvider('uiModes')]
+    public function testCreatorHonorsANoRetryResponseRecordedDuringOrderCreated(UiMode $uiMode): void
+    {
+        $this->restart($uiMode);
+        $body = $this->submission();
+        $this->providerStatus = 500;
+        $submit = fn(): Response => $this->send($body);
+        $overlappingResponse = null;
+
+        // The Order is visible to a second submission while the creator is still delivering its hook.
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.order.created' => function () use ($submit, &$overlappingResponse): void {
+                $overlappingResponse = $submit();
+            },
+        ]]);
+
+        $response = $submit();
+        $this->assertInstanceOf(Response::class, $overlappingResponse);
+        $this->assertError($overlappingResponse, 202, 'checkout.session_uncertain', false);
+        $this->assertError($response, 202, 'checkout.session_uncertain', false);
+        $this->assertSame(['post'], array_column($this->requests, 'method'));
     }
 
     public function testRecoveryRecordsPersistenceBeforeRetryingAnInterruptedCreation(): void
@@ -1045,7 +1091,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         yield 'JavaScript followed by a native form' => ['application/json'];
     }
 
-    public function testChangedFormInputCannotReplaceTheSavedRetryOrOverrideADefinitiveRejection(): void
+    public function testHostedFormKeepsTheUncertainPurchaseAfterChangedInputAndARejectedReplay(): void
     {
         $body = $this->submission();
         $this->uncertain = true;
@@ -1064,10 +1110,22 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->providerStatus = 400;
         $location = $this->sendForm($conflict->submissionData())->headers()['Location'];
         $this->assertIsString($location);
-        $rejected = $this->checkoutAt($location);
-        $this->assertSame('checkout.session_rejected', $rejected->error()?->code());
-        $this->assertNotSame($retryData['attemptToken'], $rejected->submissionData()['attemptToken']);
-        $this->assertArrayNotHasKey('items', $rejected->submissionData());
+        $checkout = $this->checkoutAt($location);
+        $this->assertSame('checkout.session_uncertain', $checkout->error()?->code());
+        $this->assertFalse($checkout->error()->retryable());
+        $this->assertSame($retryData, $checkout->submissionData());
+    }
+
+    public function testHostedFormGetsAFreshAttemptAfterAnInitialRejection(): void
+    {
+        $body = $this->submission();
+        $this->providerStatus = 400;
+        $location = $this->sendForm($body)->headers()['Location'];
+        $this->assertIsString($location);
+        $checkout = $this->checkoutAt($location);
+        $this->assertSame('checkout.session_rejected', $checkout->error()?->code());
+        $this->assertNotSame($body['attemptToken'], $checkout->submissionData()['attemptToken']);
+        $this->assertArrayNotHasKey('items', $checkout->submissionData());
     }
 
     public function testConflictingFormCannotBorrowAnotherTabsRetryAfterJsonUncertainty(): void

@@ -250,7 +250,7 @@ final class CheckoutSessionReconciler
             $entries = $data['events'];
 
             if (StripeEventLedger::isComplete($entries, $trigger)) {
-                return ReconciliationResult::committed(orderPage: $page, updated: false);
+                return ReconciliationResult::committed(orderPage: $page, updated: false, checkoutStatusChanged: false);
             }
         }
 
@@ -311,7 +311,8 @@ final class CheckoutSessionReconciler
                         );
                     };
                     $updated = false;
-                    $selectNotifications = function (array $before, array $after) use ($observation, $trigger, &$updated): array {
+                    $checkoutStatusChanged = false;
+                    $selectNotifications = function (array $before, array $after) use ($observation, $trigger, &$updated, &$checkoutStatusChanged): array {
                         /** @var array<string, mixed> $before */
                         /** @var array<string, mixed> $after */
                         $notifications = $this->notificationsForObservation(
@@ -321,7 +322,10 @@ final class CheckoutSessionReconciler
                             trigger: $trigger,
                         );
 
-                        // Attribute the result to this locked commit, including action-only deliveries, not another writer's later changes.
+                        // Housekeeping counts only status changes made by this write.
+                        // A webhook may have completed Checkout while we were reading Stripe.
+                        $checkoutStatusChanged = $before['checkoutStatus'] !== $after['checkoutStatus'];
+                        // Manual sync also reports changes to other details and action-only deliveries.
                         $updated = $this->commerceHash($before) !== $this->commerceHash($after) || $notifications !== [];
 
                         return $notifications;
@@ -340,6 +344,7 @@ final class CheckoutSessionReconciler
                     return ReconciliationResult::committed(
                         orderPage: $page,
                         updated: $updated,
+                        checkoutStatusChanged: $checkoutStatusChanged,
                         paymentIntentId: $nextAction === null ? null : $observation->payment()->stripePaymentIntentId(),
                         nextAction: $nextAction,
                     );

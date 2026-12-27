@@ -18,12 +18,14 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutSessionException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionReconciler;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionRetriever;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DisputeRetriever;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\IncompleteOrderRecovery;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ReconciliationOutcome;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\RefundRetriever;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
+use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingRunner;
+use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingStateStore;
+use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\OrderReferenceSelector;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderHookDispatcher;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
@@ -41,7 +43,6 @@ use ProgrammatorDev\StripeCheckout\Order\Payment;
 use ProgrammatorDev\StripeCheckout\Order\PaymentAction;
 use ProgrammatorDev\StripeCheckout\Plugin\PluginMetadata;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
-use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionDiscoveryPage;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailure;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailureType;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionGatewayInterface;
@@ -554,6 +555,8 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
 
         $this->assertSame('creating', $this->data()['checkoutStatus']);
         $this->assertSame('pending', $this->entries('events')[0]['status']);
+        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $this->assertFalse($this->store->deleteEligible($this->order->pageUuid(), $policy, $this->createdAt->modify('+7 days')));
         $this->assertSame([], $this->deliveries());
         $this->reconciler($this->gateway($record))->reconcile($this->order->pageUuid(), 'cs_current', $this->event());
         $this->assertSame('paid', $this->data()['paymentStatus']);
@@ -584,6 +587,10 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $this->assertSame('failed', $this->entries('events')[0]['status']);
         $this->assertSame(CheckoutErrorCode::SESSION_UNAVAILABLE, $this->entries('events')[0]['errorCode']);
         $this->assertStringNotContainsString('SECRET_CANARY', json_encode($data, JSON_THROW_ON_ERROR));
+        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $checkedAt = $this->createdAt->modify('+7 days');
+        $this->assertFalse($this->store->deleteEligible($this->order->pageUuid(), $policy, $checkedAt));
+
         $gateway->retrievalFailure = null;
         $reconciler->reconcile($this->order->pageUuid(), 'cs_current', $this->event());
         $this->assertSame('processed', $this->entries('events')[0]['status']);
@@ -859,264 +866,131 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $this->assertFalse($this->store->deleteEligible(uuid: $this->order->pageUuid(), policy: $policy, now: $this->createdAt->modify('+40 days')));
     }
 
-    public function testConcurrentWebhookPaymentDefeatsAnExpiredRecoveryRead(): void
+    public function testDeletionHookDoesNotPredateExpiryObservedAfterHousekeepingStarted(): void
     {
-        $open = $this->record('open', 'unpaid');
+        $deletedAt = null;
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.order.deleted' => function (LifecycleEvent $lifecycleEvent) use (&$deletedAt): void {
+                $deletedAt = $lifecycleEvent->occurredAt();
+            },
+        ]]);
+        $pageUuid = $this->order->pageUuid();
+        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $batchStartedAt = new DateTimeImmutable('-1 minute');
+        $gateway = $this->gateway($this->record('expired', 'unpaid', 'canceled'));
+        $this->reconciler($gateway)->reconcile($pageUuid, 'cs_current');
+        $expiredAt = OrderData::date($this->data()['checkoutExpiredAt']);
+
+        $this->assertTrue($this->store->deleteEligible($pageUuid, $policy, $batchStartedAt));
+        $this->assertInstanceOf(DateTimeImmutable::class, $deletedAt);
+        $this->assertGreaterThanOrEqual($expiredAt, $deletedAt);
+    }
+
+    public function testRefreshingPaymentDetailsOnAStillOpenSessionDoesNotCountAsRecovery(): void
+    {
+        $open = $this->record('open', 'unpaid', 'requires_payment_method');
+        $withoutPayment = new CheckoutSessionReconciliationRecord($open->session, $open->lineItems, null, null);
+        $this->reconciler($this->gateway($withoutPayment))->reconcile($this->order->pageUuid(), 'cs_current');
+        $this->assertArrayNotHasKey('stripePaymentIntentId', $this->data());
+
+        $checkoutSessionReconciler = $this->reconciler($this->gateway($open));
+        $outcome = $this->housekeepingRunner($checkoutSessionReconciler)->run()->toArray();
+
+        $this->assertSame('pi_current', $this->data()['stripePaymentIntentId']);
+        $this->assertSame('open', $this->data()['checkoutStatus']);
+        $this->assertSame(0, $outcome['recoveredOrders']);
+    }
+
+    #[DataProvider('invoiceIdsAtWebhookProcessing')]
+    public function testConcurrentWebhookPaymentDefeatsAnExpiredRecoveryRead(?string $invoiceIdAtWebhookProcessing): void
+    {
+        $open = $this->record('open', 'unpaid', invoiceId: null);
         $this->reconciler($this->gateway(new CheckoutSessionReconciliationRecord($open->session, $open->lineItems, null, null)))
             ->reconcile($this->order->pageUuid(), 'cs_current');
-        $paid = $this->record(status: 'complete', sessionPayment: 'paid', intentStatus: 'succeeded');
-        $expired = $this->record(status: 'expired', sessionPayment: 'unpaid', intentStatus: 'canceled');
+        $webhookRecord = $this->record('complete', 'paid', 'succeeded', invoiceId: $invoiceIdAtWebhookProcessing);
+        $expired = $this->record('expired', 'unpaid', 'canceled', invoiceId: null);
         $reads = 0;
         $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
         $gateway->expects($this->never())->method('create');
-        $gateway->expects($this->exactly(2))->method('retrieveForReconciliation')->willReturnCallback(function () use ($paid, $expired, &$reads): CheckoutSessionReconciliationRecord {
+        $gateway->expects($this->exactly(2))->method('retrieveForReconciliation')->willReturnCallback(function () use ($webhookRecord, $expired, &$reads): CheckoutSessionReconciliationRecord {
             $reads++;
 
             if ($reads === 1) {
-                $this->reconciler($this->gateway($paid))->reconcile($this->order->pageUuid(), 'cs_current', $this->event());
+                $this->reconciler($this->gateway($webhookRecord))->reconcile($this->order->pageUuid(), 'cs_current', $this->event());
 
                 return $expired;
             }
 
-            return $paid;
+            // After the webhook wins, the fresh read may add an invoice without changing Checkout status.
+            return $this->record('complete', 'paid', 'succeeded', invoiceId: 'in_current');
         });
-        $reconciler = new CheckoutSessionReconciler($this->store, new CheckoutSessionRetriever($gateway), CredentialMode::Test);
-        $reconciler->reconcile($this->order->pageUuid(), 'cs_current');
+        $checkoutSessionReconciler = new CheckoutSessionReconciler($this->store, new CheckoutSessionRetriever($gateway), CredentialMode::Test);
+        $outcome = $this->housekeepingRunner($checkoutSessionReconciler)->run()->toArray();
 
+        $this->assertSame(0, $outcome['failedOrders']);
+        $this->assertSame('in_current', $this->data()['stripeInvoiceId']);
+        $this->assertSame(0, $outcome['recoveredOrders']);
         $this->assertSame('complete', $this->data()['checkoutStatus']);
         $this->assertSame('paid', $this->data()['paymentStatus']);
         $this->assertCount(1, $this->entries('events'));
         $this->assertSame(1, $this->entries('events')[0]['attempts']);
         $this->assertSame(['session.created', 'payment.succeeded'], array_map(static fn(LifecycleEvent $event): string => $event->type()->value, $this->deliveries()));
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
-        $this->assertFalse($this->store->deleteEligible(uuid: $this->order->pageUuid(), policy: $policy, now: $this->createdAt->modify('+40 days')));
     }
 
-    public function testDiscoveryWaitsForTheCompleteWindowBeforeRepairingAnAssociation(): void
+    /** @return iterable<string, array{?string}> */
+    public static function invoiceIdsAtWebhookProcessing(): iterable
     {
-        $before = $this->data();
-        $checkedAt = $this->createdAt->modify('+7 days');
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->never())->method('create');
-        $gateway->expects($this->exactly(2))->method('discoverForOrder')->willReturnOnConsecutiveCalls(
-            new CheckoutSessionDiscoveryPage(['cs_current'], 'cursor_next'),
-            new CheckoutSessionDiscoveryPage([], null),
+        yield 'webhook already saved the invoice' => ['in_current'];
+        yield 'housekeeping adds only the invoice' => [null];
+    }
+
+    public function testHousekeepingRecoversTheSessionWithoutAcknowledgingTheFailedWebhook(): void
+    {
+        $pageUuid = $this->order->pageUuid();
+        $event = $this->event('checkout.session.expired');
+        $gateway = $this->gateway($this->record('expired', 'unpaid', 'canceled'));
+        $gateway->retrievalFailure = new CheckoutSessionGatewayException(
+            new CheckoutSessionFailure(CheckoutSessionFailureType::Unavailable, true),
+            new RuntimeException(),
         );
-        $gateway->expects($this->once())->method('retrieveForReconciliation')->with('cs_current')->willReturn($this->record('complete', 'paid', 'succeeded'));
-        $recovery = $this->recovery($gateway);
-
-        $progress = $recovery->recover($this->order->pageUuid(), $checkedAt) ?? $this->fail('Expected discovery progress.');
-        $this->assertFalse($progress->complete);
-        $this->assertSame('cursor_next', $progress->startingAfter);
-        $this->assertSame('cs_current', $progress->candidateSessionId);
-        $this->assertSame($before, $this->data());
-        $progress = $recovery->recover($this->order->pageUuid(), $checkedAt, $progress) ?? $this->fail('Expected completed progress.');
-
-        $this->assertTrue($progress->complete);
-        $this->assertSame('cs_current', $this->data()['stripeCheckoutSessionId']);
-        $this->assertSame('paid', $this->data()['paymentStatus']);
-        $this->assertSame($before['checkoutAttempt'], $this->data()['checkoutAttempt']);
-        $this->assertArrayNotHasKey('events', $this->data());
-        $this->assertFalse(RetentionPolicy::isTerminalUnpaid($this->data()));
-        $this->assertNull($recovery->recover($this->order->pageUuid(), $checkedAt, $progress));
-    }
-
-    public function testEmptyDiscoveryPreservesUnresolvedCreationAndDeletionProtection(): void
-    {
-        $before = $this->data();
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->once())->method('discoverForOrder')->willReturn(new CheckoutSessionDiscoveryPage([], null));
-        $gateway->expects($this->never())->method('retrieveForReconciliation');
-        $checkedAt = $this->createdAt->modify('+40 days');
-        $progress = $this->recovery($gateway)->recover($this->order->pageUuid(), $checkedAt) ?? $this->fail('Expected completed discovery.');
-
-        $this->assertTrue($progress->complete);
-        $this->assertNull($progress->candidateSessionId);
-        $this->assertSame($before, $this->data());
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
-        $this->assertFalse($this->store->deleteEligible(uuid: $this->order->pageUuid(), policy: $policy, now: $checkedAt));
-    }
-
-    public function testAmbiguousDiscoveryAcrossPagesDoesNotChooseTheFirstSession(): void
-    {
-        $before = $this->data();
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->exactly(2))->method('discoverForOrder')->willReturnOnConsecutiveCalls(
-            new CheckoutSessionDiscoveryPage(['cs_current'], 'cursor_next'),
-            new CheckoutSessionDiscoveryPage(['cs_other'], null),
-        );
-        $gateway->expects($this->never())->method('retrieveForReconciliation');
-        $recovery = $this->recovery($gateway);
-        $checkedAt = $this->createdAt->modify('+7 days');
-        $progress = $recovery->recover($this->order->pageUuid(), $checkedAt) ?? $this->fail('Expected discovery progress.');
+        $checkoutSessionReconciler = $this->reconciler($gateway);
 
         try {
-            $recovery->recover($this->order->pageUuid(), $checkedAt, $progress);
-            $this->fail('Ambiguous references must remain unresolved.');
-        } catch (CheckoutSessionException $error) {
-            $this->assertSame(CheckoutErrorCode::SESSION_INCOMPATIBLE, $error->errorCode());
-        }
-
-        $this->assertSame($before, $this->data());
-    }
-
-    public function testDiscoveryFailureCanResumeWithoutLosingItsCandidateOrChangingTheOrder(): void
-    {
-        $before = $this->data();
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->exactly(2))->method('discoverForOrder')->willReturnCallback(static function (string $pageUuid, int $createdFrom, int $createdBefore, ?string $startingAfter): CheckoutSessionDiscoveryPage {
-            if ($startingAfter === null) {
-                return new CheckoutSessionDiscoveryPage(['cs_current'], 'cursor_next');
-            }
-
-            throw new CheckoutSessionGatewayException(
-                new CheckoutSessionFailure(CheckoutSessionFailureType::Unavailable, true),
-                new RuntimeException('SECRET_CANARY'),
-            );
-        });
-        $gateway->expects($this->never())->method('retrieveForReconciliation');
-        $recovery = $this->recovery($gateway);
-        $checkedAt = $this->createdAt->modify('+7 days');
-        $progress = $recovery->recover($this->order->pageUuid(), $checkedAt) ?? $this->fail('Expected discovery progress.');
-
-        try {
-            $recovery->recover($this->order->pageUuid(), $checkedAt, $progress);
-            $this->fail('Provider failure cannot complete discovery.');
+            $checkoutSessionReconciler->reconcile($pageUuid, 'cs_current', $event);
+            $this->fail('Expected the webhook read to fail.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame(CheckoutErrorCode::SESSION_UNAVAILABLE, $error->errorCode());
-            $this->assertTrue($error->isRetryable());
-            $this->assertStringNotContainsString('SECRET_CANARY', $error->getMessage());
         }
 
-        $this->assertSame($before, $this->data());
-        $resumedGateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $resumedGateway->expects($this->once())->method('discoverForOrder')
-            ->with($this->order->pageUuid(), $this->createdAt->getTimestamp(), $this->createdAt->modify('+1 day')->getTimestamp(), 'cursor_next')
-            ->willReturn(new CheckoutSessionDiscoveryPage([], null));
-        $resumedGateway->expects($this->once())->method('retrieveForReconciliation')->willReturn($this->record('expired', 'unpaid', 'canceled'));
-        $completed = $this->recovery($resumedGateway)->recover($this->order->pageUuid(), $checkedAt, $progress) ?? $this->fail('Expected completed discovery.');
+        $events = $this->entries('events');
+        $this->assertArrayNotHasKey('stripeCheckoutSessionId', $this->data());
+        $gateway->retrievalFailure = null;
+        $housekeepingRunner = $this->housekeepingRunner($checkoutSessionReconciler);
 
-        $this->assertTrue($completed->complete);
+        $outcome = $housekeepingRunner->run()->toArray();
+        $this->assertSame(1, $outcome['recoveredOrders']);
+        $this->assertSame(0, $outcome['deletedOrders']);
+        $this->assertSame('cs_current', $this->data()['stripeCheckoutSessionId']);
         $this->assertSame('expired', $this->data()['checkoutStatus']);
+        $this->assertSame($events, $this->entries('events'));
+
+        $checkoutSessionReconciler->reconcile($pageUuid, 'cs_current', $event);
+        $this->assertSame(1, $housekeepingRunner->run()->toArray()['deletedOrders']);
+        $this->assertNull($this->store->order($pageUuid));
+    }
+
+    public function testPaymentRecordedAfterEligibilityCheckPreventsDeletion(): void
+    {
+        $pageUuid = $this->order->pageUuid();
+        $checkedAt = $this->createdAt->modify('+7 days');
         $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
         $this->assertTrue($policy->isEligible($this->data(), $checkedAt));
-    }
 
-    public function testFinalDiscoveryReadFailureCanResumeFromThePreviousContinuation(): void
-    {
-        $before = $this->data();
-        $checkedAt = $this->createdAt->modify('+7 days');
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->never())->method('create');
-        $gateway->expects($this->exactly(2))->method('discoverForOrder')->willReturnOnConsecutiveCalls(
-            new CheckoutSessionDiscoveryPage(['cs_current'], 'cursor_next'),
-            new CheckoutSessionDiscoveryPage([], null),
-        );
-        $gateway->expects($this->once())->method('retrieveForReconciliation')->with('cs_current')->willThrowException(
-            new CheckoutSessionGatewayException(
-                new CheckoutSessionFailure(CheckoutSessionFailureType::Unavailable, true),
-                new RuntimeException('SECRET_CANARY'),
-            ),
-        );
-        $recovery = $this->recovery($gateway);
-        $progress = $recovery->recover($this->order->pageUuid(), $checkedAt) ?? $this->fail('Expected discovery progress.');
+        $this->reconciler($this->gateway($this->record('complete', 'paid', 'succeeded')))
+            ->reconcile($pageUuid, 'cs_current', $this->event());
 
-        try {
-            $recovery->recover($this->order->pageUuid(), $checkedAt, $progress);
-            $this->fail('A failed final Session read cannot complete recovery.');
-        } catch (CheckoutSessionException $error) {
-            $this->assertSame(CheckoutErrorCode::SESSION_UNAVAILABLE, $error->errorCode());
-            $this->assertTrue($error->isRetryable());
-            $this->assertStringNotContainsString('SECRET_CANARY', $error->getMessage());
-        }
-
-        $this->assertFalse($progress->complete);
-        $this->assertSame('cursor_next', $progress->startingAfter);
-        $this->assertSame('cs_current', $progress->candidateSessionId);
-        $this->assertSame($before, $this->data());
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
-        $this->assertFalse($policy->isEligible($this->data(), $checkedAt));
-
-        // Retry the final listing page because its completed continuation was not returned after the Session read failed.
-        $resumedGateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $resumedGateway->expects($this->never())->method('create');
-        $resumedGateway->expects($this->once())->method('discoverForOrder')
-            ->with($this->order->pageUuid(), $this->createdAt->getTimestamp(), $this->createdAt->modify('+1 day')->getTimestamp(), 'cursor_next')
-            ->willReturn(new CheckoutSessionDiscoveryPage([], null));
-        $resumedGateway->expects($this->once())->method('retrieveForReconciliation')->with('cs_current')
-            ->willReturn($this->record('complete', 'paid', 'succeeded'));
-        $completed = $this->recovery($resumedGateway)->recover($this->order->pageUuid(), $checkedAt, $progress) ?? $this->fail('Expected completed discovery.');
-
-        $this->assertTrue($completed->complete);
-        $this->assertSame('cs_current', $this->data()['stripeCheckoutSessionId']);
+        $this->assertFalse($this->store->deleteEligible($pageUuid, $policy, $checkedAt));
         $this->assertSame('paid', $this->data()['paymentStatus']);
-        $this->assertSame($before['checkoutAttempt'], $this->data()['checkoutAttempt']);
-        $this->assertArrayNotHasKey('events', $this->data());
-        $this->assertSame(['session.created', 'payment.succeeded'], array_map(static fn(LifecycleEvent $event): string => $event->type()->value, $this->deliveries()));
-    }
-
-    public function testDiscoveryReferenceStillRequiresCompletePurchaseCorrelation(): void
-    {
-        $before = $this->data();
-        $record = $this->record('complete', 'paid', 'succeeded');
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->once())->method('discoverForOrder')->willReturn(new CheckoutSessionDiscoveryPage(['cs_current'], null));
-        $gateway->expects($this->once())->method('retrieveForReconciliation')->willReturn(new CheckoutSessionReconciliationRecord($record->session, [], $record->paymentSource, null));
-
-        try {
-            $this->recovery($gateway)->recover($this->order->pageUuid(), $this->createdAt->modify('+7 days'));
-            $this->fail('Matching metadata cannot authorize an incomplete purchase read.');
-        } catch (CheckoutSessionException $error) {
-            $this->assertSame(CheckoutErrorCode::SESSION_INCOMPATIBLE, $error->errorCode());
-        }
-
-        $this->assertSame($before, $this->data());
-    }
-
-    public function testCredentialRotationRequiresFreshDiscoveryProgress(): void
-    {
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->once())->method('discoverForOrder')->willReturn(new CheckoutSessionDiscoveryPage(['cs_current'], 'cursor_next'));
-        $checkedAt = $this->createdAt->modify('+7 days');
-        $progress = $this->recovery($gateway)->recover($this->order->pageUuid(), $checkedAt) ?? $this->fail('Expected discovery progress.');
-        $rotatedGateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $rotatedGateway->expects($this->never())->method('discoverForOrder');
-        $rotatedGateway->expects($this->never())->method('retrieveForReconciliation');
-
-        $this->expectException(CheckoutSessionException::class);
-        $this->recovery($rotatedGateway, credentialFingerprint: 'rotated-credential')->recover($this->order->pageUuid(), $checkedAt, $progress);
-    }
-
-    public function testDiscoveryCannotReplaceAnAssociationCommittedByAConcurrentWebhook(): void
-    {
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->once())->method('discoverForOrder')->willReturnCallback(function (): CheckoutSessionDiscoveryPage {
-            $this->reconciler($this->gateway($this->record('complete', 'paid', 'succeeded')))
-                ->reconcile($this->order->pageUuid(), 'cs_current', $this->event());
-
-            return new CheckoutSessionDiscoveryPage(['cs_other'], null);
-        });
-        $gateway->expects($this->never())->method('retrieveForReconciliation');
-
-        try {
-            $this->recovery($gateway)->recover($this->order->pageUuid(), $this->createdAt->modify('+7 days'));
-            $this->fail('Discovery cannot replace a concurrently established Session.');
-        } catch (CheckoutSessionException $error) {
-            $this->assertSame(CheckoutErrorCode::SESSION_INCOMPATIBLE, $error->errorCode());
-        }
-
-        $this->assertSame('cs_current', $this->data()['stripeCheckoutSessionId']);
-        $this->assertSame('paid', $this->data()['paymentStatus']);
-        $this->assertCount(1, $this->entries('events'));
-        $this->assertSame(1, $this->entries('events')[0]['attempts']);
-        $this->assertSame(['session.created', 'payment.succeeded'], array_map(static fn(LifecycleEvent $event): string => $event->type()->value, $this->deliveries()));
-    }
-
-    public function testDiscoveryDoesNotReadStripeBeforeTheRetentionThreshold(): void
-    {
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->never())->method('discoverForOrder');
-        $this->assertNull($this->recovery($gateway)->recover($this->order->pageUuid(), $this->createdAt->modify('+7 days -1 second')));
     }
 
     public function testManualOpenCheckoutWithoutPaymentIntentMakesNoFinancialReads(): void
@@ -1276,15 +1150,16 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         return $this->delivered;
     }
 
-    private function recovery(CheckoutSessionGatewayInterface $gateway, string $credentialFingerprint = 'credential'): IncompleteOrderRecovery
+    private function housekeepingRunner(CheckoutSessionReconciler $checkoutSessionReconciler): HousekeepingRunner
     {
-        return new IncompleteOrderRecovery(
+        return new HousekeepingRunner(
+            kirby: $this->kirby,
             orders: $this->store,
-            gateway: $gateway,
-            reconciler: new CheckoutSessionReconciler($this->store, new CheckoutSessionRetriever($gateway), CredentialMode::Test),
+            orderReferenceSelector: new OrderReferenceSelector($this->store),
+            stateStore: new HousekeepingStateStore($this->kirby),
             retentionPolicy: new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings()),
-            credentialMode: CredentialMode::Test,
-            credentialFingerprint: $credentialFingerprint,
+            checkoutSessionReconciler: $checkoutSessionReconciler,
+            batchSize: 1,
         );
     }
 
@@ -1353,8 +1228,14 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
     }
 
     /** @param array<string, mixed> $source */
-    private function record(string $status = 'complete', string $sessionPayment = 'unpaid', string $intentStatus = 'processing', ?PaymentAction $action = null, array $source = []): CheckoutSessionReconciliationRecord
-    {
+    private function record(
+        string $status = 'complete',
+        string $sessionPayment = 'unpaid',
+        string $intentStatus = 'processing',
+        ?PaymentAction $action = null,
+        array $source = [],
+        ?string $invoiceId = 'in_current',
+    ): CheckoutSessionReconciliationRecord {
         $payment = [
             'id' => 'pi_current',
             'object' => 'payment_intent',
@@ -1404,7 +1285,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             shippingOptions: [],
             amountSubtotal: 3200,
             amountTotal: 3200,
-            invoiceId: 'in_current',
+            invoiceId: $invoiceId,
         );
         $line = [
             'id' => 'li_first',

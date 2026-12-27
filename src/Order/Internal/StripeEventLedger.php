@@ -13,6 +13,39 @@ use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 final class StripeEventLedger
 {
     /** @param list<array<string, mixed>> $entries */
+    public static function hasUnresolvedEvents(array $entries): bool
+    {
+        foreach ($entries as $entry) {
+            if ($entry['status'] !== 'processed') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param list<array<string, mixed>> $entries */
+    public static function checkoutSessionId(array $entries): ?string
+    {
+        $sessionId = null;
+
+        foreach ($entries as $entry) {
+            if (in_array($entry['type'], ReconciliationEvent::CHECKOUT_SESSION_TYPES, true) === false) {
+                continue;
+            }
+
+            // Several events can identify one Session. Never guess between different Sessions.
+            if ($sessionId !== null && $entry['resourceId'] !== $sessionId) {
+                return null;
+            }
+
+            $sessionId = OrderData::string($entry['resourceId']);
+        }
+
+        return $sessionId;
+    }
+
+    /** @param list<array<string, mixed>> $entries */
     public static function isComplete(array $entries, ReconciliationEvent $event): bool
     {
         foreach ($entries as $entry) {

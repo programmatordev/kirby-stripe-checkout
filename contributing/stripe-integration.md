@@ -28,7 +28,7 @@ Stripe's [network error guidance](https://docs.stripe.com/error-low-level) calls
 
 The plugin saves the exact Session request, API version and idempotency key on the Order. If a Session ID is already known, the plugin retrieves the open Session. Otherwise, an eligible retry replays the saved request without repricing products, quoting shipping or running request customization again.
 
-The plugin stops creation retries **23 hours after the Order was created**. This leaves an hour of margin. Reaching the deadline says nothing about whether Stripe received the request. An unresolved Order stays protected until reconciliation establishes the outcome.
+The plugin stops creation retries **23 hours after the Order was created**. This leaves an hour of margin. Reaching the deadline says nothing about whether Stripe received the request.
 
 For example, if the customer submitted a €16 item and the merchant later changed its price to €19, recovery uses the saved €16 request. A new purchase uses current pricing. See [creation and safe retries](../docs/session-requests.md#creation-and-safe-retries).
 
@@ -38,7 +38,13 @@ Stripe allows a [Session lifetime of 30 minutes to 24 hours](https://docs.stripe
 
 The plugin sets a fixed expiry 24 hours after the Order was created. Leaving Checkout, using the Hosted back button or editing the Cart does not expire an open Session. The customer may still be using it. If two independent Sessions are open, both can be paid.
 
-An earlier Checkout completing must leave a newer Cart revision intact. [Order retention](../docs/orders.md#retention-policy) also requires evidence of the outcome before cleanup. Age alone cannot establish that an Order was abandoned.
+An earlier Checkout completing must leave a newer Cart revision intact.
+
+## Cleanup after uncertain creation
+
+Stripe recommends [reconciling an uncertain request](https://docs.stripe.com/error-low-level#post-requests). Always save the Session ID before exposing a Hosted redirect URL or Embedded client secret. This lets housekeeping [remove abandoned attempts](../docs/orders.md#retention-policy) after the fixed [Session expiry deadline](https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-expires_at) without listing Sessions across the account.
+
+A missing ID does not prove that Stripe rejected the request. Preserve Orders with unresolved events, use a unique Session ID from a verified Checkout event for direct reconciliation and recheck eligibility under the Order lock before deletion.
 
 ## Webhooks and reconciliation
 

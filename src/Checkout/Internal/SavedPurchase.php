@@ -45,9 +45,7 @@ final readonly class SavedPurchase
         $this->credentialFingerprint = OrderData::string($checkoutAttempt['credentialFingerprint']);
         $this->idempotencyKey = OrderData::string($checkoutAttempt['idempotencyKey']);
         $this->retryUntil = OrderData::date($checkoutAttempt['retryUntil']);
-        $providerFailure = $checkoutAttempt['providerFailure'];
-        $this->nonRetryableFailure = is_array($providerFailure) && $providerFailure['retryable'] === false
-            ? CheckoutSessionFailureType::from(OrderData::string($providerFailure['type'])) : null;
+        $this->nonRetryableFailure = self::nonRetryableFailureFromOrderData($data);
 
         /** @var array<string, mixed> $parameters Saved after customization so retries never rerun the filters. */
         $parameters = $checkoutAttempt['sessionRequest'];
@@ -63,5 +61,26 @@ final readonly class SavedPurchase
         );
         $this->openSessionAssociation = $this->checkoutStatus === CheckoutStatus::Open
             ? CheckoutSessionAssociation::fromOrderData($data, $this->sessionRequest) : null;
+    }
+
+    /** @param array<string, mixed> $data Canonical Order data from OrderPageStore. */
+    public static function nonRetryableFailureFromOrderData(array $data): ?CheckoutSessionFailureType
+    {
+        /** @var array{providerFailure: ?array{type: string, retryable: bool}} $checkoutAttempt */
+        $checkoutAttempt = $data['checkoutAttempt'];
+        $providerFailure = $checkoutAttempt['providerFailure'];
+
+        if ($providerFailure === null || $providerFailure['retryable']) {
+            return null;
+        }
+
+        $type = CheckoutSessionFailureType::from($providerFailure['type']);
+
+        // A replay can be rejected without resolving the original POST. Keep the rejection on the Order for diagnosis.
+        if ($type === CheckoutSessionFailureType::Rejected && $data['checkoutStatus'] === CheckoutStatus::CreationUncertain->value) {
+            return CheckoutSessionFailureType::Uncertain;
+        }
+
+        return $type;
     }
 }

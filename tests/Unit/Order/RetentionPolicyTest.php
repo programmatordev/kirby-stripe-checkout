@@ -23,7 +23,7 @@ use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 final class RetentionPolicyTest extends TestCase
 {
     #[DataProvider('states')]
-    public function testOnlyAuthoritativeTerminalUnpaidOrdersBecomeEligible(string $checkout, string $payment, bool $eligible): void
+    public function testKnownCheckoutOutcomesRequireTerminalUnpaidStatusForDeletion(string $checkout, string $payment, bool $eligible): void
     {
         $policy = $this->policy();
         $data = $this->data($checkout, $payment);
@@ -34,8 +34,6 @@ final class RetentionPolicyTest extends TestCase
     /** @return iterable<string, array{string, string, bool}> */
     public static function states(): iterable
     {
-        yield 'creating' => ['creating', 'unpaid', false];
-        yield 'uncertain' => ['creation_uncertain', 'unpaid', false];
         yield 'open' => ['open', 'unpaid', false];
         yield 'creation failure' => ['creation_failed', 'unpaid', true];
         yield 'expired' => ['expired', 'unpaid', true];
@@ -47,38 +45,67 @@ final class RetentionPolicyTest extends TestCase
         yield 'free' => ['complete', 'no_payment_required', false];
     }
 
-    #[DataProvider('discoveryStates')]
-    public function testRecoverySelectsStaleIncompleteOrdersAndDiscoveryRequiresAMissingAssociation(
-        string $checkout,
-        string $payment,
-        bool $needsRecovery,
-        bool $needsDiscovery,
-    ): void {
-        $data = $this->data($checkout, $payment);
-        $checkedAt = new DateTimeImmutable('2026-09-08T00:00:00Z');
-        $this->assertSame($needsRecovery, $this->policy()->needsCheckoutRecovery($data, $checkedAt));
-        $this->assertSame($needsDiscovery, $this->policy()->needsSessionDiscovery($data, $checkedAt));
-        $this->assertFalse($this->policy(['cleanupIncompleteOrders' => false])->needsCheckoutRecovery($data, $checkedAt));
-        $this->assertFalse($this->policy(['cleanupIncompleteOrders' => false])->needsSessionDiscovery($data, $checkedAt));
+    #[DataProvider('abandonedCreations')]
+    public function testAbandonedCreationRequiresAutomaticRetentionAndAFullDay(string $checkout): void
+    {
+        $data = $this->data($checkout, 'unpaid');
+        $policy = $this->policy(['incompleteOrderRetentionDays' => 1]);
+        $eligibleAt = new DateTimeImmutable('2026-09-02T00:00:00Z');
 
-        if ($needsRecovery) {
-            $this->assertFalse($this->policy()->needsCheckoutRecovery($data, new DateTimeImmutable('2026-09-07T23:59:59Z')));
-            $this->assertFalse($this->policy()->needsSessionDiscovery($data, new DateTimeImmutable('2026-09-07T23:59:59Z')));
-            $this->assertFalse($this->policy(['incompleteOrderRetentionDays' => 14])->needsCheckoutRecovery($data, $checkedAt));
-            $this->assertTrue($this->policy(['cleanupUnpaidOrders' => false])->needsCheckoutRecovery($data, $checkedAt));
-        }
+        $this->assertFalse($policy->isEligible($data, $eligibleAt->modify('-1 second')));
+        $this->assertTrue($policy->isEligible($data, $eligibleAt));
+        $this->assertFalse(RetentionPolicy::isManuallyEligible($data, $eligibleAt));
+        $this->assertFalse($this->policy()->isEligible($data, $eligibleAt));
+        $this->assertFalse($this->policy(['cleanupIncompleteOrders' => false])->isEligible($data, $eligibleAt->modify('+30 days')));
     }
 
-    /** @return iterable<string, array{string, string, bool, bool}> */
-    public static function discoveryStates(): iterable
+    /** @return iterable<string, array{string}> */
+    public static function abandonedCreations(): iterable
     {
-        yield 'creating' => ['creating', 'unpaid', true, true];
-        yield 'uncertain' => ['creation_uncertain', 'unpaid', true, true];
-        yield 'definite failure' => ['creation_failed', 'unpaid', false, false];
-        yield 'saved open Session' => ['open', 'unpaid', true, false];
-        yield 'expired' => ['expired', 'unpaid', false, false];
-        yield 'paid' => ['complete', 'paid', false, false];
-        yield 'pending' => ['complete', 'pending', false, false];
+        yield 'creating' => ['creating'];
+        yield 'uncertain' => ['creation_uncertain'];
+    }
+
+    public function testOnlyAnAgedOpenSessionIsReadWhenCleanupIsEnabled(): void
+    {
+        $data = $this->data('open', 'unpaid');
+        $checkedAt = new DateTimeImmutable('2026-09-08T00:00:00Z');
+        $policy = $this->policy();
+
+        $this->assertNull($policy->sessionIdForRecovery($data, $checkedAt->modify('-1 second')));
+        $this->assertSame('cs_test', $policy->sessionIdForRecovery($data, $checkedAt));
+        $this->assertNull($this->policy(['cleanupIncompleteOrders' => false])->sessionIdForRecovery($data, $checkedAt));
+        $this->assertNull($policy->sessionIdForRecovery($this->data('expired', 'unpaid'), $checkedAt));
+        $this->assertNull($policy->sessionIdForRecovery($this->data('complete', 'pending'), $checkedAt));
+    }
+
+    public function testUnresolvedEventsProtectAnOrderWithoutGuessingTheSession(): void
+    {
+        $policy = $this->policy();
+        $checkedAt = new DateTimeImmutable('2026-09-08T00:00:00Z');
+        $data = $this->data('creation_uncertain', 'unpaid');
+        $data['events'] = [[
+            'type' => 'refund.created',
+            'resourceId' => 'refund',
+            'status' => 'pending',
+        ]];
+
+        $this->assertFalse($policy->isEligible($data, $checkedAt));
+        $this->assertNull($policy->sessionIdForRecovery($data, $checkedAt));
+
+        $data['events'][] = [
+            'type' => 'checkout.session.completed',
+            'resourceId' => 'first-session',
+            'status' => 'failed',
+        ];
+        $data['events'][] = [
+            'type' => 'checkout.session.expired',
+            'resourceId' => 'second-session',
+            'status' => 'pending',
+        ];
+
+        $this->assertNull($policy->sessionIdForRecovery($data, $checkedAt));
+        $this->assertFalse($policy->isEligible($data, $checkedAt));
     }
 
     public function testAgeBoundaryUsesWholeUtcDaysAndDisabledCategoriesRemainIndependent(): void

@@ -335,13 +335,17 @@ Snapshots can contain customer information and custom fields. Treat them as priv
 
 ## Retention policy
 
-The Settings tab contains cleanup preferences with defaults of **7 days for confirmed incomplete orders** and **30 days for completed orders with failed payment**. Both categories are enabled by default. The housekeeping command applies this policy when invoked. See [retention configuration](configuration.md#order-retention).
+The Settings tab contains cleanup preferences with defaults of **7 days for incomplete orders** and **30 days for completed orders with failed payment**. Both categories are enabled by default. The housekeeping command applies this policy when invoked. See [retention configuration](configuration.md#order-retention).
 
-Incomplete orders become eligible only after definite creation failure without a Session or confirmed expired unpaid Checkout, and are aged from order creation. A late expiry observation does not restart their retention period. Completed failures are aged from the later of completion and payment failure. Still-creating, uncertain, open, pending, paid and no-payment-required orders are never eligible merely because they are old. Shortening a retention period can make existing records eligible.
+Incomplete orders age from creation. The minimum retention period of one day covers both the creation retry window and the Checkout expiry deadline. After the configured period, housekeeping handles each Order as follows.
 
-Reaching the creation retry deadline stops further Session-creation calls without changing the Order's state or timestamps. It does not prove that Stripe rejected the request. Unresolved attempts remain protected from both automatic and manual deletion until their outcome is established.
+- Without a saved Session ID, an unpaid `creating`, `creation_uncertain` or `creation_failed` Order can be deleted locally. The plugin saves the Session ID before it sends the customer to Checkout or returns an embedded client secret.
+- For an open Session, housekeeping checks its current state directly with Stripe. A failed read or a still-open Session leaves the Order in place. An expired unpaid checkout can be deleted in the same run.
+- A pending or failed Stripe event blocks automatic deletion. If Checkout events identify a single missing Session, housekeeping checks that Session directly. This can restore the Order's payment information without counting another webhook attempt or marking the event as processed.
 
-Housekeeping can discover a missing Session association for `creating` or `creation_uncertain` orders once incomplete cleanup is enabled and the configured retention age is reached. Each invocation reads at most one page of Stripe Sessions per selected Order within the saved creation window and persists continuation progress. A unique ownership match is reconciled only after the search completes, using the saved purchase and current Stripe facts. Empty, ambiguous or failed searches preserve the unresolved Order; recovery never repeats Session creation or deletes an unresolved Order. Continuation is tied to its Order and credentials.
+Housekeeping does not search the Stripe account for missing Sessions. If Stripe created a Session but the plugin never saved its ID or received an event, cleanup removes the abandoned attempt without generating a Checkout expiry hook.
+
+Completed failures are aged from the later of completion and payment failure. Shortening a retention period can make existing records eligible.
 
 The internal `OrderPageStore::deleteEligible()` operation applies these automatic cleanup switches and age thresholds. `OrderPageStore::deleteManually($pageUuid)` uses the same deletion path but ignores configured cleanup enablement and retention periods. It still requires 24 elapsed hours from Order creation so a retained browser attempt cannot recreate the deleted Order identity. It allows only failed creation without a Session and unpaid/failed payment, expired Checkout with unpaid/failed payment, or completed Checkout with failed payment. It does not contact Stripe or resolve current storefront settings.
 

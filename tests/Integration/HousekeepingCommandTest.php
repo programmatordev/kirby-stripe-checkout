@@ -120,7 +120,7 @@ final class HousekeepingCommandTest extends KirbyTestCase
             checkoutAttempt: CheckoutAttemptFactory::create(order: $context, createdAt: $createdAt),
             createdAt: $createdAt,
         );
-        $order->version('latest')->update(['schemaVersion' => '2'], 'default');
+        $order->version('latest')->update(['subtotal' => 'invalid'], 'default');
         [$cli, $output] = $this->cli();
 
         $exitCode = HousekeepingCommand::execute($cli);

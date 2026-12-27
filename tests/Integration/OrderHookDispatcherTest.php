@@ -1020,7 +1020,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $pageUuid = self::uuidString($this->createOrder());
         $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
         $future = new DateTimeImmutable('+8 days');
-        $this->assertFalse($store->deleteEligible($pageUuid, $policy, $future));
+        $this->assertFalse($store->deleteManually($pageUuid, $future));
         $store->update($pageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'creation_failed',

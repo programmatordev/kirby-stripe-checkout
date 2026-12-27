@@ -32,7 +32,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutUrlBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CompletedCheckoutCartClearer;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSubmissionFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DisputeRetriever;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\IncompleteOrderRecovery;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\RefundRetriever;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestContextFactory;
@@ -489,61 +488,27 @@ final class RuntimeFactory
         );
     }
 
-    public function incompleteOrderRecovery(): IncompleteOrderRecovery
-    {
-        $configuration = $this->configurationReport()->configurationOrFail();
-        $stripe = $configuration->stripe();
-        $orders = new OrderPageStore($this->kirby);
-        $gateway = $this->checkoutSessionGateway();
-
-        return new IncompleteOrderRecovery(
-            orders: $orders,
-            gateway: $gateway,
-            // Recovery refreshes Checkout/payment facts; refund and dispute retrieval belongs to full-order sync.
-            reconciler: new CheckoutSessionReconciler(
-                orders: $orders,
-                retriever: new CheckoutSessionRetriever($gateway),
-                credentialMode: $stripe->secretKeyMode(),
-            ),
-            retentionPolicy: new RetentionPolicy($configuration->settings()),
-            credentialMode: $stripe->secretKeyMode(),
-            credentialFingerprint: $stripe->secretKeyFingerprint('checkout-discovery'),
-        );
-    }
-
     public function housekeepingRunner(): HousekeepingRunner
     {
         $configuration = $this->configurationReport()->configurationOrFail();
-        $stripe = $configuration->stripe();
         $orders = new OrderPageStore($this->kirby);
-        $gateway = $this->checkoutSessionGateway();
-        $retentionPolicy = new RetentionPolicy($configuration->settings());
+
         // Housekeeping establishes Checkout/payment outcomes only;
         // full refund and dispute refresh remains the explicit order-sync operation.
-        $reconciler = new CheckoutSessionReconciler(
+        $checkoutSessionReconciler = new CheckoutSessionReconciler(
             orders: $orders,
-            retriever: new CheckoutSessionRetriever($gateway),
-            credentialMode: $stripe->secretKeyMode(),
+            retriever: new CheckoutSessionRetriever($this->checkoutSessionGateway()),
+            credentialMode: $configuration->stripe()->secretKeyMode(),
         );
-        $credentialFingerprint = $stripe->secretKeyFingerprint('checkout-discovery');
 
         return new HousekeepingRunner(
             kirby: $this->kirby,
             orders: $orders,
             orderReferenceSelector: new OrderReferenceSelector($orders),
             stateStore: new HousekeepingStateStore($this->kirby),
-            retentionPolicy: $retentionPolicy,
-            incompleteOrderRecovery: new IncompleteOrderRecovery(
-                orders: $orders,
-                gateway: $gateway,
-                reconciler: $reconciler,
-                retentionPolicy: $retentionPolicy,
-                credentialMode: $stripe->secretKeyMode(),
-                credentialFingerprint: $credentialFingerprint,
-            ),
-            checkoutSessionReconciler: $reconciler,
+            retentionPolicy: new RetentionPolicy($configuration->settings()),
+            checkoutSessionReconciler: $checkoutSessionReconciler,
             batchSize: $configuration->housekeeping()->batchSize(),
-            credentialFingerprint: $credentialFingerprint,
         );
     }
 

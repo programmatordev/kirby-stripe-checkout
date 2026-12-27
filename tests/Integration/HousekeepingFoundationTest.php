@@ -10,7 +10,6 @@ use Kirby\Cms\Page;
 use Kirby\Data\Json;
 use Kirby\Filesystem\F;
 use PHPUnit\Framework\Attributes\DataProvider;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionDiscoveryProgress;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Exception\HousekeepingException;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingErrorCode;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingRunOutcome;
@@ -52,14 +51,6 @@ final class HousekeepingFoundationTest extends KirbyTestCase
 
     public function testStateRoundTripsContinuationAndSanitizedOutcomes(): void
     {
-        $progress = new SessionDiscoveryProgress(
-            pageUuid: 'page://order-one',
-            credentialFingerprint: 'credential-one',
-            createdFrom: 100,
-            createdBefore: 200,
-            startingAfter: 'session-one',
-            candidateSessionId: 'session-candidate',
-        );
         $attemptedAt = new DateTimeImmutable('2026-10-18T10:00:00Z');
         $outcome = new HousekeepingRunOutcome(
             attemptedAt: $attemptedAt,
@@ -85,16 +76,8 @@ final class HousekeepingFoundationTest extends KirbyTestCase
             failedOrders: 0,
             errorCode: HousekeepingErrorCode::WRITE_FAILED,
         );
-        $oldCredentialProgress = new SessionDiscoveryProgress(
-            pageUuid: 'page://order-one',
-            credentialFingerprint: 'old-credential',
-            createdFrom: 100,
-            createdBefore: 200,
-        );
         $state = (new HousekeepingState())
             ->withContinueAfterPageUuid('page://order-one')
-            ->withProgress($oldCredentialProgress)
-            ->withProgress($progress)
             ->withOutcome($outcome)
             ->withOutcome($failedOutcome);
         $store = new HousekeepingStateStore($this->kirby);
@@ -102,52 +85,19 @@ final class HousekeepingFoundationTest extends KirbyTestCase
         $restored = $store->read();
 
         $this->assertSame('page://order-one', $restored->continueAfterPageUuid());
-        $this->assertCount(1, $restored->discoveryProgress());
-        $this->assertNull($restored->progress('page://order-one', 'old-credential'));
-        $this->assertSame($progress->toArray(), $restored->progress('page://order-one', 'credential-one')?->toArray());
         $this->assertSame($failedOutcome->toArray(), $restored->lastAttempt()?->toArray());
         $this->assertSame($outcome->toArray(), $restored->lastSuccess()?->toArray());
     }
 
-    public function testRemovesDiscoveryProgressByOrderAcrossCredentialRotation(): void
+    public function testExistingStateKeepsItsBatchCursorAndDropsTheObsoleteSessionSearch(): void
     {
-        $progress = new SessionDiscoveryProgress(
-            pageUuid: 'page://order-one',
-            credentialFingerprint: 'old-credential',
-            createdFrom: 100,
-            createdBefore: 200,
-        );
-        $state = (new HousekeepingState())
-            ->withProgress($progress)
-            ->withoutProgressForOrder('page://order-one');
-
-        $this->assertSame([], $state->discoveryProgress());
-    }
-
-    public function testRejectsPersistedDiscoveryProgressForMultipleCredentialsOfOneOrder(): void
-    {
-        $progress = new SessionDiscoveryProgress(
-            pageUuid: 'page://order-one',
-            credentialFingerprint: 'first-credential',
-            createdFrom: 100,
-            createdBefore: 200,
-        );
-        $rotatedProgress = new SessionDiscoveryProgress(
-            pageUuid: 'page://order-one',
-            credentialFingerprint: 'second-credential',
-            createdFrom: 100,
-            createdBefore: 200,
-        );
-
-        $this->expectException(InvalidArgumentException::class);
-
-        HousekeepingState::fromArray([
-            'schemaVersion' => 1,
-            'continueAfterPageUuid' => null,
-            'discoveryProgress' => [$progress->toArray(), $rotatedProgress->toArray()],
-            'lastAttempt' => null,
-            'lastSuccess' => null,
+        $state = new HousekeepingState(continueAfterPageUuid: 'page://order-one');
+        $restored = HousekeepingState::fromArray([
+            ...$state->toArray(),
+            'discoveryProgress' => [],
         ]);
+
+        $this->assertSame($state->toArray(), $restored->toArray());
     }
 
     #[DataProvider('invalidRunOutcomeProvider')]

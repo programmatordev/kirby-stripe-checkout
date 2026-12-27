@@ -16,7 +16,11 @@ The pipeline validates products, prices, configuration, and the complete request
 
 Before submission, the plugin generates an opaque attempt token containing the future Order UUID and an independent random nonce. The UUID lets a retry locate the Order Page directly. The nonce prevents the public Order UUID from being enough to retry. The Order stores only the token hash. The [Kirby session](checkout.md#browser-ownership-and-lifetime) can retain the original submission for recovery. On retry, the plugin verifies the full token against the saved hash and checks the initiating context.
 
-The hosted URL and client secret are not stored either. An uncertain request may be sent again only with the exact saved request and key and only within the internal 23-hour deadline; request customization is not run again. A definite provider rejection becomes `creation_failed`, while a network or incompatible-response uncertainty becomes `creation_uncertain` for later diagnosis or recovery.
+The hosted URL and client secret are not stored either. An eligible retry uses the exact saved request and key within the 23-hour deadline. Request customization runs only once.
+
+A definitive rejection of the initial request sets the Order to `creation_failed`. A lost connection or an incompatible response during creation leaves the Order in `creation_uncertain`.
+
+If Stripe rejects a retry after a lost response, the original request may still have succeeded. The Order remains `creation_uncertain`. When Stripe rules out another retry, the plugin stops sending creation requests for that attempt and waits for reconciliation.
 
 ## Customize the request
 

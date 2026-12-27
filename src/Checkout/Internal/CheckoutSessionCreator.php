@@ -164,7 +164,6 @@ final class CheckoutSessionCreator
             sessionRequest: $checkoutAttempt->sessionRequest(),
             idempotencyKey: $checkoutAttempt->idempotencyKey(),
             reused: false,
-            now: $now,
         );
     }
 
@@ -225,14 +224,14 @@ final class CheckoutSessionCreator
             throw new CheckoutSessionException(CheckoutErrorCode::ATTEMPT_RETRY_EXPIRED);
         }
 
-        // This is recovery in a later PHP request after stripe-php has already exhausted its own retries.
-        // Reusing the saved request and key is what prevents the recovery call from creating a second Session.
+        // The original POST may still be in flight or its response may have been lost.
+        // Reuse the saved request and key so both submissions address the same Stripe operation.
+        // https://docs.stripe.com/api/idempotent_requests
         return $this->createSession(
             requestContext: $purchase->requestContext,
             sessionRequest: $purchase->sessionRequest,
             idempotencyKey: $purchase->idempotencyKey,
             reused: true,
-            now: $now,
         );
     }
 
@@ -282,12 +281,13 @@ final class CheckoutSessionCreator
         }
     }
 
+    // A slower submission can recover an Order created after that submission began.
+    // Timestamp Stripe outcomes when recording them under the Order lock.
     private function createSession(
         SessionRequestContext $requestContext,
         SessionRequest $sessionRequest,
         string $idempotencyKey,
         bool $reused,
-        DateTimeImmutable $now,
     ): CheckoutSessionPresentation {
         $orderPageUuid = $requestContext->order()->pageUuid();
 
@@ -300,16 +300,25 @@ final class CheckoutSessionCreator
             $page = $this->recordFailure(
                 orderPageUuid: $orderPageUuid,
                 failure: $error->failure(),
-                now: $now,
             );
+            $data = $this->orderPageStore->data($page);
             $presentation = $this->presentationFromConcurrentAssociation(
-                data: $this->orderPageStore->data($page),
+                data: $data,
                 requestContext: $requestContext,
                 sessionRequest: $sessionRequest,
             );
 
             if ($presentation !== null) {
                 return $presentation;
+            }
+
+            $nonRetryableFailure = SavedPurchase::nonRetryableFailureFromOrderData($data);
+
+            if ($nonRetryableFailure !== null) {
+                throw new CheckoutSessionException(
+                    errorCode: CheckoutErrorCode::forSessionFailure($nonRetryableFailure),
+                    previous: $error,
+                );
             }
 
             throw $this->sessionException($error);
@@ -331,7 +340,6 @@ final class CheckoutSessionCreator
                     retryable: false,
                     requestId: $sessionRecord->requestId,
                 ),
-                now: $now,
             );
             $presentation = $this->presentationFromConcurrentAssociation(
                 data: $this->orderPageStore->data($page),
@@ -350,7 +358,6 @@ final class CheckoutSessionCreator
             $page = $this->associate(
                 orderPageUuid: $orderPageUuid,
                 session: $session,
-                now: $now,
             );
         } catch (CheckoutSessionException $error) {
             throw $error;
@@ -448,20 +455,13 @@ final class CheckoutSessionCreator
         );
     }
 
-    private function associate(
-        string $orderPageUuid,
-        CheckoutSession $session,
-        DateTimeImmutable $now,
-    ): OrderPage {
+    private function associate(string $orderPageUuid, CheckoutSession $session): OrderPage
+    {
         $association = $session->association();
         $sessionId = $association->sessionId();
-        $reduceOrder = function (array $data) use ($association, $now): array {
+        $reduceOrder = function (array $data) use ($association): array {
             /** @var array<string, mixed> $data */
-            return $this->associateOrderData(
-                data: $data,
-                association: $association,
-                now: $now,
-            );
+            return $this->associateOrderData($data, $association);
         };
         // A matching concurrent association is reuse, not a second Session-created notification.
         $selectNotifications = static fn(array $before, array $after): array => isset($before['stripeCheckoutSessionId']) === false && isset($after['stripeCheckoutSessionId'])
@@ -480,7 +480,7 @@ final class CheckoutSessionCreator
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
-    private function associateOrderData(array $data, CheckoutSessionAssociation $association, DateTimeImmutable $now): array
+    private function associateOrderData(array $data, CheckoutSessionAssociation $association): array
     {
         $associationData = $association->toOrderData();
 
@@ -498,24 +498,16 @@ final class CheckoutSessionCreator
 
         $data = [...$data, ...$associationData];
         $data['checkoutStatus'] = CheckoutStatus::Open->value;
-        $data['checkoutOpenedAt'] = OrderData::timestamp($now);
-        $data['updatedAt'] = max($data['updatedAt'], OrderData::timestamp($now));
+        $data['checkoutOpenedAt'] = OrderData::timestamp(new DateTimeImmutable());
 
         return $data;
     }
 
-    private function recordFailure(
-        string $orderPageUuid,
-        CheckoutSessionFailure $failure,
-        DateTimeImmutable $now,
-    ): OrderPage {
-        $reduceOrder = function (array $data) use ($failure, $now): array {
+    private function recordFailure(string $orderPageUuid, CheckoutSessionFailure $failure): OrderPage
+    {
+        $reduceOrder = function (array $data) use ($failure): array {
             /** @var array<string, mixed> $data */
-            return $this->reduceFailure(
-                data: $data,
-                failure: $failure,
-                now: $now,
-            );
+            return $this->reduceFailure($data, $failure);
         };
 
         return $this->orderPageStore->update(
@@ -528,7 +520,7 @@ final class CheckoutSessionCreator
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
-    private function reduceFailure(array $data, CheckoutSessionFailure $failure, DateTimeImmutable $now): array
+    private function reduceFailure(array $data, CheckoutSessionFailure $failure): array
     {
         $status = CheckoutStatus::from(OrderData::text($data['checkoutStatus']));
 
@@ -538,21 +530,27 @@ final class CheckoutSessionCreator
             return $data;
         }
 
+        // A late timeout cannot lift a retry prohibition already saved by an overlapping request.
+        // https://docs.stripe.com/error-low-level#should-retry
+        if (SavedPurchase::nonRetryableFailureFromOrderData($data) !== null) {
+            return $data;
+        }
+
+        $observedAt = OrderData::timestamp(new DateTimeImmutable());
         $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
         $checkoutAttempt['providerFailure'] = [
             ...$failure->toArray(),
-            'occurredAt' => OrderData::timestamp($now),
+            'occurredAt' => $observedAt,
         ];
         $data['checkoutAttempt'] = $checkoutAttempt;
-        $data['updatedAt'] = max($data['updatedAt'], OrderData::timestamp($now));
 
         // Outcome certainty controls state; retry permission remains a separate persisted decision consulted by attempt reuse.
         if ($failure->type() === CheckoutSessionFailureType::Uncertain || $failure->type() === CheckoutSessionFailureType::Incompatible) {
             $data['checkoutStatus'] = CheckoutStatus::CreationUncertain->value;
-            $data['creationUncertainAt'] ??= OrderData::timestamp($now);
-        } elseif ($failure->isRetryable() === false) {
+            $data['creationUncertainAt'] ??= $observedAt;
+        } elseif ($status === CheckoutStatus::Creating && $failure->isRetryable() === false) {
             $data['checkoutStatus'] = CheckoutStatus::CreationFailed->value;
-            $data['creationFailedAt'] ??= OrderData::timestamp($now);
+            $data['creationFailedAt'] ??= $observedAt;
         }
 
         return $data;

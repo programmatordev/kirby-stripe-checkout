@@ -10,7 +10,6 @@ use PHPUnit\Framework\MockObject\MockObject;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionReconciler;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionRetriever;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\IncompleteOrderRecovery;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
@@ -24,7 +23,6 @@ use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
-use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionDiscoveryPage;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailure;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailureType;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionGatewayInterface;
@@ -36,8 +34,6 @@ use RuntimeException;
 
 final class HousekeepingRunnerTest extends KirbyTestCase
 {
-    private const CREDENTIAL_FINGERPRINT = 'current-credential';
-
     public function testProcessesOneSelectedBatchAndContinuesWithTheNextOrder(): void
     {
         $store = new OrderPageStore($this->kirby);
@@ -48,7 +44,7 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->expireDeliveryPayload($store, $first, $attemptedAt);
         $this->expireDeliveryPayload($store, $second, $attemptedAt);
         $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->never())->method('discoverForOrder');
+        $gateway->expects($this->never())->method('retrieveForReconciliation');
         $runner = $this->runner(
             store: $store,
             gateway: $gateway,
@@ -59,7 +55,7 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $firstOutcome = $runner->run()->toArray();
         $this->assertSame(1, $firstOutcome['selectedOrders']);
         $this->assertSame(1, $firstOutcome['prunedDeliveries']);
-        $this->assertSame($first->uuid()->toString(), (new HousekeepingStateStore($this->kirby))->read()->continueAfterPageUuid());
+        $this->assertSame('page://order-alpha', (new HousekeepingStateStore($this->kirby))->read()->continueAfterPageUuid());
         $this->assertNotNull($this->delivery($store, $store->requirePage($first->id()))['payloadPrunedAt']);
         $this->assertNull($this->delivery($store, $store->requirePage($second->id()))['payloadPrunedAt']);
 
@@ -74,9 +70,16 @@ final class HousekeepingRunnerTest extends KirbyTestCase
     {
         $store = new OrderPageStore($this->kirby);
         $createdAt = (new DateTimeImmutable())->modify('-8 days');
-        $unresolved = $this->createOrder($store, 'order-alpha', $createdAt);
-        $expired = $this->createOrder($store, 'order-bravo', $createdAt);
-        $store->update($expired->uuid()->toString(), static fn(array $data): array => [
+        $this->createOrder($store, 'order-alpha', $createdAt);
+        $this->createOrder($store, 'order-bravo', $createdAt);
+        $store->update('page://order-alpha', static fn(array $data): array => [
+            ...$data,
+            'checkoutStatus' => 'open',
+            'checkoutOpenedAt' => $data['createdAt'],
+            'stripeCheckoutSessionId' => 'open-session',
+            'stripeShippingRateIds' => [],
+        ]);
+        $store->update('page://order-bravo', static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'expired',
             'checkoutExpiredAt' => $data['createdAt'],
@@ -84,7 +87,7 @@ final class HousekeepingRunnerTest extends KirbyTestCase
             'stripeShippingRateIds' => [],
         ]);
         $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->once())->method('discoverForOrder')->willThrowException(
+        $gateway->expects($this->once())->method('retrieveForReconciliation')->with('open-session')->willThrowException(
             new CheckoutSessionGatewayException(
                 new CheckoutSessionFailure(CheckoutSessionFailureType::Unavailable, true),
                 new RuntimeException('PRIVATE_PROVIDER_FAILURE'),
@@ -102,37 +105,23 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->assertSame(0, $outcomeData['recoveredOrders']);
         $this->assertSame(1, $outcomeData['failedOrders']);
         $this->assertSame(HousekeepingErrorCode::PARTIAL_FAILURE, $outcomeData['errorCode']);
-        $this->assertNotNull($store->order($unresolved->uuid()->toString()));
-        $this->assertNull($store->order($expired->uuid()->toString()));
+        $this->assertNotNull($store->order('page://order-alpha'));
+        $this->assertNull($store->order('page://order-bravo'));
         $this->assertStringNotContainsString('PRIVATE_PROVIDER_FAILURE', OrderData::json((new HousekeepingStateStore($this->kirby))->read()->toArray()));
     }
 
-    public function testResumesOneDiscoveryPagePerInvocation(): void
+    public function testDeletesAnAbandonedCreationWithoutContactingStripe(): void
     {
         $store = new OrderPageStore($this->kirby);
-        $createdAt = (new DateTimeImmutable())->modify('-8 days');
-        $order = $this->createOrder($store, 'order-alpha', $createdAt);
+        $this->createOrder($store, 'order-alpha', new DateTimeImmutable('-8 days'));
         $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->exactly(2))->method('discoverForOrder')->willReturnOnConsecutiveCalls(
-            new CheckoutSessionDiscoveryPage([], 'next-session'),
-            new CheckoutSessionDiscoveryPage([], null),
-        );
-        $runner = $this->runner(store: $store, gateway: $gateway);
-        $runner->run();
-        $progress = (new HousekeepingStateStore($this->kirby))->read()
-            ->progress($order->uuid()->toString(), self::CREDENTIAL_FINGERPRINT);
-        $this->assertNotNull($progress);
-        $this->assertSame('next-session', $progress->startingAfter);
-        $this->assertFalse($progress->complete);
+        $gateway->expects($this->never())->method($this->anything());
 
-        $runner->run();
-        $progress = (new HousekeepingStateStore($this->kirby))->read()
-            ->progress($order->uuid()->toString(), self::CREDENTIAL_FINGERPRINT);
-        $this->assertNotNull($progress);
-        $this->assertNull($progress->startingAfter);
-        $this->assertTrue($progress->complete);
-        $this->assertNull($progress->candidateSessionId);
-        $this->assertSame('creating', $store->data($store->requirePage($order->id()))['checkoutStatus']);
+        $outcome = $this->runner($store, $gateway)->run()->toArray();
+
+        $this->assertSame(1, $outcome['deletedOrders']);
+        $this->assertSame(0, $outcome['recoveredOrders']);
+        $this->assertNull($store->order('page://order-alpha'));
     }
 
     /** @param array<string, mixed> $settings */
@@ -158,17 +147,8 @@ final class HousekeepingRunnerTest extends KirbyTestCase
             orderReferenceSelector: new OrderReferenceSelector($store),
             stateStore: new HousekeepingStateStore($this->kirby),
             retentionPolicy: $retentionPolicy,
-            incompleteOrderRecovery: new IncompleteOrderRecovery(
-                orders: $store,
-                gateway: $gateway,
-                reconciler: $reconciler,
-                retentionPolicy: $retentionPolicy,
-                credentialMode: CredentialMode::Test,
-                credentialFingerprint: self::CREDENTIAL_FINGERPRINT,
-            ),
             checkoutSessionReconciler: $reconciler,
             batchSize: $batchSize,
-            credentialFingerprint: self::CREDENTIAL_FINGERPRINT,
         );
     }
 

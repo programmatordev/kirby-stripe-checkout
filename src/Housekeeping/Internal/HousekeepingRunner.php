@@ -8,8 +8,6 @@ use DateTimeImmutable;
 use Kirby\Cms\App;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutSessionException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionReconciler;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\IncompleteOrderRecovery;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionDiscoveryProgress;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingErrorCode;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingRunOutcome;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingRunStatus;
@@ -18,7 +16,6 @@ use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 
 /** @internal Runs one non-overlapping housekeeping batch and persists its continuation. */
@@ -30,10 +27,8 @@ final readonly class HousekeepingRunner
         private OrderReferenceSelector $orderReferenceSelector,
         private HousekeepingStateStore $stateStore,
         private RetentionPolicy $retentionPolicy,
-        private IncompleteOrderRecovery $incompleteOrderRecovery,
         private CheckoutSessionReconciler $checkoutSessionReconciler,
         private int $batchSize,
-        private string $credentialFingerprint,
     ) {}
 
     public function run(): HousekeepingRunOutcome
@@ -73,9 +68,7 @@ final readonly class HousekeepingRunner
             try {
                 $prunedDeliveries += $this->orders->pruneLifecycleDeliveryPayloads($pageUuid, $attemptedAt);
             } catch (OrderStorageException $error) {
-                if ($error->errorCode() === PersistenceErrorCode::ORDER_UNAVAILABLE) {
-                    $state = $state->withoutProgressForOrder($pageUuid);
-                } else {
+                if ($error->errorCode() !== PersistenceErrorCode::ORDER_UNAVAILABLE) {
                     $orderFailed = true;
                 }
             } catch (OrderDataException|OrderQueryException) {
@@ -83,16 +76,11 @@ final readonly class HousekeepingRunner
             }
 
             try {
-                $state = $this->recoverOrder(
-                    pageUuid: $pageUuid,
-                    checkedAt: $attemptedAt,
-                    state: $state,
-                    recoveredOrders: $recoveredOrders,
-                );
+                if ($this->recoverOrder($pageUuid, $attemptedAt)) {
+                    $recoveredOrders++;
+                }
             } catch (OrderStorageException $error) {
-                if ($error->errorCode() === PersistenceErrorCode::ORDER_UNAVAILABLE) {
-                    $state = $state->withoutProgressForOrder($pageUuid);
-                } else {
+                if ($error->errorCode() !== PersistenceErrorCode::ORDER_UNAVAILABLE) {
                     $orderFailed = true;
                 }
             } catch (CheckoutSessionException|OrderDataException|OrderQueryException) {
@@ -104,12 +92,9 @@ final readonly class HousekeepingRunner
             try {
                 if ($this->orders->deleteEligible($pageUuid, $this->retentionPolicy, $attemptedAt)) {
                     $deletedOrders++;
-                    $state = $state->withoutProgressForOrder($pageUuid);
                 }
             } catch (OrderStorageException $error) {
-                if ($error->errorCode() === PersistenceErrorCode::ORDER_UNAVAILABLE) {
-                    $state = $state->withoutProgressForOrder($pageUuid);
-                } else {
+                if ($error->errorCode() !== PersistenceErrorCode::ORDER_UNAVAILABLE) {
                     $orderFailed = true;
                 }
             } catch (OrderDataException|OrderQueryException) {
@@ -148,59 +133,24 @@ final readonly class HousekeepingRunner
         return $outcome;
     }
 
-    private function recoverOrder(
-        string $pageUuid,
-        DateTimeImmutable $checkedAt,
-        HousekeepingState $state,
-        int &$recoveredOrders,
-    ): HousekeepingState {
+    private function recoverOrder(string $pageUuid, DateTimeImmutable $checkedAt): bool
+    {
         $data = $this->orders->orderData($pageUuid);
 
         if ($data === null) {
-            return $state->withoutProgressForOrder($pageUuid);
+            return false;
         }
 
-        if ($this->retentionPolicy->needsCheckoutRecovery($data, $checkedAt) === false) {
-            return $state->withoutProgressForOrder($pageUuid);
+        $sessionId = $this->retentionPolicy->sessionIdForRecovery($data, $checkedAt);
+
+        if ($sessionId === null) {
+            return false;
         }
 
-        $sessionId = isset($data['stripeCheckoutSessionId'])
-            ? OrderData::string($data['stripeCheckoutSessionId'])
-            : null;
-        // Missing associations advance at most one persisted discovery page;
-        // known Sessions can use the direct authoritative read immediately.
-        $progress = $sessionId === null
-            ? $this->incompleteOrderRecovery->recover(
-                pageUuid: $pageUuid,
-                checkedAt: $checkedAt,
-                progress: $state->progress($pageUuid, $this->credentialFingerprint),
-            )
-            : null;
+        // Refresh the Order without acknowledging a webhook or recording a new delivery attempt.
+        $reconciliationResult = $this->checkoutSessionReconciler->reconcileResult($pageUuid, $sessionId);
 
-        if ($sessionId !== null) {
-            $this->checkoutSessionReconciler->reconcile($pageUuid, $sessionId);
-        }
-
-        // A successful recovery attempt can leave the order unresolved.
-        // Count recovery from the current saved order.
-        $recoveredData = $this->orders->orderData($pageUuid);
-
-        if ($recoveredData === null) {
-            return $state->withoutProgressForOrder($pageUuid);
-        }
-
-        $associationRecovered = $sessionId === null && isset($recoveredData['stripeCheckoutSessionId']);
-        $knownSessionResolved = $sessionId !== null && $this->retentionPolicy->needsCheckoutRecovery($recoveredData, $checkedAt) === false;
-
-        if ($associationRecovered || $knownSessionResolved) {
-            $recoveredOrders++;
-
-            return $state->withoutProgressForOrder($pageUuid);
-        }
-
-        return $progress instanceof SessionDiscoveryProgress
-            ? $state->withProgress($progress)
-            : $state->withoutProgressForOrder($pageUuid);
+        return $reconciliationResult->checkoutStatusChanged();
     }
 
     private function finishFailedRun(HousekeepingState $state, DateTimeImmutable $attemptedAt): HousekeepingRunOutcome

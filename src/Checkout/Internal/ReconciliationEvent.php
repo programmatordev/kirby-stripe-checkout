@@ -27,11 +27,15 @@ final readonly class ReconciliationEvent
 
     public const FINANCIAL_TYPES = [...self::REFUND_TYPES, ...self::DISPUTE_TYPES];
 
-    public const TYPES = [
+    public const CHECKOUT_SESSION_TYPES = [
         Event::CHECKOUT_SESSION_COMPLETED,
         Event::CHECKOUT_SESSION_ASYNC_PAYMENT_SUCCEEDED,
         Event::CHECKOUT_SESSION_ASYNC_PAYMENT_FAILED,
         Event::CHECKOUT_SESSION_EXPIRED,
+    ];
+
+    public const TYPES = [
+        ...self::CHECKOUT_SESSION_TYPES,
         Event::PAYMENT_INTENT_REQUIRES_ACTION,
         ...self::FINANCIAL_TYPES,
     ];
