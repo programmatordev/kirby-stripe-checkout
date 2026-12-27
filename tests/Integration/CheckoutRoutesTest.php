@@ -1019,13 +1019,17 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $response = $this->send($body);
         $this->assertError($response, 409, 'checkout.attempt_closed', false);
         $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
+        $json = $this->body($response);
+        $this->assertIsArray($json['error']);
 
         if ($sessionStatus === 'complete') {
-            $this->assertArrayNotHasKey('submissionData', $this->body($response));
-            $this->assertFalse($this->body($response)['canSubmit']);
+            $this->assertSame('This checkout has already been completed.', $json['error']['message']);
+            $this->assertArrayNotHasKey('submissionData', $json);
+            $this->assertFalse($json['canSubmit']);
             return;
         }
 
+        $this->assertSame('This checkout has expired.', $json['error']['message']);
         $this->createdSessionId = 'cs_test_replacement';
         $this->assertSame(201, $this->send($this->applySubmissionData($body, $response))->code());
         $this->assertNotSame($this->requests[0]['idempotencyKey'], $this->requests[2]['idempotencyKey']);
@@ -3112,7 +3116,10 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(CheckoutStatus::CreationUncertain->value, $this->orderData($body)['checkoutStatus']);
         $this->assertSame(['post', 'post'], array_column($this->requests, 'method'));
         $this->assertError($response, 503, 'product.resolution_unavailable', $retryable);
-        $this->assertSame($retryable, $this->body($response)['canSubmit'] ?? true);
+        $json = $this->body($response);
+        $this->assertIsArray($json['error']);
+        $this->assertSame('Product information is temporarily unavailable.', $json['error']['message']);
+        $this->assertSame($retryable, $json['canSubmit'] ?? true);
     }
 
     /** @return iterable<string, array{bool}> */

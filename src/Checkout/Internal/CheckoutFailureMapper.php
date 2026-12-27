@@ -17,6 +17,7 @@ use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Exception\InternalErrorCode;
 use ProgrammatorDev\StripeCheckout\Exception\MoneyException;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
+use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
@@ -48,19 +49,9 @@ final readonly class CheckoutFailureMapper
 
     public function map(Throwable $failure, ?CheckoutRecovery $checkoutRecovery = null): CheckoutHttpFailure
     {
-        // A verified completion supersedes the losing submission's validation error.
-        if ($checkoutRecovery?->completedDuringValidation) {
-            return new CheckoutHttpFailure(
-                error: new CheckoutError(
-                    code: CheckoutErrorCode::ATTEMPT_CLOSED,
-                    message: $this->message('checkout.already_completed'),
-                    retryable: false,
-                ),
-                httpStatus: self::HTTP_CONFLICT,
-            );
-        }
-
         $code = match (true) {
+            // A verified completion supersedes the losing submission's validation error.
+            $checkoutRecovery?->completedDuringValidation => CheckoutErrorCode::ATTEMPT_CLOSED,
             $failure instanceof CheckoutInputException => $this->inputErrorCode($failure),
             $failure instanceof CheckoutSessionException => $failure->errorCode(),
             $failure instanceof ConfigurationException => $failure->errorCode() === ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH
@@ -107,10 +98,19 @@ final readonly class CheckoutFailureMapper
             default => in_array($code, [ProductErrorCode::RESOLUTION_UNAVAILABLE, PersistenceErrorCode::ORDER_UNAVAILABLE], true),
         };
 
+        // A fresh attempt alone doesn't prove expiry. Creation may have failed instead.
+        $checkoutStatus = $failure instanceof CheckoutSessionException ? $failure->checkoutStatus() : null;
+        $messageKey = match (true) {
+            $checkoutRecovery?->completedDuringValidation,
+            $checkoutStatus === CheckoutStatus::Complete => 'checkout.already_completed',
+            $checkoutStatus === CheckoutStatus::Expired => 'checkout.session_expired',
+            default => $code,
+        };
+
         return new CheckoutHttpFailure(
             error: new CheckoutError(
                 code: $code,
-                message: $this->message($code),
+                message: $this->message($messageKey),
                 retryable: $retryable,
             ),
             httpStatus: $httpStatus,
@@ -142,9 +142,9 @@ final readonly class CheckoutFailureMapper
         };
     }
 
-    private function message(string $code): string
+    private function message(string $messageKey): string
     {
-        $key = Catalogue::PREFIX . $code;
+        $key = Catalogue::PREFIX . $messageKey;
         $locale = 'en';
 
         try {

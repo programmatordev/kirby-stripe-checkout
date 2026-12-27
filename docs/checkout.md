@@ -307,7 +307,7 @@ Failures contain `ok: false` and `error.code`, translated `error.message` and in
 
 Hosted forms and JSON use `checkout.preparation_failed` when the store supplies an invalid price, fails to build a shipping quote or order number, or cannot customize the Session request. You can [override the message](translations.md) with the same key. PHP exceptions retain their specific error codes and, where available, the affected parameter path.
 
-For example, if the `purchase.price` hook returns a string such as `'8.00'`, JSON reports `422 checkout.preparation_failed`. If a price lookup throws an unexpected exception, JSON reports `503 product.resolution_unavailable` and the shopper can retry.
+For example, if the `purchase.price` hook returns a string such as `'8.00'`, JSON reports `422 checkout.preparation_failed`. If a price lookup throws an unexpected exception, JSON reports `503 product.resolution_unavailable`.
 
 If the first submission returns `shipping.country_required` or `shipping.unavailable`, let the shopper correct the destination. Direct Checkout can submit the corrected country with the same attempt token. For Cart Checkout, update the Cart's shipping country and use the new revision and submission data.
 
@@ -319,7 +319,7 @@ If Stripe definitively rejects the initial Session creation request or rejects a
 
 If the initial request times out and Stripe rejects a retry, the original request may still have succeeded. While that outcome remains unknown, JSON returns `202` with `checkout.session_uncertain` and the plugin keeps the original attempt.
 
-When resuming the same selection, a temporary failure to retrieve the Session returns `503` with `checkout.session_unavailable`. A completed or expired Session returns `409` even if its webhook has not updated the local Order yet. This read does not change payment state.
+When resuming the same selection, a temporary failure to retrieve the Session returns `503` with `checkout.session_unavailable`. A completed or expired Session returns `409 checkout.attempt_closed` even if its webhook has not updated the local Order yet. The [translation key](translations.md) is `checkout.already_completed` for verified completion and `checkout.session_expired` for verified expiry. Other closed attempts use `checkout.attempt_closed`. This read does not change payment state.
 
 For Hosted forms, render the submission data returned by `checkout()` after the redirect. A definitive creation failure or confirmed Session expiry gives the shopper a fresh attempt. After a completed Session, failed lookup, mismatched Session or elapsed creation retry window, the form keeps the original token while the browser context and any Cart revision still match. For example, once the store restores access to Stripe after a failed lookup, submitting the unchanged form retrieves the original Session.
 
