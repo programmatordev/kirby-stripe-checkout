@@ -13,10 +13,10 @@ The plugin saves one Order before requesting a Session. This gives the browser, 
 | The customer submits the same form twice | Uses the same authorized attempt and Order. |
 | The connection drops during Session creation | Uses the saved request and key if the same attempt can safely retry. |
 | The customer returns from a bank while Embedded Checkout is still open | Lets the original browser resume the existing Session. |
-| The customer submits a separately issued Direct form | Treats it as an independent purchase, even with identical items. |
-| Two tabs submit the same unchanged Cart | Shares the accepted Order for a matching browser, actor, language and Checkout mode while that attempt remains eligible. |
+| The customer submits a separately issued Cart or Direct form | Starts an independent purchase, even with identical items. |
+| A webhook completes an unchanged Cart before another form is submitted | Clears the matching Cart and rejects the stale submission before contacting Stripe. |
 
-The last row is a plugin policy. It protects against competing purchases from separate Cart forms, but requires matching attempts across tabs. Stripe does not define a Cart revision as a payment attempt. See [browser ownership and lifetime](../docs/checkout.md#browser-ownership-and-lifetime).
+The plugin uses the authorized attempt token to identify a purchase. The Cart revision tells the plugin whether the customer’s selections are still current. Two forms can share a revision and create separate payable Sessions, so a retry must preserve its original token. See [browser ownership and lifetime](../docs/checkout.md#browser-ownership-and-lifetime).
 
 ## Retrying a request after a lost response
 

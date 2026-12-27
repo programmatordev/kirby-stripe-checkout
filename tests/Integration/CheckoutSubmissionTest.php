@@ -18,7 +18,6 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\KirbySessionCartStore;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionParser;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
@@ -123,7 +122,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->assertSame('revision', $store->read()->revision());
     }
 
-    public function testConcurrentCartActionsUseTheFirstAcceptedAttemptBeforeAnOrderExists(): void
+    public function testSeparateCartFormsBindIndependentlyBeforeAnOrderExists(): void
     {
         $cart = new CartSnapshot('cart', 'revision', [new CartEntry('line', new ProductRequest('shirt', 3))], 1, 1, 'PT');
         $store = new KirbySessionCartStore($this->kirby->session(), static fn(): string => 'cart');
@@ -144,19 +143,15 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             acceptedAt: $acceptedAt->modify('+1 second'),
         );
 
-        $this->assertSame($first->attempt()->token()->value(), $second->attempt()->token()->value());
-        $this->assertSame($first->retryInput()->attemptToken()->value(), $second->retryInput()->attemptToken()->value());
-        $firstPurchase = $first->purchase();
-        $secondPurchase = $second->purchase();
-        $this->assertInstanceOf(NewPurchase::class, $firstPurchase);
-        $this->assertInstanceOf(NewPurchase::class, $secondPurchase);
-        $this->assertSame($firstPurchase->binding->fingerprint(), $secondPurchase->binding->fingerprint());
+        $this->assertSame($firstBody['attemptToken'], $first->attempt()->token()->value());
+        $this->assertSame($secondBody['attemptToken'], $second->attempt()->token()->value());
+        $this->assertSame($acceptedAt->getTimestamp(), $first->attempt()->boundAt());
+        $this->assertSame($acceptedAt->getTimestamp() + 1, $second->attempt()->boundAt());
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
 
-        /** @var array{attempts: array<string, array{boundAt: ?int}>} $state */
-        $state = $this->kirby->session()->data()->get(BrowserAttemptStore::KEY);
-        $secondToken = new AttemptToken($secondBody['attemptToken']);
-        $this->assertNull($state['attempts'][$secondToken->hash()]['boundAt']);
+        $state = json_encode($this->kirby->session()->data()->get(BrowserAttemptStore::KEY), JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString($firstBody['attemptToken'], $state);
+        $this->assertStringNotContainsString($secondBody['attemptToken'], $state);
     }
 
     #[DataProvider('physicalCheckoutSources')]

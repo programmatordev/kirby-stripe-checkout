@@ -78,22 +78,15 @@ final class BrowserAttemptStore
         });
     }
 
-    /** @param list<string> $replaceableOrderPageUuids */
     public function bind(
         CheckoutSubmissionInput $input,
         BrowserAttemptContext $context,
         DateTimeImmutable $boundAt,
         AttemptBinding $binding,
-        array $replaceableOrderPageUuids = [],
     ): BrowserAttempt {
-        return SessionWriteLock::run($this->session, function () use ($input, $context, $boundAt, $binding, $replaceableOrderPageUuids): BrowserAttempt {
+        return SessionWriteLock::run($this->session, function () use ($input, $context, $boundAt, $binding): BrowserAttempt {
             $attempts = $this->current($boundAt->getTimestamp());
             $attempt = $this->requireAttempt($attempts, $input->attemptToken(), $context);
-
-            // Skip only Orders already confirmed replaceable. Another tab may have claimed this Cart during preparation.
-            foreach ($this->matchingCartAttempts($attempts, $attempt, $replaceableOrderPageUuids) as $cartWinner) {
-                return $cartWinner->bind($binding, $input, $boundAt->getTimestamp());
-            }
 
             $boundAttempt = $attempt->bind($binding, $input, $boundAt->getTimestamp());
 
@@ -127,30 +120,18 @@ final class BrowserAttemptStore
             $attempt = BrowserAttempt::fromArray($token, $attempts[$hash] ?? null);
             $binding->assertMatches(AttemptBinding::fromBrowserAttempt($attempt));
 
-            // Update only the winning action. Recovery must never restart its browser retention period.
+            // Recording persistence must never restart the browser retention period.
             $attempts[$hash]['orderPersisted'] = true;
             $this->write($attempts);
         });
     }
 
-    /** @return iterable<BrowserAttempt> */
-    public function recoveryCandidates(BrowserAttempt $attempt, DateTimeImmutable $checkedAt): iterable
-    {
-        if ($attempt->boundAt() !== null) {
-            return [$attempt];
-        }
-
-        if ($attempt->context()->checkoutSource() === CheckoutSource::Direct) {
-            return [];
-        }
-
-        // Snapshot browser state under the lock and let the caller inspect Orders after release.
-        $attempts = SessionWriteLock::run($this->session, fn(): array => $this->current($checkedAt->getTimestamp()));
-
-        return $this->matchingCartAttempts($attempts, $attempt);
-    }
-
-    /** @return list<string> Accepted Order Page UUIDs bound to this exact Cart state. */
+    /**
+     * Deferred clearing checks every Order for this Cart revision because any one of them can complete it.
+     * Recovery always uses the submitted token to identify a single Order.
+     *
+     * @return list<string>
+     */
     public function acceptedOrderPageUuidsForCart(
         CartSnapshot $cart,
         DateTimeImmutable $checkedAt,
@@ -275,53 +256,6 @@ final class BrowserAttemptStore
         $attempt = BrowserAttempt::fromArray($token, $attempts[$token->hash()] ?? null);
         $attempt->context()->assertMatches($context);
         return $attempt;
-    }
-
-    /**
-     * Recovery and the locked binding recheck must select the same Cart winner.
-     *
-     * @param array<string, array<string, mixed>> $attempts
-     * @param list<string> $replaceableOrderPageUuids
-     * @return iterable<BrowserAttempt>
-     */
-    private function matchingCartAttempts(
-        array $attempts,
-        BrowserAttempt $attempt,
-        array $replaceableOrderPageUuids = [],
-    ): iterable {
-        $context = $attempt->context();
-
-        // An accepted token stays with its own Order even if the Cart has older, closed attempts.
-        if ($attempt->boundAt() !== null || $context->checkoutSource() !== CheckoutSource::Cart) {
-            return;
-        }
-
-        foreach ($attempts as $hash => $data) {
-            if (($data['boundAt'] ?? null) === null) {
-                continue;
-            }
-
-            $pageUuid = $data['pageUuid'] ?? null;
-
-            if (is_string($pageUuid) === false || in_array($pageUuid, $replaceableOrderPageUuids, true)) {
-                continue;
-            }
-
-            try {
-                BrowserAttempt::boundContextFromArray($pageUuid, $data)->assertMatches($context);
-            } catch (Throwable) {
-                continue;
-            }
-
-            $winnerInput = CheckoutSubmissionInput::fromSessionData($data['acceptedInput'] ?? null);
-            $winner = BrowserAttempt::fromArray($winnerInput->attemptToken(), $data);
-
-            if (hash_equals($hash, $winner->token()->hash()) === false) {
-                throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
-            }
-
-            yield $winner;
-        }
     }
 
     /** @return array<string, array<string, mixed>> */

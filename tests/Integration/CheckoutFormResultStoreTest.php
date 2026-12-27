@@ -25,13 +25,13 @@ final class CheckoutFormResultStoreTest extends KirbyTestCase
     {
         $session = $this->kirby->session();
         $session->data()->set('other', 'keep');
-        $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
-        $attempt = $this->attempt($savedAt);
+        $issuedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
+        $attempt = $this->attempt($issuedAt);
+        $savedAt = $issuedAt->modify('+2 hours');
         $store = new CheckoutFormResultStore($session);
-        $expiresAt = BrowserAttemptStore::retainedUntil($attempt);
-        $reference = $store->save($this->error(), $attempt, null, $savedAt, $expiresAt);
-        $this->assertNotNull($store->find($reference, $savedAt));
-        $this->assertNull($store->find($reference, new DateTimeImmutable('@' . $expiresAt)));
+        $reference = $store->save($this->error(), $attempt, null, $savedAt);
+        $this->assertNotNull($store->find($reference, $issuedAt->modify('+23 hours 59 minutes 59 seconds')));
+        $this->assertNull($store->find($reference, $issuedAt->modify('+24 hours')));
         $this->assertSame('keep', $session->data()->get('other'));
     }
 
@@ -40,15 +40,14 @@ final class CheckoutFormResultStoreTest extends KirbyTestCase
         $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
         $attempt = $this->attempt($savedAt);
         $store = new CheckoutFormResultStore($this->kirby->session());
-        $expiresAt = BrowserAttemptStore::retainedUntil($attempt);
-        $protectedReference = $store->save($this->error(), $attempt, $this->retryInput($attempt), $savedAt, $expiresAt);
-        $oldestOrdinaryReference = $store->save($this->error(), $attempt, null, $savedAt, $expiresAt);
+        $protectedReference = $store->save($this->error(), $attempt, $this->retryInput($attempt), $savedAt);
+        $oldestOrdinaryReference = $store->save($this->error(), $attempt, null, $savedAt);
 
         for ($index = 2; $index < 100; $index++) {
-            $store->save($this->error(), $attempt, null, $savedAt, $expiresAt);
+            $store->save($this->error(), $attempt, null, $savedAt);
         }
 
-        $latestReference = $store->save($this->error(), $attempt, null, $savedAt, $expiresAt);
+        $latestReference = $store->save($this->error(), $attempt, null, $savedAt);
         $this->assertNotNull($store->find($protectedReference, $savedAt));
         $this->assertNull($store->find($oldestOrdinaryReference, $savedAt));
         $this->assertNotNull($store->find($latestReference, $savedAt));
@@ -59,16 +58,15 @@ final class CheckoutFormResultStoreTest extends KirbyTestCase
         $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
         $attempt = $this->attempt($savedAt);
         $store = new CheckoutFormResultStore($this->kirby->session());
-        $expiresAt = BrowserAttemptStore::retainedUntil($attempt);
         $retryInput = $this->retryInput($attempt);
-        $firstReference = $store->save($this->error(), $attempt, $retryInput, $savedAt, $expiresAt);
+        $firstReference = $store->save($this->error(), $attempt, $retryInput, $savedAt);
 
         for ($index = 1; $index < 100; $index++) {
-            $store->save($this->error(), $attempt, $retryInput, $savedAt, $expiresAt);
+            $store->save($this->error(), $attempt, $retryInput, $savedAt);
         }
 
         try {
-            $store->save($this->error(), $attempt, null, $savedAt, $expiresAt);
+            $store->save($this->error(), $attempt, null, $savedAt);
             $this->fail('An exact retry result must not be evicted.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_LIMIT_REACHED, $error->errorCode());

@@ -7,7 +7,6 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 use DateTimeImmutable;
 use Kirby\Cms\App;
 use Kirby\Http\Response;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
@@ -93,36 +92,23 @@ final class CheckoutEndpoint
 
             if ($htmlResponse && $authorization !== null) {
                 try {
-                    $attempt = $authorization->attempt();
+                    $attempt = $submission?->attempt() ?? $authorization->attempt();
 
-                    // A concurrent Direct submission can bind this token while validation runs.
-                    // Cart retries find the accepted Order by Cart ID and revision on the next submission.
-                    if (
-                        $submission === null
-                        && $attempt->boundAt() === null
-                        && $attempt->context()->checkoutSource() === CheckoutSource::Direct
-                    ) {
+                    // Validation can fail here after a concurrent request accepted the same token.
+                    // Reload its binding before deciding whether the form needs to keep that purchase.
+                    if ($attempt->boundAt() === null) {
                         $attempt = $runtime->browserAttemptStore()->load($attempt->token(), $attempt->context(), $acceptedAt);
                     }
 
-                    $retryInput = null;
+                    $keepAttempt = $submission === null
+                        ? $attempt->boundAt() !== null
+                        : $httpFailure->requiresExistingAction();
 
-                    if ($submission !== null && $httpFailure->requiresExistingAction()) {
-                        $retryInput = $submission->retryInput();
-                    } elseif ($submission === null && $attempt->boundAt() !== null) {
-                        // A conflict can leave the original Session payable.
-                        // The form result store verifies Hosted Direct choices against the first binding.
-                        $retryInput = $attempt->acceptedInput() ?? $authorization->input();
-                    }
-
-                    // Return the error to the submitting tab. If another tab claimed the Cart,
-                    // use that attempt's expiry only when this submission adopted it.
                     $reference = $runtime->checkoutFormResultStore()->save(
                         error: $httpFailure->error(),
                         attempt: $attempt,
-                        retryInput: $retryInput,
+                        retryInput: $keepAttempt ? $authorization->input() : null,
                         savedAt: $acceptedAt,
-                        expiresAt: BrowserAttemptStore::retainedUntil($submission?->attempt() ?? $attempt),
                     );
                     $location = (new CheckoutUrlBuilder($this->kirby))->formResultUrl($attempt->initiatingUrl(), $reference);
 

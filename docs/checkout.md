@@ -37,7 +37,9 @@ JSON serialization returns the same data as `toArray()`.
 
 Submission fields are `csrf`, `source`, `attemptToken`, and, for Cart, `revision`. Direct does not include a revision. Retain the issued fields together; do not fetch a fresh revision to submit an older form. For JSON submission, the CSRF value belongs in `X-CSRF`, with the remaining submission fields in the body. Escape values when rendering them into HTML.
 
-Calling `checkout()` in multiple tabs can issue different action tokens for the same unchanged Cart. The first accepted submission claims that Cart UUID and revision for the current browser actor, language and Checkout UI mode. Later submissions for that exact Checkout context reuse the same Order and Stripe Checkout Session instead of creating competing purchases. A Cart change or language change starts an independent Checkout context and may create another Order and Session; the plugin does not expire an earlier open Session because the customer may still be using it. An expired Session or a definitive Session-creation failure allows a replacement Order for the same context.
+For both Cart and Direct Checkout, the attempt token identifies the purchase. If the response is lost, retry with the same submission data. The plugin can then recover the saved Order and Stripe Checkout Session.
+
+Two independently issued forms can create separate Orders and Sessions, even when both tabs show the same unchanged Cart. Each new purchase uses current prices. Starting another Checkout leaves an earlier open Session payable, so the customer could pay both. Once the plugin observes [completion of that Cart](#browser-returns), it rejects a stale form before creating another Order.
 
 After a hosted form failure that must reuse an existing attempt, Direct submission data additionally contains the exact normalized `items` and optional `shippingCountry` to render unchanged. If a store currency change blocks recovery, the form keeps the original action because the existing Session may still be payable. An initial validation failure still receives a fresh action.
 
@@ -289,7 +291,7 @@ Hosted forms are supported only in hosted Checkout mode. Embedded Checkout remai
 
 Bootstrap uses ordinary Kirby sessions and Kirby's CSRF token. It does not replace or extend the configured native session lifetime or timeout. Preserve the browser's session cookie when submitting.
 
-Each call issues a new action. Keep the same issued action for duplicate submissions or retries. A deliberate new checkout uses a new bootstrap. The attempt token is not authorization by itself: its native browser state must match the actor, source, UI mode, language and, for Cart, saved identity/revision. A login, logout or changed context makes the old action unusable.
+A fresh bootstrap issues a new action. A Hosted error or an Embedded return can restore an existing action. Keep the same issued action for duplicate submissions or retries. The plugin checks the token against browser state, including the actor, source, UI mode, language and, for Cart, saved identity and revision. A login, logout or changed context makes the old action unusable.
 
 Switching language allows a new bootstrap and independent Checkout in that language while preserving the Cart and its revision. Reusing an existing action retains its original language and navigation context.
 
@@ -301,8 +303,8 @@ Native state retains at most 100 actions per browser. Issuing another action ret
 
 Unused actions expire after 24 hours. First purchase binding retains its browser state for 24 hours from that acceptance; duplicate binding never renews it. The native session may expire sooner. This browser retention does not change the existing creator's Session expiration or uncertain-retry deadline, and pruning browser state does not delete an Order.
 
-The native attempt state contains browser context and the resolved purchase fingerprint, with token hashes for lookup. At first binding, Direct Checkout also records a fingerprint of the customer's choices independent of prices and catalogue details. Cart uses its ID and revision. Embedded and Cart actions retain the normalized submission, including the opaque action token, for Session resume or Cart winner recovery.
+The native attempt state contains browser context and the resolved purchase fingerprint, with token hashes for lookup. At first binding, Direct Checkout also records a fingerprint of the customer's choices independent of prices and catalogue details. Cart uses its ID and revision. Only Embedded actions retain the normalized submission on the attempt, including the opaque token needed to resume the Session.
 
-Hosted Direct keeps normalized retry fields only in the form result when an existing action must be submitted unchanged. A conflicting form can restore those fields only from a result for that exact attempt. If the original response was JSON and no matching form result exists, a changed form receives HTTP `409` without a redirect. Neither store contains a raw request, provider response, credentials, hosted checkout URL or client secret.
+Hosted Checkout keeps normalized retry fields only in the form result when an existing action must be submitted unchanged. A conflicting Direct form can restore those fields only from a result for that exact attempt. If the original response was JSON and no matching form result exists, a changed Direct form receives HTTP `409` without a redirect. Neither store contains a raw request, provider response, credentials, hosted checkout URL or client secret.
 
 **Bootstrap data is private request data.** Do not put it into shared/static HTML, cached fragments, analytics, logs or long-lived JavaScript bundles. Configure pages that render a bootstrap to bypass shared caching; the PHP API cannot add response headers on behalf of a project template.

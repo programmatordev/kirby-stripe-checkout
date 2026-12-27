@@ -17,7 +17,6 @@ use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\SessionWriteLock;
-use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 
@@ -90,9 +89,26 @@ final readonly class CheckoutSubmissionFactory
         $attempt = $authorization->attempt();
         $cart = $authorization->cart();
 
-        // A webhook may have completed this Cart since the form was rendered, even in another language.
-        // Bound retries already check their own saved Order.
-        if ($cart !== null && $attempt->boundAt() === null) {
+        if ($attempt->boundAt() !== null) {
+            if ($attempt->conflictsWithDirectInput($input)) {
+                throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+            }
+
+            $pageUuid = OrderData::pageUuid($attempt->token()->orderUuid());
+            $orderData = $this->orderPageStore->orderData($pageUuid);
+
+            if ($orderData !== null) {
+                return new CheckoutSubmission($attempt, new SavedPurchase($orderData));
+            }
+
+            // A temporarily unavailable Order must never be recreated under the same token.
+            if ($attempt->orderPersisted()) {
+                throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
+            }
+        }
+
+        if ($cart !== null) {
+            // Another Checkout can complete the Cart after this token is bound but before its Order is saved.
             $currentCart = $this->cartClearer->clearIfCheckoutCompleted($acceptedAt, $cart);
 
             if ($currentCart->revision() !== $cart->revision()) {
@@ -100,51 +116,11 @@ final readonly class CheckoutSubmissionFactory
             }
         }
 
-        if ($attempt->conflictsWithDirectInput($input)) {
-            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
-        }
-
-        $replaceableOrderPageUuids = [];
-
-        foreach ($this->attemptStore->recoveryCandidates($attempt, $acceptedAt) as $candidate) {
-            $pageUuid = OrderData::pageUuid($candidate->token()->orderUuid());
-            $data = $this->orderPageStore->orderData($pageUuid);
-
-            if ($data === null) {
-                // Only an interrupted first submission can still prepare an Order for this binding.
-                if ($candidate->orderPersisted()) {
-                    throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
-                }
-
-                break;
-            }
-
-            // Only a different Cart action can replace a definitively failed or expired attempt.
-            $allowsCartReplacement = in_array($data['checkoutStatus'], [CheckoutStatus::CreationFailed->value, CheckoutStatus::Expired->value], true);
-
-            if ($attempt->boundAt() === null && $allowsCartReplacement) {
-                $replaceableOrderPageUuids[] = $pageUuid;
-                continue;
-            }
-
-            return new CheckoutSubmission(
-                input: $input,
-                attempt: $candidate,
-                purchase: new SavedPurchase($data),
-            );
-        }
-
         $purchase = $this->prepareNewPurchase($authorization);
 
         // Hooks can change the Cart while we resolve products or shipping.
         // Keep the final Cart read and binding under the same session lock.
-        $attempt = SessionWriteLock::run($this->kirby->session(), function () use (
-            $authorization,
-            $cart,
-            $purchase,
-            $acceptedAt,
-            $replaceableOrderPageUuids,
-        ): BrowserAttempt {
+        $attempt = SessionWriteLock::run($this->kirby->session(), function () use ($authorization, $cart, $purchase, $acceptedAt): BrowserAttempt {
             if ($cart !== null) {
                 $currentCart = $this->cartStore->read();
 
@@ -158,15 +134,10 @@ final readonly class CheckoutSubmissionFactory
                 context: $authorization->context(),
                 boundAt: $acceptedAt,
                 binding: $purchase->binding,
-                replaceableOrderPageUuids: $replaceableOrderPageUuids,
             );
         });
 
-        return new CheckoutSubmission(
-            input: $input,
-            attempt: $attempt,
-            purchase: $purchase,
-        );
+        return new CheckoutSubmission($attempt, $purchase);
     }
 
     private function prepareNewPurchase(CheckoutSubmissionAuthorization $authorization): NewPurchase

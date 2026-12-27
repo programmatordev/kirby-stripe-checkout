@@ -32,9 +32,8 @@ final class CheckoutFormResultStore
         BrowserAttempt $attempt,
         ?CheckoutSubmissionInput $retryInput,
         DateTimeImmutable $savedAt,
-        int $expiresAt,
     ): string {
-        return SessionWriteLock::run($this->session, function () use ($error, $attempt, $retryInput, $savedAt, $expiresAt): string {
+        return SessionWriteLock::run($this->session, function () use ($error, $attempt, $retryInput, $savedAt): string {
             $results = $this->current($savedAt->getTimestamp());
 
             // A changed retry cannot supply its own replacement fields.
@@ -65,7 +64,7 @@ final class CheckoutFormResultStore
                 error: $error,
                 context: CheckoutFormResultContext::fromAttempt($attempt),
                 retryInput: $retryInput,
-                expiresAt: $expiresAt,
+                expiresAt: BrowserAttemptStore::retainedUntil($attempt),
             );
             $this->write($results);
 

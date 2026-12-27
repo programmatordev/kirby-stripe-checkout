@@ -98,10 +98,8 @@ final readonly class BrowserAttempt
             bindingFingerprint: $binding->fingerprint(),
             directFingerprint: $acceptedInput->directFingerprint(),
             boundAt: $boundAt,
-            // Only Embedded resume and Cart winner recovery need the original submission on the attempt.
-            acceptedInput: $this->context->uiMode() === UiMode::Embedded || $this->context->checkoutSource() === CheckoutSource::Cart
-                ? $acceptedInput
-                : null,
+            // Embedded returns need the original form to resume the open Session.
+            acceptedInput: $this->context->uiMode() === UiMode::Embedded ? $acceptedInput : null,
         );
     }
 
@@ -185,8 +183,7 @@ final readonly class BrowserAttempt
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
-        $requiresAcceptedInput = $bindingFingerprint !== null
-            && ($context->uiMode() === UiMode::Embedded || $context->checkoutSource() === CheckoutSource::Cart);
+        $requiresAcceptedInput = $bindingFingerprint !== null && $context->uiMode() === UiMode::Embedded;
 
         if ($requiresAcceptedInput !== ($acceptedInputData !== null)) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
