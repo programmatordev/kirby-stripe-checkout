@@ -499,7 +499,7 @@ return [
     'programmatordev.stripe-checkout.checkout.session_missing' => 'Este Checkout está indisponível. Volte à loja ou contacte a loja para obter ajuda.',
     'programmatordev.stripe-checkout.checkout.session_unavailable' => 'As informações do Checkout estão temporariamente indisponíveis. Mantenha esta ação de checkout.',
     'programmatordev.stripe-checkout.checkout.session_attachment_failed' => 'Não foi possível guardar o Checkout localmente. Tente novamente com a mesma ação de checkout.',
-    'programmatordev.stripe-checkout.checkout.session_rejected' => 'A Stripe não conseguiu criar o Checkout. Contacte a loja antes de tentar novamente.',
+    'programmatordev.stripe-checkout.checkout.session_rejected' => 'Não foi possível continuar com o checkout.',
     'programmatordev.stripe-checkout.checkout.session_incompatible' => 'Não foi possível verificar o Checkout. Mantenha esta ação de checkout e contacte a loja.',
     'programmatordev.stripe-checkout.checkout.session_uncertain' => 'Não foi possível confirmar se o Checkout foi criado. Mantenha esta ação de checkout.',
     'programmatordev.stripe-checkout.configuration.not_ready' => 'As definições da loja precisam de atenção. Tente novamente mais tarde.',

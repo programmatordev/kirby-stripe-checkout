@@ -1485,20 +1485,49 @@ final class CheckoutRoutesTest extends KirbyTestCase
         }
     }
 
-    #[DataProvider('checkoutSources')]
-    public function testHostedRejectedLookupRecoversTheOriginalSessionWhenAccessReturns(CheckoutSource $checkoutSource): void
-    {
+    #[DataProvider('checkoutResponsesBySource')]
+    public function testRejectedLookupRecoversTheOriginalSessionWhenAccessReturns(
+        CheckoutSource $checkoutSource,
+        UiMode $uiMode,
+        string $accept,
+    ): void {
+        $this->restart($uiMode);
         $body = $this->submission($checkoutSource);
-        $this->assertSame(201, $this->send($body)->code());
-        $this->providerStatus = 403;
-        $location = $this->sendForm($body)->headers()['Location'];
-        $this->assertIsString($location);
-        $checkoutBootstrap = $this->checkoutAt($location, $checkoutSource);
-        $this->assertSame($body['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
+        $created = $this->send($body);
+        $this->assertSame(201, $created->code());
 
-        $this->providerStatus = null;
-        $response = $this->sendForm($checkoutBootstrap->submissionData());
-        $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $response->headers()['Location']);
+        // A rejected lookup shares the creation error code, but the original Session may still be payable.
+        $this->providerStatus = 403;
+        $response = $this->sendForm($body, $accept);
+        $message = 'We couldn’t continue with checkout.';
+
+        if ($accept === 'application/json') {
+            $this->assertError($response, 502, 'checkout.session_rejected', false);
+            $json = $this->body($response);
+            $this->assertIsArray($json['error']);
+            $this->assertSame($message, $json['error']['message']);
+            $this->assertFalse($json['canSubmit']);
+            $this->assertArrayNotHasKey('submissionData', $json);
+
+            $this->providerStatus = null;
+            $retrieved = $this->send($body);
+            $this->assertSame(200, $retrieved->code());
+            $this->assertSame($this->body($created)['data'], $this->body($retrieved)['data']);
+        } else {
+            $this->assertSame(303, $response->code());
+            $location = $response->headers()['Location'];
+            $this->assertIsString($location);
+            $checkoutBootstrap = $this->checkoutAt($location, $checkoutSource);
+            $this->assertSame('checkout.session_rejected', $checkoutBootstrap->error()?->code());
+            $this->assertSame($message, $checkoutBootstrap->error()->message());
+            $this->assertFalse($checkoutBootstrap->canSubmit());
+            $this->assertSame($body['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
+
+            $this->providerStatus = null;
+            $retrieved = $this->sendForm($checkoutBootstrap->submissionData());
+            $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $retrieved->headers()['Location']);
+        }
+
         $this->assertSame(['post', 'get', 'get'], array_column($this->requests, 'method'));
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
     }

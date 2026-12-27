@@ -499,7 +499,7 @@ return [
     'programmatordev.stripe-checkout.checkout.session_missing' => 'This Checkout is unavailable. Return to the store or contact the store for help.',
     'programmatordev.stripe-checkout.checkout.session_unavailable' => 'Checkout information is temporarily unavailable. Keep this checkout action.',
     'programmatordev.stripe-checkout.checkout.session_attachment_failed' => 'Checkout could not be saved locally. Try again using the same checkout action.',
-    'programmatordev.stripe-checkout.checkout.session_rejected' => 'Stripe could not create Checkout. Contact the store before trying again.',
+    'programmatordev.stripe-checkout.checkout.session_rejected' => 'We couldn’t continue with checkout.',
     'programmatordev.stripe-checkout.checkout.session_incompatible' => 'We could not verify Checkout. Keep this checkout action and contact the store.',
     'programmatordev.stripe-checkout.checkout.session_uncertain' => 'We could not confirm whether Checkout was created. Keep this checkout action.',
     'programmatordev.stripe-checkout.configuration.not_ready' => 'The store settings need attention. Please try again later.',

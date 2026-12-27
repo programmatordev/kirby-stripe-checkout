@@ -311,6 +311,10 @@ An uncertain JSON mutation receives `checkout.session_uncertain`. When the serve
 
 If the Stripe secret key is missing at submission, Checkout returns `503` without issuing a new attempt or redirecting the Hosted form. After restoring the key, resubmit the original form to check the existing purchase.
 
+If Stripe definitively rejects the initial Session creation request or rejects a lookup, JSON returns `502` with `checkout.session_rejected`. Hosted forms show the same translated message after redirecting back.
+
+If the initial request times out and Stripe rejects a retry, the original request may still have succeeded. While that outcome remains unknown, JSON returns `202` with `checkout.session_uncertain` and the plugin keeps the original attempt.
+
 When resuming the same selection, a temporary failure to retrieve the Session returns `503` with `checkout.session_unavailable`. A completed or expired Session returns `409` even if its webhook has not updated the local Order yet. This read does not change payment state.
 
 For Hosted forms, render the submission data returned by `checkout()` after the redirect. A definitive creation failure or confirmed Session expiry gives the shopper a fresh attempt. After a completed Session, failed lookup, mismatched Session or elapsed creation retry window, the form keeps the original token while the browser context and any Cart revision still match. For example, once the store restores access to Stripe after a failed lookup, submitting the unchanged form retrieves the original Session.
