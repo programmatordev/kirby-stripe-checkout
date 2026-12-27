@@ -42,6 +42,7 @@ final class CheckoutEndpoint
         $isHtml = $responseType === 'text/html';
         $checkoutResponse = $isHtml
             ? new CheckoutHtmlResponse(
+                kirby: $this->kirby,
                 runtimeFactory: $runtimeFactory,
                 checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
                 acceptedAt: $acceptedAt,

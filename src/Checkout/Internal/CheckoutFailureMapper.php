@@ -28,7 +28,6 @@ use ProgrammatorDev\StripeCheckout\Shipping\Exception\ShippingException;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
 use ProgrammatorDev\StripeCheckout\Tax\TaxErrorCode;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
-use ProgrammatorDev\StripeCheckout\Translation\LocaleResolver;
 use Throwable;
 
 /** @internal Keeps JSON and hosted-form error classification on one public contract. */
@@ -110,7 +109,7 @@ final readonly class CheckoutFailureMapper
         return new CheckoutHttpFailure(
             error: new CheckoutError(
                 code: $code,
-                message: $this->message($messageKey),
+                message: Catalogue::translate($messageKey, $this->kirby),
                 retryable: $retryable,
             ),
             httpStatus: $httpStatus,
@@ -140,28 +139,5 @@ final readonly class CheckoutFailureMapper
             ProductErrorCode::PRICE_SOURCE_MISMATCH => ProductErrorCode::PRICE_SOURCE_MISMATCH,
             default => CheckoutErrorCode::PREPARATION_FAILED,
         };
-    }
-
-    private function message(string $messageKey): string
-    {
-        $key = Catalogue::PREFIX . $messageKey;
-        $locale = 'en';
-
-        try {
-            $locale = (new LocaleResolver($this->kirby))->resolve();
-        } catch (Throwable) {
-        }
-
-        $candidates = array_unique(array_filter([$this->kirby->languageCode(), $locale, explode('_', $locale)[0], 'en']));
-
-        foreach ($candidates as $candidate) {
-            $message = $this->kirby->translation($candidate)->get($key);
-
-            if ($message !== null) {
-                return $message;
-            }
-        }
-
-        return Catalogue::bundled()['en'][$key];
     }
 }

@@ -5,17 +5,19 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use DateTimeImmutable;
+use Kirby\Cms\App;
 use Kirby\Http\Response;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSessionPresentation;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use Throwable;
 
-/** @internal Redirects a Hosted form to Stripe or back to its initiating page. */
+/** @internal Redirects a Hosted form when possible and renders failures that cannot safely return. */
 final readonly class CheckoutHtmlResponse
 {
     private const HTTP_SEE_OTHER = 303;
 
     public function __construct(
+        private App $kirby,
         private RuntimeFactory $runtimeFactory,
         private CheckoutUrlBuilder $checkoutUrlBuilder,
         private DateTimeImmutable $acceptedAt,
@@ -49,7 +51,9 @@ final readonly class CheckoutHtmlResponse
             }
         }
 
-        return new Response('', code: $httpFailure->httpStatus(), headers: CheckoutEndpoint::HEADERS);
+        $html = $this->kirby->snippet('stripe-checkout/error', ['error' => $httpFailure->error()]);
+
+        return new Response($html, code: $httpFailure->httpStatus(), headers: CheckoutEndpoint::HEADERS);
     }
 
     private function redirect(string $location): Response

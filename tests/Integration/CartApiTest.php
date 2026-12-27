@@ -1007,11 +1007,31 @@ final class CartApiTest extends KirbyTestCase
 
     public function testCartErrorsRespectConfiguredTranslationOverrides(): void
     {
-        $this->restart(['locale' => 'pt_PT', 'programmatordev.stripe-checkout' => [
-            'settings' => ['currency' => null],
-            'translations' => ['pt_PT' => ['cart.configuration_invalid' => 'A loja não está pronta.']],
-        ]]);
+        $this->restart([
+            'locale' => [
+                'LC_ALL' => 'en_US',
+                'LC_MESSAGES' => 'pt_PT.UTF-8',
+            ],
+            'programmatordev.stripe-checkout' => [
+                'settings' => ['currency' => null],
+                'translations' => ['pt_PT' => ['cart.configuration_invalid' => 'A loja não está pronta.']],
+            ],
+        ]);
         $this->assertSame('A loja não está pronta.', $this->cart()->errors()[0]->message());
+    }
+
+    public function testUntranslatedCartErrorsFallBackToEnglishRegardlessOfTheCurrencyFormat(): void
+    {
+        $this->restart(
+            options: ['programmatordev.stripe-checkout' => ['settings' => ['currency' => null]]],
+            languages: [
+                ['code' => 'pt', 'default' => true, 'locale' => 'pt_PT'],
+                ['code' => 'fr', 'locale' => [LC_ALL => 'fr_FR', LC_MONETARY => 'pt_PT']],
+            ],
+        );
+        $this->kirby->setCurrentLanguage('fr');
+
+        $this->assertSame('The store settings need attention. Please try again later.', $this->cart()->errors()[0]->message());
     }
 
     private function product(): Page

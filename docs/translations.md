@@ -1,6 +1,6 @@
 # Translations
 
-The plugin ships complete English and Portuguese Panel catalogues. English is the deterministic fallback.
+The plugin ships English and Portuguese translations for the Panel and storefront.
 
 Override a known message or add a partial locale with suffix-only keys:
 
@@ -15,6 +15,12 @@ Override a known message or add a partial locale with suffix-only keys:
 ```
 
 Unknown suffixes and blank values are rejected so translation mistakes appear in diagnostics.
+
+## Cart and Checkout messages
+
+The current Kirby language code takes priority. For example, on a `pt` page with the `pt_PT` locale, a `pt` override takes precedence over the Portuguese catalogue. Missing messages fall back to the regional locale, its base language and finally English.
+
+Single-language sites start with the configured locale. If you set locale categories separately, messages use `LC_MESSAGES` or the general `LC_ALL` setting. You can change `LC_MONETARY` to format prices without changing the language of Cart and Checkout messages.
 
 ## Rename the Panel area
 

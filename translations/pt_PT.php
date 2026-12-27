@@ -490,6 +490,7 @@ return [
     'programmatordev.stripe-checkout.cart.quantity_invalid' => 'A quantidade tem de ser um número inteiro positivo.',
     'programmatordev.stripe-checkout.cart.line_limit_exceeded' => 'O carrinho não pode conter mais de 100 artigos diferentes.',
     'programmatordev.stripe-checkout.cart.provider_unavailable' => 'A informação do produto está temporariamente indisponível. Tente novamente.',
+    'programmatordev.stripe-checkout.checkout.returnToStore' => 'Voltar à loja',
     'programmatordev.stripe-checkout.checkout.attempt_token_invalid' => 'Esta ação de checkout está indisponível. Volte à loja e reveja a compra.',
     'programmatordev.stripe-checkout.checkout.attempt_conflict' => 'Os dados do checkout mudaram. Volte à loja e reveja a compra.',
     'programmatordev.stripe-checkout.checkout.attempt_closed' => 'Este checkout já não está disponível.',

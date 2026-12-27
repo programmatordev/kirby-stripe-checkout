@@ -113,7 +113,13 @@ The snippet is a convenience, not a checkout dependency. A project can render th
 
 That direct loop is sufficient for Cart submission data, whose values are scalar. Direct forms also submit nested `items[index][reference]`, optional `items[index][quantity]`, optional `items[index][options][optionId]`, and optional `shippingCountry`. The optional snippet renders those nested names correctly. A custom Direct renderer must recursively preserve the same bracketed names and values. When returned `submissionData()` contains `items`, render those values unchanged: the plugin retained them because starting a fresh action could duplicate or abandon an existing Session attempt.
 
-`CheckoutError` exposes `code()`, translated `message()` and `retryable()`. The initiating template owns presentation; the plugin registers no error/pending page, template, snippet or configurable error destination. Failures that cannot be safely tied to an issued browser action, including invalid CSRF or malformed action identity, remain direct HTTP errors and do not trust a request or Referer destination.
+`CheckoutError` exposes `code()`, translated `message()` and `retryable()`. The initiating template displays the error after a redirect.
+
+### When a form cannot safely redirect
+
+If Checkout cannot verify the form or save its result, the POST response keeps the original HTTP status and displays a translated message with a link to the site's home page in the current language. This can happen when a session expires or the Cart changes before submission. Checkout never uses a submitted URL or the Referer header as a return destination.
+
+No setup is required. To match your site design, copy [the bundled error snippet](../snippets/error.php) to `site/snippets/stripe-checkout/error.php`. Kirby renders it as the entire HTML response. It receives `$error` (a `CheckoutError`). Use `esc($error->message())` to display the message and `site()->url()` for the localized home link. You can [translate the link label](translations.md) with `checkout.returnToStore`. The snippet runs on the POST endpoint, so avoid resubmitting the form or starting another Checkout from it.
 
 ## Browser returns
 

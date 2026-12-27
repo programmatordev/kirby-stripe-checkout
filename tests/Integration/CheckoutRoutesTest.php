@@ -11,11 +11,13 @@ use Fiber;
 use Kirby\Cms\App;
 use Kirby\Cms\User;
 use Kirby\Filesystem\Dir;
+use Kirby\Filesystem\F;
 use Kirby\Http\Environment;
 use Kirby\Http\Request;
 use Kirby\Http\Response;
 use Kirby\Session\Sessions;
 use Kirby\Toolkit\A;
+use Kirby\Toolkit\Dom;
 use PHPUnit\Framework\Attributes\BackupGlobals;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\KirbySessionCartStore;
@@ -1751,14 +1753,60 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame('product.unavailable', $this->checkoutAt($location)->error()?->code());
     }
 
-    public function testFormFailuresWithoutAnAuthorizedActionRemainDirect(): void
+    public function testUnauthorizedFormShowsTheLocalizedErrorAndStoreLinkWithoutSavingAResult(): void
     {
+        $this->kirby->setCurrentLanguage('pt');
         $body = $this->submission();
         $body['csrf'] = 'wrong';
-        $response = $this->sendForm($body);
+        $response = $this->sendForm($body, languageCode: 'pt');
         $this->assertSame(403, $response->code());
+        $this->assertSame('text/html', $response->type());
+        $this->assertPrivate($response);
         $this->assertArrayNotHasKey('Location', $response->headers());
+        $dom = new Dom($response->body());
+        $this->assertStringContainsString('Não foi possível verificar a sessão.', $dom->document()->textContent);
+        $this->assertCount(1, $dom->query('//a[@href="https://kirby-stripe-checkout.test/pt" and normalize-space()="Voltar à loja"]'));
         $this->assertNull($this->kirby->session()->data()->get(CheckoutFormResultStore::KEY));
+        $this->assertCount(0, $this->requests);
+    }
+
+    public function testInvalidDirectQuantityEscapesTheRegionalMessageAndPrefersTheLanguageSpecificLinkLabel(): void
+    {
+        $this->restart(options: ['translations' => [
+            'pt' => ['checkout.returnToStore' => 'Voltar à bilheteira'],
+            'pt_PT' => [
+                'checkout.returnToStore' => 'Voltar ao catálogo',
+                'selection.quantity_invalid' => 'Escolha <strong>um</strong> ou mais bilhetes.',
+            ],
+        ]]);
+        $this->kirby->setCurrentLanguage('pt');
+        $body = $this->submission();
+        $body['items'] = [['reference' => 'product', 'quantity' => 0]];
+        $response = $this->sendForm($body, languageCode: 'pt');
+
+        $this->assertSame(400, $response->code());
+        $this->assertArrayNotHasKey('Location', $response->headers());
+        $dom = new Dom($response->body());
+        $this->assertStringContainsString('Escolha <strong>um</strong> ou mais bilhetes.', $dom->document()->textContent);
+        $this->assertCount(1, $dom->query('//a[normalize-space()="Voltar à bilheteira"]'));
+        $this->assertCount(0, $this->requests);
+    }
+
+    public function testStaleCartFormUsesTheSiteErrorSnippetWithoutRedirecting(): void
+    {
+        $this->restart(beforeApp: static function (TestWorkspace $workspace): void {
+            F::write(
+                $workspace->roots()['site'] . '/snippets/stripe-checkout/error.php',
+                '<?= esc($error->code()) ?> <?= esc(site()->url()) ?>',
+            );
+        });
+        $body = $this->submission(CheckoutSource::Cart);
+        (new StripeCheckout($this->kirby))->cart()?->add('product');
+        $response = $this->sendForm($body);
+
+        $this->assertSame(409, $response->code());
+        $this->assertArrayNotHasKey('Location', $response->headers());
+        $this->assertSame('checkout.attempt_conflict https://kirby-stripe-checkout.test/en', $response->body());
         $this->assertCount(0, $this->requests);
     }
 
@@ -1770,7 +1818,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
             'X-CSRF' => null,
         ]);
         $this->assertSame(415, $response->code());
-        $this->assertSame('', $response->body());
+        $this->assertStringContainsString('Send JSON or form-encoded data.', $response->body());
         $this->assertPrivate($response);
         $this->assertCount(0, $this->requests);
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
@@ -3646,7 +3694,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     }
 
     /** @param array<string, mixed> $body */
-    private function sendForm(array $body, string $accept = 'text/html'): Response
+    private function sendForm(array $body, string $accept = 'text/html', string $languageCode = 'en'): Response
     {
         $body['csrf'] ??= (string) $this->kirby->csrf();
 
@@ -3654,7 +3702,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
             'Accept' => $accept,
             'Content-Type' => 'application/x-www-form-urlencoded',
             'X-CSRF' => null,
-        ]);
+        ], languageCode: $languageCode);
     }
 
     private function checkoutAt(

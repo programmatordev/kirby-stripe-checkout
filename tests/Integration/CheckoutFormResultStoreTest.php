@@ -13,11 +13,15 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttempt;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContext;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormResultStore;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutHtmlResponse;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutHttpFailure;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutRecovery;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutRecoveryDecision;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutUrlBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
+use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 
@@ -78,6 +82,35 @@ final class CheckoutFormResultStoreTest extends KirbyTestCase
         }
 
         $this->assertNotNull($store->find($firstReference, $savedAt));
+    }
+
+    public function testFullStorePreservesProtectedResultsAndShowsTheOriginalFormErrorWithoutRedirecting(): void
+    {
+        $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
+        $session = $this->kirby->session();
+        $store = new CheckoutFormResultStore($session);
+
+        for ($index = 0; $index < 100; $index++) {
+            $store->save($this->error(), $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse), $savedAt);
+        }
+
+        $protectedResults = $session->data()->get(CheckoutFormResultStore::KEY);
+        $checkoutHtmlResponse = new CheckoutHtmlResponse(
+            kirby: $this->kirby,
+            runtimeFactory: new RuntimeFactory($this->kirby),
+            checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
+            acceptedAt: $savedAt,
+        );
+        $error = $this->error();
+        $response = $checkoutHtmlResponse->failure(
+            new CheckoutHttpFailure($error, 202),
+            $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse),
+        );
+
+        $this->assertSame(202, $response->code());
+        $this->assertArrayNotHasKey('Location', $response->headers());
+        $this->assertStringContainsString($error->message(), $response->body());
+        $this->assertSame($protectedResults, $session->data()->get(CheckoutFormResultStore::KEY));
     }
 
     private function attempt(DateTimeImmutable $issuedAt): BrowserAttempt

@@ -26,7 +26,6 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuoteStatus;
 use ProgrammatorDev\StripeCheckout\Tax\TaxErrorCode;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
-use ProgrammatorDev\StripeCheckout\Translation\LocaleResolver;
 use Throwable;
 
 /** @internal Resolves presentation afresh without making it stored cart authority. */
@@ -194,27 +193,11 @@ final class CartViewFactory
     /** Only call with plugin-owned codes, never raw exception/provider messages. */
     public function translatedError(string $code, ?string $field = null, ?string $itemId = null): CartError
     {
-        // Only plugin-owned codes cross this edge.
-        // Even a custom resolver's exception code/message can contain arbitrary, sensitive provider data.
-        $key = Catalogue::PREFIX . $code;
-        $locale = 'en';
-
-        try {
-            $locale = (new LocaleResolver($this->kirby))->resolve();
-        } catch (Throwable) {
-        }
-
-        $languageCode = $this->kirby->languageCode();
-        $message = null;
-
-        foreach (array_unique(array_filter([$languageCode, $locale, explode('_', $locale)[0], 'en'])) as $candidate) {
-            $message = $this->kirby->translation($candidate)->get($key);
-
-            if ($message !== null) {
-                break;
-            }
-        }
-
-        return new CartError($code, $message ?? Catalogue::bundled()['en'][$key], $itemId, $field);
+        return new CartError(
+            code: $code,
+            message: Catalogue::translate($code, $this->kirby),
+            itemId: $itemId,
+            field: $field,
+        );
     }
 }

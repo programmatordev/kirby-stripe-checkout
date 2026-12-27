@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Translation;
 
 use Kirby\Cms\App;
+use Kirby\Toolkit\Locale;
 use ProgrammatorDev\StripeCheckout\Exception\MoneyException;
 use ProgrammatorDev\StripeCheckout\Money\MoneyErrorCode;
 
@@ -24,13 +25,13 @@ final class LocaleResolver
         return $this->kirby->translation($panelLanguage)->locale();
     }
 
-    public function resolve(?string $explicit = null): string
+    public function resolve(?string $explicit = null, int $category = LC_MONETARY): string
     {
         if ($explicit !== null) {
             return $this->normalize($explicit);
         }
 
-        $languageLocale = $this->kirby->language()?->locale(LC_MONETARY);
+        $languageLocale = $this->kirby->language()?->locale($category);
 
         if (is_string($languageLocale) && trim($languageLocale) !== '') {
             return $this->normalize($languageLocale);
@@ -39,11 +40,8 @@ final class LocaleResolver
         $configured = $this->kirby->option('locale');
 
         if (is_array($configured)) {
-            $configured = $configured[LC_MONETARY]
-                ?? $configured['LC_MONETARY']
-                ?? $configured[LC_ALL]
-                ?? $configured['LC_ALL']
-                ?? null;
+            $locales = Locale::normalize(array_filter($configured, 'is_string'));
+            $configured = $locales[$category] ?? $locales[LC_ALL] ?? null;
         }
 
         if (is_string($configured) && trim($configured) !== '') {

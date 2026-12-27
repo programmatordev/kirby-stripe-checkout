@@ -68,6 +68,7 @@ App::plugin(
             'fields/stripe-checkout/options' => [ProductBlueprint::class, 'options'],
         ],
         'snippets' => [
+            'stripe-checkout/error' => __DIR__ . '/snippets/error.php',
             'stripe-checkout/submission-fields' => __DIR__ . '/snippets/submission-fields.php',
         ],
         'pageModels' => [
