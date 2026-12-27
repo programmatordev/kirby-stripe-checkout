@@ -76,7 +76,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         ]],
     ];
 
-    /** @var list<array{method: string, parameters: array<array-key, mixed>, idempotencyKey: ?string}> */
+    /** @var list<array{method: string, url: string, parameters: array<array-key, mixed>, idempotencyKey: ?string}> */
     private array $requests = [];
 
     /** @var array<string, mixed>|null */
@@ -166,6 +166,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     {
         $this->restart($uiMode);
         $original = $this->submission();
+        $originalSessionId = $this->createdSessionId;
         $this->assertSame(201, $this->send($original)->code());
         $originalSession = $this->session;
         $originalSessionRequest = $this->sessionRequest;
@@ -192,6 +193,13 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(200, $this->send($original)->code());
         $this->assertSame('32.00', $this->orderData($original)['subtotal']);
         $this->assertSame(['post', 'get', 'post', 'get', 'post', 'get'], array_column($this->requests, 'method'));
+
+        // The fake returns the restored Session regardless of which Session ID the plugin requested.
+        foreach ($this->requests as $request) {
+            if ($request['method'] === 'get') {
+                $this->assertSame('/v1/checkout/sessions/' . $originalSessionId, parse_url($request['url'], PHP_URL_PATH));
+            }
+        }
     }
 
     #[DataProvider('uiModes')]
@@ -2913,6 +2921,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
             $this->requests[] = [
                 'method' => $method,
+                'url' => $url,
                 'parameters' => $parameters,
                 'idempotencyKey' => $idempotencyKey,
             ];
