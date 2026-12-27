@@ -654,6 +654,16 @@ final class CheckoutSessionCreator
             );
         }
 
+        // A temporary failure on replay says nothing about whether the original POST succeeded.
+        if ($status === CheckoutStatus::CreationUncertain && $previous instanceof CheckoutSessionGatewayException) {
+            throw new CheckoutSessionException(
+                errorCode: CheckoutErrorCode::SESSION_UNCERTAIN,
+                retryable: $previous->failure()->isRetryable(),
+                previous: $previous,
+                checkoutStatus: $status,
+            );
+        }
+
         return null;
     }
 

@@ -88,6 +88,8 @@ final class CheckoutRoutesTest extends KirbyTestCase
     private bool $uncertain = false;
     private bool $readUnavailable = false;
     private ?int $providerStatus = null;
+    /** @var array<string, string> */
+    private array $providerErrorHeaders = ['stripe-should-retry' => 'false'];
     private string $sessionStatus = 'open';
     private string $sessionPaymentStatus = 'unpaid';
     private string $paymentIntentStatus = 'requires_payment_method';
@@ -470,6 +472,28 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $after = $this->orderData($body);
         $this->assertSame(OrderData::map($before['checkoutAttempt'])['retryUntil'], OrderData::map($after['checkoutAttempt'])['retryUntil']);
         $this->assertSame(1, $this->customizations);
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testRateLimitedReplayPreservesUncertaintyAndAllowsTheSamePurchaseToRetry(): void
+    {
+        $body = $this->submission();
+        $this->uncertain = true;
+        $this->assertError($this->send($body), 202, 'checkout.session_uncertain', true);
+
+        // Omit the fake's default no-retry directive so the plugin treats the rate limit as temporary.
+        $this->providerStatus = 429;
+        $this->providerErrorHeaders = [];
+        $this->assertError($this->send($body), 202, 'checkout.session_uncertain', true);
+        $orderData = $this->orderData($body);
+        $checkoutAttempt = OrderData::map($orderData['checkoutAttempt']);
+        $this->assertSame(CheckoutStatus::CreationUncertain->value, $orderData['checkoutStatus']);
+        $this->assertSame('provider_unavailable', OrderData::map($checkoutAttempt['providerFailure'])['type']);
+
+        $this->providerStatus = null;
+        $this->assertSame(200, $this->send($body)->code());
+        $this->assertSame($this->requests[0], $this->requests[1]);
+        $this->assertSame($this->requests[0], $this->requests[2]);
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
     }
 
@@ -2907,7 +2931,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
             }
 
             if ($this->providerStatus !== null) {
-                return [json_encode(['error' => ['type' => 'invalid_request_error', 'message' => 'private provider details']], JSON_THROW_ON_ERROR), $this->providerStatus, ['stripe-should-retry' => 'false']];
+                return [json_encode(['error' => ['type' => 'invalid_request_error', 'message' => 'private provider details']], JSON_THROW_ON_ERROR), $this->providerStatus, $this->providerErrorHeaders];
             }
 
             if ($method === 'post') {
