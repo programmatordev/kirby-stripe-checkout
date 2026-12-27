@@ -2210,6 +2210,10 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $this->setRequest($location);
         $stripeCheckout = new StripeCheckout($this->kirby);
+        $directSubmissionData = $stripeCheckout->checkout(CheckoutSource::Direct)->submissionData();
+        $this->assertNotSame($body['attemptToken'], $directSubmissionData['attemptToken']);
+        $this->assertArrayNotHasKey('revision', $directSubmissionData);
+
         $result = $stripeCheckout->checkoutResult();
         $this->assertNotNull($result);
         $this->assertTrue($result->isAvailable());
@@ -2298,6 +2302,9 @@ final class CheckoutRoutesTest extends KirbyTestCase
     public function testEmbeddedOpenReturnReissuesTheAcceptedDirectInput(): void
     {
         $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
+        $cart = (new StripeCheckout($this->kirby))->cart();
+        $this->assertNotNull($cart);
+        $cart->add('product');
         $body = $this->submission();
         $this->assertSame(201, $this->send($body)->code());
         $parameters = $this->requests[0]['parameters'];
@@ -2310,6 +2317,11 @@ final class CheckoutRoutesTest extends KirbyTestCase
         /** @phpstan-ignore-next-line method.notFound */
         $stripeCheckout = $this->kirby->site()->stripeCheckout();
         $this->assertInstanceOf(StripeCheckout::class, $stripeCheckout);
+        $cartSubmissionData = $stripeCheckout->checkout(CheckoutSource::Cart)->submissionData();
+        $this->assertNotSame($body['attemptToken'], $cartSubmissionData['attemptToken']);
+        $this->assertSame($cart->revision(), $cartSubmissionData['revision'] ?? null);
+        $this->assertArrayNotHasKey('items', $cartSubmissionData);
+
         $checkoutResult = $stripeCheckout->checkoutResult();
         $checkoutSource = $checkoutResult?->resumableCheckoutSource();
         $this->assertInstanceOf(CheckoutSource::class, $checkoutSource);

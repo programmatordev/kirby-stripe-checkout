@@ -59,7 +59,8 @@ final class StripeCheckout
     public function checkout(CheckoutSource $checkoutSource = CheckoutSource::Cart): CheckoutBootstrap
     {
         $checkoutResult = $this->checkoutResult();
-        $resumablePageUuid = $checkoutResult?->resumableCheckoutSource() !== null
+        // A Cart sidebar and a Direct form can share the return page. Only the matching form should try to resume.
+        $resumablePageUuid = $checkoutResult?->resumableCheckoutSource() === $checkoutSource
             ? $checkoutResult->order()?->uuid()?->toString()
             : null;
 
