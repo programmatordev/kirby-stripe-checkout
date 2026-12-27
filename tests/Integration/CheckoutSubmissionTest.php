@@ -212,17 +212,16 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         ]]);
         $body = $this->bootstrapData();
         $this->request([...$body, 'items' => [['reference' => 'alias']]]);
-        $checkoutSubmissionFactory = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory();
 
         try {
-            $checkoutSubmissionFactory->create(CheckoutSubmissionParser::parse($this->kirby), new DateTimeImmutable());
+            $this->createSubmission();
             $this->fail('A Direct submission must use the product reference returned by the resolver.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(SelectionErrorCode::INVALID, $error->errorCode());
         }
 
         $this->request([...$body, 'items' => [['reference' => 'shirt']]]);
-        $checkoutSubmissionFactory->create(CheckoutSubmissionParser::parse($this->kirby), new DateTimeImmutable());
+        $this->createSubmission();
         $this->assertSame(['shirt'], $validated);
     }
 
@@ -614,10 +613,11 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
     private function createSubmission(?DateTimeImmutable $acceptedAt = null): CheckoutSubmission
     {
-        return (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
-            checkoutSubmissionInput: CheckoutSubmissionParser::parse($this->kirby),
-            acceptedAt: $acceptedAt ?? new DateTimeImmutable(),
-        );
+        $acceptedAt ??= new DateTimeImmutable();
+        $checkoutSubmissionResolver = (new RuntimeFactory($this->kirby))->checkoutSubmissionResolver();
+        $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize(CheckoutSubmissionParser::parse($this->kirby), $acceptedAt);
+
+        return $checkoutSubmissionResolver->resolve($checkoutSubmissionAuthorization, $acceptedAt);
     }
 
     /**

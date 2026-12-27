@@ -27,6 +27,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContext;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormResultStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResultStore;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmission;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestCustomizer;
@@ -577,16 +578,14 @@ final class CheckoutRoutesTest extends KirbyTestCase
     public function testStaleSubmissionCannotRecreateTheOrderSavedByAnotherRequest(): void
     {
         $body = $this->submission();
-        $runtime = new RuntimeFactory($this->kirby);
+        $runtimeFactory = new RuntimeFactory($this->kirby);
         $now = new DateTimeImmutable();
         $this->assertIsString($body['attemptToken']);
-        $input = new CheckoutSubmissionInput(
-            checkoutSource: CheckoutSource::Direct,
+        $checkoutSubmission = $this->resolveDirectSubmission(
+            runtimeFactory: $runtimeFactory,
             attemptToken: new AttemptToken($body['attemptToken']),
-            cartRevision: null,
-            directSelection: new DirectSelection([new ProductRequest('product', 2)]),
+            acceptedAt: $now,
         );
-        $submission = $runtime->checkoutSubmissionFactory()->create($input, $now);
 
         // A full submission can finish the first binding while no Order has been persisted yet.
         $store = new OrderPageStore($this->kirby);
@@ -596,9 +595,9 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertTrue(Dir::remove($order->root()));
 
         try {
-            $runtime->checkoutSessionCreator()->submit(
-                submission: $submission,
-                attemptStore: $runtime->browserAttemptStore(),
+            $runtimeFactory->checkoutSessionCreator()->submit(
+                submission: $checkoutSubmission,
+                attemptStore: $runtimeFactory->browserAttemptStore(),
                 now: $now,
             );
             $this->fail('A stale submission must not recreate a saved Order.');
@@ -685,19 +684,17 @@ final class CheckoutRoutesTest extends KirbyTestCase
             'items' => [['reference' => 'product', 'quantity' => 2]],
         ];
         $this->uncertain = true;
-        $runtime = new RuntimeFactory($this->kirby);
-        $input = new CheckoutSubmissionInput(
-            checkoutSource: CheckoutSource::Direct,
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $checkoutSubmission = $this->resolveDirectSubmission(
+            runtimeFactory: $runtimeFactory,
             attemptToken: $attempt->token(),
-            cartRevision: null,
-            directSelection: new DirectSelection([new ProductRequest('product', 2)]),
+            acceptedAt: $acceptedAt,
         );
-        $submission = $runtime->checkoutSubmissionFactory()->create($input, $acceptedAt);
 
         try {
-            $runtime->checkoutSessionCreator()->submit(
-                submission: $submission,
-                attemptStore: $runtime->browserAttemptStore(),
+            $runtimeFactory->checkoutSessionCreator()->submit(
+                submission: $checkoutSubmission,
+                attemptStore: $runtimeFactory->browserAttemptStore(),
                 now: $acceptedAt,
             );
             $this->fail('Expected uncertain creation.');
@@ -718,22 +715,20 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->uncertain = true;
         $this->assertError($this->send($body), 202, 'checkout.session_uncertain', true);
         $this->assertIsString($body['attemptToken']);
-        $input = new CheckoutSubmissionInput(
-            checkoutSource: CheckoutSource::Direct,
-            attemptToken: new AttemptToken($body['attemptToken']),
-            cartRevision: null,
-            directSelection: new DirectSelection([new ProductRequest('product', 2)]),
-        );
-        $runtime = new RuntimeFactory($this->kirby);
+        $runtimeFactory = new RuntimeFactory($this->kirby);
         $checkoutAttempt = OrderData::map($this->orderData($body)['checkoutAttempt']);
         $retryUntil = OrderData::date($checkoutAttempt['retryUntil']);
-        $submission = $runtime->checkoutSubmissionFactory()->create($input, $retryUntil);
+        $checkoutSubmission = $this->resolveDirectSubmission(
+            runtimeFactory: $runtimeFactory,
+            attemptToken: new AttemptToken($body['attemptToken']),
+            acceptedAt: $retryUntil,
+        );
 
         // An earlier retry finishes after this submission has already observed uncertain creation.
         $this->assertSame(200, $this->send($body)->code());
-        $presentation = $runtime->checkoutSessionCreator()->submit(
-            submission: $submission,
-            attemptStore: $runtime->browserAttemptStore(),
+        $presentation = $runtimeFactory->checkoutSessionCreator()->submit(
+            submission: $checkoutSubmission,
+            attemptStore: $runtimeFactory->browserAttemptStore(),
             now: $retryUntil,
         );
 
@@ -2616,6 +2611,24 @@ final class CheckoutRoutesTest extends KirbyTestCase
             'has_more' => false,
             'url' => '/v1/checkout/sessions/cs_test_browser/line_items',
         ];
+    }
+
+    private function resolveDirectSubmission(
+        RuntimeFactory $runtimeFactory,
+        AttemptToken $attemptToken,
+        DateTimeImmutable $acceptedAt,
+    ): CheckoutSubmission {
+        // Match the Direct items in submission() so a retry exercises the same purchase.
+        $checkoutSubmissionInput = new CheckoutSubmissionInput(
+            checkoutSource: CheckoutSource::Direct,
+            attemptToken: $attemptToken,
+            cartRevision: null,
+            directSelection: new DirectSelection([new ProductRequest('product', 2)]),
+        );
+        $checkoutSubmissionResolver = $runtimeFactory->checkoutSubmissionResolver();
+        $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($checkoutSubmissionInput, $acceptedAt);
+
+        return $checkoutSubmissionResolver->resolve($checkoutSubmissionAuthorization, $acceptedAt);
     }
 
     /** @return array<string, mixed> */

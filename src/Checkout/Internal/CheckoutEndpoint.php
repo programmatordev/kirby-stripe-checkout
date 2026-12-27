@@ -55,10 +55,10 @@ final class CheckoutEndpoint
             // Content-Type owns request decoding independently from the negotiated response representation.
             $checkoutHttpRequestParser = new CheckoutHttpRequestParser($this->kirby);
             $checkoutSubmissionInput = CheckoutSubmissionParser::parse($this->kirby, $checkoutHttpRequestParser);
-            $checkoutSubmissionFactory = $runtimeFactory->checkoutSubmissionFactory();
+            $checkoutSubmissionResolver = $runtimeFactory->checkoutSubmissionResolver();
             // Keep the authorized attempt so a failed submission can return to its initiating page.
-            $checkoutSubmissionAuthorization = $checkoutSubmissionFactory->authorize($checkoutSubmissionInput, $acceptedAt);
-            $checkoutSubmission = $checkoutSubmissionFactory->createAuthorized($checkoutSubmissionAuthorization, $acceptedAt);
+            $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($checkoutSubmissionInput, $acceptedAt);
+            $checkoutSubmission = $checkoutSubmissionResolver->resolve($checkoutSubmissionAuthorization, $acceptedAt);
             $attemptTokenChanged = $checkoutSubmission->attempt()->token()->value() !== $checkoutSubmissionInput->attemptToken()->value();
             $checkoutSessionPresentation = $runtimeFactory->checkoutSessionCreator()->submit(
                 submission: $checkoutSubmission,

@@ -970,16 +970,18 @@ final class CartApiTest extends KirbyTestCase
         $stripe->active = false;
         $stripe->requests = 0;
 
+        $checkoutSubmissionInput = new CheckoutSubmissionInput(
+            checkoutSource: CheckoutSource::Cart,
+            attemptToken: new AttemptToken($submissionData['attemptToken']),
+            cartRevision: $submissionData['revision'] ?? null,
+            directSelection: null,
+        );
+        $acceptedAt = new DateTimeImmutable();
+        $checkoutSubmissionResolver = (new RuntimeFactory($this->kirby))->checkoutSubmissionResolver();
+        $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($checkoutSubmissionInput, $acceptedAt);
+
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
-                checkoutSubmissionInput: new CheckoutSubmissionInput(
-                    checkoutSource: CheckoutSource::Cart,
-                    attemptToken: new AttemptToken($submissionData['attemptToken']),
-                    cartRevision: $submissionData['revision'] ?? null,
-                    directSelection: null,
-                ),
-                acceptedAt: new DateTimeImmutable(),
-            );
+            $checkoutSubmissionResolver->resolve($checkoutSubmissionAuthorization, $acceptedAt);
             $this->fail('Checkout must reject a Price archived after the cart was displayed.');
         } catch (InvalidProductException $error) {
             $this->assertSame(ProductErrorCode::STRIPE_PRICE_INELIGIBLE, $error->errorCode());

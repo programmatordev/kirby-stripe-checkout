@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
+
+use DateTimeImmutable;
+use Kirby\Cms\App;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
+use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
+use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
+use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
+use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
+use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
+
+/**
+ * Authorizes one submission and identifies a saved Order before resolving a new purchase.
+ * The HTTP edge supplies parsed input after verifying transport, CSRF and origin requirements.
+ *
+ * @internal
+ */
+final readonly class CheckoutSubmissionResolver
+{
+    public function __construct(
+        private App $kirby,
+        private UiMode $uiMode,
+        private BrowserAttemptStore $browserAttemptStore,
+        private OrderPageStore $orderPageStore,
+        private CartSubmissionFactory $cartSubmissionFactory,
+        private DirectSubmissionFactory $directSubmissionFactory,
+    ) {}
+
+    public function authorize(
+        CheckoutSubmissionInput $checkoutSubmissionInput,
+        DateTimeImmutable $checkedAt,
+    ): CheckoutSubmissionAuthorization {
+        $cartSnapshot = $checkoutSubmissionInput->checkoutSource() === CheckoutSource::Cart
+            ? $this->cartSubmissionFactory->submittedCart($checkoutSubmissionInput->cartRevision())
+            : null;
+        $browserAttemptContext = BrowserAttemptContext::capture(
+            checkoutSource: $checkoutSubmissionInput->checkoutSource(),
+            uiMode: $this->uiMode,
+            languageCode: $this->kirby->languageCode(),
+            userUuid: $this->kirby->user()?->uuid()?->toString(),
+            csrf: (string) $this->kirby->csrf(),
+            cart: $cartSnapshot,
+        );
+
+        // Verify browser authority before product and shipping callbacks can run.
+        $browserAttempt = $this->browserAttemptStore->loadByToken($checkoutSubmissionInput->attemptToken(), $browserAttemptContext, $checkedAt);
+
+        return new CheckoutSubmissionAuthorization(
+            checkoutSubmissionInput: $checkoutSubmissionInput,
+            browserAttempt: $browserAttempt,
+            cartSnapshot: $cartSnapshot,
+        );
+    }
+
+    public function resolve(
+        CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization,
+        DateTimeImmutable $acceptedAt,
+    ): CheckoutSubmission {
+        $checkoutSubmissionInput = $checkoutSubmissionAuthorization->input();
+        $browserAttempt = $checkoutSubmissionAuthorization->attempt();
+
+        if ($browserAttempt->boundAt() !== null) {
+            $pageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
+            $orderData = $this->orderPageStore->orderData($pageUuid);
+
+            // Browser Back can restore a Direct form whose token already belongs to a different selection.
+            // If another request binds the token after authorization, bindAttempt() must reject different choices.
+            if ($browserAttempt->conflictsWithDirectInput($checkoutSubmissionInput)) {
+                return match ($orderData['checkoutStatus'] ?? null) {
+                    CheckoutStatus::Open->value,
+                    CheckoutStatus::Expired->value,
+                    CheckoutStatus::CreationFailed->value => $this->directSubmissionFactory->create(
+                        checkoutSubmissionInput: $checkoutSubmissionInput,
+                        browserAttempt: $browserAttempt,
+                        acceptedAt: $acceptedAt,
+                        issueNewAttempt: true,
+                    ),
+                    default => throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT),
+                };
+            }
+
+            // A retry must use the saved request even if prices, stock or shipping have changed.
+            if ($orderData !== null) {
+                return new CheckoutSubmission($browserAttempt, new SavedPurchase($orderData));
+            }
+
+            // A temporarily unavailable Order must never be recreated under the same token.
+            if ($browserAttempt->orderPersisted()) {
+                throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
+            }
+        }
+
+        $cartSnapshot = $checkoutSubmissionAuthorization->cart();
+
+        if ($cartSnapshot !== null) {
+            return $this->cartSubmissionFactory->create(
+                checkoutSubmissionInput: $checkoutSubmissionInput,
+                browserAttemptContext: $browserAttempt->context(),
+                cartSnapshot: $cartSnapshot,
+                acceptedAt: $acceptedAt,
+            );
+        }
+
+        return $this->directSubmissionFactory->create(
+            checkoutSubmissionInput: $checkoutSubmissionInput,
+            browserAttempt: $browserAttempt,
+            acceptedAt: $acceptedAt,
+        );
+    }
+}
