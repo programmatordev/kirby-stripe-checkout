@@ -349,7 +349,9 @@ The initiating URL comes from the current same-site GET request, with internal r
 
 Hosted form failures use an opaque reference in the redirect URL to retrieve bounded native-session state. Repeated failures for one attempt update its result. Independently issued forms keep separate results. The reference has no authority outside its browser session and exposes no Order identity, provider response, credentials, Checkout URL or client secret. Refreshing the initiating page performs no Stripe call.
 
-Native state retains at most 100 actions per browser. Issuing another action retires the oldest unused form when needed; accepted purchases are preserved. If all retained actions have been accepted, issuance throws `CheckoutInputException` with `CheckoutErrorCode::ATTEMPT_LIMIT_REACHED`.
+Native state retains at most 100 actions per browser. Issuing another action retires the oldest unused form when needed. If all actions have been accepted, requesting a new form through `checkout()` throws `CheckoutInputException` with `CheckoutErrorCode::ATTEMPT_LIMIT_REACHED`.
+
+If a changed Direct selection needs a new action at that limit, JSON returns `409 checkout.attempt_conflict` with `canSubmit: false`. Hosted forms redirect back with the same error. Shoppers can resume Checkout with the original selection only while the Stripe Session remains open.
 
 Unused actions expire after 24 hours. First purchase binding retains its browser state for 24 hours from that acceptance; duplicate binding never renews it. The native session may expire sooner. This browser retention does not change the existing creator's Session expiration or uncertain-retry deadline, and pruning browser state does not delete an Order.
 

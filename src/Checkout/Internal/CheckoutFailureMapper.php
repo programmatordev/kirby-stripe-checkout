@@ -120,6 +120,11 @@ final readonly class CheckoutFailureMapper
     {
         $code = $failure->errorCode();
 
+        // A changed Direct selection needs a new attempt. The original token still belongs to the accepted purchase.
+        if ($code === CheckoutErrorCode::ATTEMPT_LIMIT_REACHED) {
+            return CheckoutErrorCode::ATTEMPT_CONFLICT;
+        }
+
         if (in_array($code, [ShippingErrorCode::COUNTRY_REQUIRED, ShippingErrorCode::COUNTRY_INVALID], true)) {
             return $code;
         }

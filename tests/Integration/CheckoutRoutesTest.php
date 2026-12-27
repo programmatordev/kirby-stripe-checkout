@@ -206,6 +206,50 @@ final class CheckoutRoutesTest extends KirbyTestCase
     }
 
     #[DataProvider('uiModes')]
+    public function testChangedDirectSelectionAtCapacityPreservesTheOriginalCheckout(UiMode $uiMode): void
+    {
+        $this->restart($uiMode);
+        $original = $this->submission();
+        $this->assertSame(201, $this->send($original)->code());
+
+        // Bind the remaining browser attempts without creating another 99 Orders or Stripe Sessions.
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $checkoutBootstrapFactory = $runtimeFactory->checkoutBootstrapFactory();
+
+        for ($index = 1; $index < 100; $index++) {
+            $submissionData = $checkoutBootstrapFactory->create(CheckoutSource::Direct)->submissionData();
+            $this->resolveDirectSubmission(
+                runtimeFactory: $runtimeFactory,
+                attemptToken: new AttemptToken($submissionData['attemptToken']),
+                acceptedAt: new DateTimeImmutable(),
+            );
+        }
+
+        $changed = $original;
+        $changed['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $response = $this->send($changed);
+        $this->assertError($response, 409, 'checkout.attempt_conflict', false);
+        $json = $this->body($response);
+        $this->assertFalse($json['canSubmit']);
+        $this->assertArrayNotHasKey('submissionData', $json);
+
+        if ($uiMode === UiMode::Hosted) {
+            $response = $this->sendForm($changed);
+            $this->assertSame(303, $response->code());
+            $location = $response->headers()['Location'];
+            $this->assertIsString($location);
+            $checkoutBootstrap = $this->checkoutAt($location);
+            $this->assertSame('checkout.attempt_conflict', $checkoutBootstrap->error()?->code());
+            $this->assertFalse($checkoutBootstrap->canSubmit());
+            $this->assertSame($original['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
+        }
+
+        $this->assertSame(200, $this->send($original)->code());
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+        $this->assertCount(1, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
+    }
+
+    #[DataProvider('uiModes')]
     public function testChangedDirectSelectionCannotReplaceACompletedSessionBeforeItsWebhook(UiMode $uiMode): void
     {
         $this->restart($uiMode);
