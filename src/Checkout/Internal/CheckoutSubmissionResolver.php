@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use DateTimeImmutable;
 use Kirby\Cms\App;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutError;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
@@ -14,6 +15,7 @@ use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
+use Throwable;
 
 /**
  * Authorizes one submission and identifies a saved Order before resolving a new purchase.
@@ -28,6 +30,8 @@ final readonly class CheckoutSubmissionResolver
         private UiMode $uiMode,
         private BrowserAttemptStore $browserAttemptStore,
         private OrderPageStore $orderPageStore,
+        private CheckoutSessionCreator $checkoutSessionCreator,
+        private CheckoutFormResultStore $checkoutFormResultStore,
         private CartSubmissionFactory $cartSubmissionFactory,
         private DirectSubmissionFactory $directSubmissionFactory,
     ) {}
@@ -108,6 +112,45 @@ final readonly class CheckoutSubmissionResolver
             checkoutSubmissionInput: $checkoutSubmissionInput,
             browserAttempt: $browserAttempt,
             acceptedAt: $acceptedAt,
+        );
+    }
+
+    public function saveFormFailure(
+        CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization,
+        ?CheckoutSubmission $checkoutSubmission,
+        Throwable $failure,
+        CheckoutError $error,
+        DateTimeImmutable $acceptedAt,
+    ): string {
+        $browserAttempt = $checkoutSubmission?->attempt() ?? $checkoutSubmissionAuthorization->attempt();
+
+        // A matching submission can save the Order while validation runs, even on an already bound token.
+        // A changed Direct selection has its own check against the original purchase.
+        if (
+            $checkoutSubmission === null
+            && $browserAttempt->orderPersisted() === false
+            && $checkoutSubmissionAuthorization->changesDirectSelection() === false
+        ) {
+            $browserAttempt = $this->browserAttemptStore->loadByToken(
+                attemptToken: $browserAttempt->token(),
+                browserAttemptContext: $browserAttempt->context(),
+                checkedAt: $acceptedAt,
+            );
+            $checkoutStatus = $this->checkoutSessionCreator->verifiedLocalCheckoutStatus($browserAttempt);
+            $issueFreshAttempt = $browserAttempt->boundAt() === null || CheckoutRecoveryDecision::allowsReplacement($checkoutStatus);
+        } else {
+            $checkoutRecoveryDecision = CheckoutRecoveryDecision::afterFailure($checkoutSubmission, $failure, $error);
+            $issueFreshAttempt = $checkoutRecoveryDecision === CheckoutRecoveryDecision::Fresh;
+        }
+
+        // Only a fresh form can discard the submitted token. A stopped purchase must keep its binding too.
+        return $this->checkoutFormResultStore->save(
+            error: $error,
+            attempt: $browserAttempt,
+            retryInput: $issueFreshAttempt
+                ? null
+                : $checkoutSubmissionAuthorization->input()->withAttemptToken($browserAttempt->token()),
+            savedAt: $acceptedAt,
         );
     }
 }

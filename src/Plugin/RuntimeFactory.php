@@ -150,11 +150,6 @@ final class RuntimeFactory
         );
     }
 
-    public function checkoutFormResultStore(): CheckoutFormResultStore
-    {
-        return new CheckoutFormResultStore($this->kirby->session());
-    }
-
     public function browserAttemptStore(): BrowserAttemptStore
     {
         return new BrowserAttemptStore($this->kirby->session());
@@ -187,6 +182,8 @@ final class RuntimeFactory
         $browserAttemptStore = new BrowserAttemptStore($session);
         $checkoutResolver = $this->checkoutResolver();
         $checkoutPreparationFactory = $this->checkoutPreparationFactory();
+        // Missing credentials must fail before form recovery can issue a replacement for an unverified purchase.
+        $checkoutSessionCreator = $this->checkoutSessionCreator();
         $completedCheckoutCartClearer = $this->createCompletedCheckoutCartClearer(
             $cartStore,
             new CartMutator($cartStore, Uuid::generate(...)),
@@ -198,6 +195,8 @@ final class RuntimeFactory
             uiMode: $configuration->settings()->uiMode(),
             browserAttemptStore: $browserAttemptStore,
             orderPageStore: $this->orderPageStore(),
+            checkoutSessionCreator: $checkoutSessionCreator,
+            checkoutFormResultStore: new CheckoutFormResultStore($session),
             cartSubmissionFactory: new CartSubmissionFactory(
                 cartEnabled: $configuration->cartEnabled(),
                 session: $session,
@@ -211,8 +210,7 @@ final class RuntimeFactory
                 checkoutResolver: $checkoutResolver,
                 checkoutPreparationFactory: $checkoutPreparationFactory,
                 browserAttemptStore: $browserAttemptStore,
-                // Missing credentials must fail before form recovery can issue a replacement for an unverified purchase.
-                checkoutSessionCreator: $this->checkoutSessionCreator(),
+                checkoutSessionCreator: $checkoutSessionCreator,
             ),
         );
     }

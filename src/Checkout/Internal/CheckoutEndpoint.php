@@ -39,7 +39,6 @@ final class CheckoutEndpoint
             return new Response('', code: self::HTTP_NOT_ACCEPTABLE, headers: self::HEADERS);
         }
 
-        $checkoutSubmissionAuthorization = null;
         $checkoutSubmission = null;
         $attemptTokenChanged = false;
         $htmlResponse = $responseType === 'text/html';
@@ -92,37 +91,19 @@ final class CheckoutEndpoint
         } catch (Throwable $failure) {
             $httpFailure = (new CheckoutFailureMapper($this->kirby))->map($failure);
 
-            if ($htmlResponse && $checkoutSubmissionAuthorization !== null) {
+            if ($htmlResponse && isset($checkoutSubmissionResolver, $checkoutSubmissionAuthorization)) {
                 try {
-                    $browserAttempt = $checkoutSubmission?->attempt() ?? $checkoutSubmissionAuthorization->attempt();
-                    $checkoutSubmissionInput = $checkoutSubmissionAuthorization->input();
-
-                    // Another request may have bound this token while validation was running.
-                    if ($browserAttempt->boundAt() === null) {
-                        $browserAttempt = $runtimeFactory->browserAttemptStore()->loadByToken(
-                            attemptToken: $browserAttempt->token(),
-                            browserAttemptContext: $browserAttempt->context(),
-                            checkedAt: $acceptedAt,
-                        );
-                    }
-
-                    $checkoutRecoveryDecision = CheckoutRecoveryDecision::afterFailure(
+                    $reference = $checkoutSubmissionResolver->saveFormFailure(
                         checkoutSubmissionAuthorization: $checkoutSubmissionAuthorization,
-                        browserAttempt: $browserAttempt,
                         checkoutSubmission: $checkoutSubmission,
                         failure: $failure,
-                    );
-
-                    // Dropping the input issues a fresh token on redirect. Stop must preserve the original binding too.
-                    $reference = $runtimeFactory->checkoutFormResultStore()->save(
                         error: $httpFailure->error(),
-                        attempt: $browserAttempt,
-                        retryInput: $checkoutRecoveryDecision === CheckoutRecoveryDecision::Fresh
-                            ? null
-                            : $checkoutSubmissionInput->withAttemptToken($browserAttempt->token()),
-                        savedAt: $acceptedAt,
+                        acceptedAt: $acceptedAt,
                     );
-                    $location = (new CheckoutUrlBuilder($this->kirby))->formResultUrl($browserAttempt->initiatingUrl(), $reference);
+                    $location = (new CheckoutUrlBuilder($this->kirby))->formResultUrl(
+                        $checkoutSubmissionAuthorization->attempt()->initiatingUrl(),
+                        $reference,
+                    );
 
                     return $this->redirect($location);
                 } catch (Throwable) {

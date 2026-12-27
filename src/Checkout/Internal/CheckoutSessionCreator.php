@@ -22,6 +22,7 @@ use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\LifecycleNotification;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
+use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutSessionAssociation;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
@@ -86,15 +87,33 @@ final class CheckoutSessionCreator
         );
     }
 
+    /** A failed validation can consult the winning Order, but must never contact Stripe. */
+    public function verifiedLocalCheckoutStatus(BrowserAttempt $browserAttempt): ?CheckoutStatus
+    {
+        // The creator records persistence before contacting Stripe, so an earlier failure has no provider outcome to check.
+        if ($browserAttempt->orderPersisted() === false) {
+            return null;
+        }
+
+        try {
+            $data = $this->orderPageStore->orderData(OrderData::pageUuid($browserAttempt->token()->orderUuid()));
+
+            if ($data === null) {
+                return null;
+            }
+
+            $purchase = new SavedPurchase($data);
+            $this->assertSameBrowserAttempt($purchase, $browserAttempt);
+            return $purchase->checkoutStatus;
+        } catch (OrderQueryException|CheckoutInputException) {
+            return null;
+        }
+    }
+
     /** This check never replays Session creation or updates the Order. */
     public function verifiedCheckoutStatus(SavedPurchase $purchase, BrowserAttempt $browserAttempt): CheckoutStatus
     {
-        $this->assertSameAttempt(
-            purchase: $purchase,
-            context: $browserAttempt->context(),
-            binding: AttemptBinding::fromBrowserAttempt($browserAttempt),
-            token: $browserAttempt->token(),
-        );
+        $this->assertSameBrowserAttempt($purchase, $browserAttempt);
 
         if ($purchase->openSessionAssociation === null) {
             return $purchase->checkoutStatus;
@@ -251,6 +270,16 @@ final class CheckoutSessionCreator
             sessionRequest: $purchase->sessionRequest,
             idempotencyKey: $purchase->idempotencyKey,
             reused: true,
+        );
+    }
+
+    private function assertSameBrowserAttempt(SavedPurchase $purchase, BrowserAttempt $browserAttempt): void
+    {
+        $this->assertSameAttempt(
+            purchase: $purchase,
+            context: $browserAttempt->context(),
+            binding: AttemptBinding::fromBrowserAttempt($browserAttempt),
+            token: $browserAttempt->token(),
         );
     }
 

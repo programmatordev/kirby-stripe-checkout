@@ -1160,6 +1160,20 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
     }
 
+    public function testHostedOrderNumberFailureAllowsAFreshAttemptBeforePersistence(): void
+    {
+        $this->restart(options: ['orders' => ['numberFormatter' => static fn(): string => '']]);
+        $body = $this->submission();
+        $location = $this->sendForm($body)->headers()['Location'];
+        $this->assertIsString($location);
+        $checkout = $this->checkoutAt($location);
+
+        $this->assertSame('order.number_invalid', $checkout->error()?->code());
+        $this->assertNotSame($body['attemptToken'], $checkout->submissionData()['attemptToken']);
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+        $this->assertCount(0, $this->requests);
+    }
+
     public function testHostedFormUncertaintyReturnsTheExactAcceptedAction(): void
     {
         $body = $this->submission();
@@ -2511,18 +2525,60 @@ final class CheckoutRoutesTest extends KirbyTestCase
         }
     }
 
+    #[DataProvider('checkoutSources')]
+    public function testLateValidationFailureAllowsReplacementAfterConcurrentRejection(CheckoutSource $checkoutSource): void
+    {
+        $body = $this->submission($checkoutSource);
+        $this->providerStatus = 400;
+        $this->failValidationAfter(function () use ($body): void {
+            $this->send($body);
+        });
+
+        $response = $this->sendForm($body);
+        $this->assertSame(CheckoutStatus::CreationFailed->value, $this->orderData($body)['checkoutStatus']);
+        $this->assertSame(['post'], array_column($this->requests, 'method'));
+
+        $this->providerStatus = null;
+        $this->assertFreshSubmissionAfterValidationFailure($response, $body, $checkoutSource);
+    }
+
+    #[DataProvider('checkoutSources')]
+    public function testLateValidationFailureRecognizesExpiryOnAnAlreadyBoundAttempt(CheckoutSource $checkoutSource): void
+    {
+        // Fail numbering once so the token is already bound when the two submissions start.
+        $numberCalls = 0;
+        $this->restart(options: ['orders' => ['numberFormatter' => static function (string $pageUuid) use (&$numberCalls): string {
+            return ++$numberCalls === 1 ? '' : $pageUuid;
+        }]]);
+        $body = $this->submission($checkoutSource);
+        $this->assertError($this->send($body), 422, 'order.number_invalid', false);
+        $this->assertIsString($body['attemptToken']);
+        $pageUuid = OrderData::pageUuid((new AttemptToken($body['attemptToken']))->orderUuid());
+
+        $providerRequestCount = 0;
+        $this->failValidationAfter(function () use ($body, $pageUuid, &$providerRequestCount): void {
+            $this->send($body);
+            $this->sessionStatus = 'expired';
+            (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcile($pageUuid, 'cs_test_browser');
+            $providerRequestCount = count($this->requests);
+        });
+
+        $response = $this->sendForm($body);
+        $this->assertSame(CheckoutStatus::Expired->value, $this->orderData($body)['checkoutStatus']);
+        $this->assertCount($providerRequestCount, $this->requests);
+
+        $this->createdSessionId = 'cs_test_replacement';
+        $this->assertFreshSubmissionAfterValidationFailure($response, $body, $checkoutSource);
+    }
+
     public function testCartRetryAfterLateValidationFailureReusesTheAcceptedOrder(): void
     {
         $body = $this->submission(CheckoutSource::Cart);
-        $submit = fn(): Response => $this->send($body);
         $this->uncertain = true;
         $winner = null;
-        $this->kirby->extend(['hooks' => [
-            'programmatordev.stripe-checkout.purchase.validate' => function () use ($submit, &$winner): never {
-                $winner = $submit();
-                throw new ProductUnavailableException();
-            },
-        ]]);
+        $this->failValidationAfter(function () use ($body, &$winner): void {
+            $winner = $this->send($body);
+        });
 
         $response = $this->sendForm($body);
         $this->assertSame(202, $winner?->code());
@@ -2651,6 +2707,41 @@ final class CheckoutRoutesTest extends KirbyTestCase
     {
         yield 'empty label' => [false];
         yield 'callback throws' => [true];
+    }
+
+    private function failValidationAfter(Closure $submit): void
+    {
+        // Let the competing request finish inside the first request's validation hook.
+        // Only the first request should fail validation, so the shopper can submit again.
+        $started = false;
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => function () use ($submit, &$started): void {
+                if ($started) {
+                    return;
+                }
+
+                $started = true;
+                $submit();
+                throw new ProductUnavailableException();
+            },
+        ]]);
+    }
+
+    /** @param array<string, mixed> $body */
+    private function assertFreshSubmissionAfterValidationFailure(Response $response, array $body, CheckoutSource $checkoutSource): void
+    {
+        $location = $response->headers()['Location'];
+        $this->assertIsString($location);
+        $checkout = $this->checkoutAt($location, $checkoutSource);
+        $this->assertSame('product.unavailable', $checkout->error()?->code());
+        $replacement = $checkout->submissionData();
+        $this->assertNotSame($body['attemptToken'], $replacement['attemptToken']);
+
+        if ($checkoutSource === CheckoutSource::Direct) {
+            $replacement['items'] = $body['items'];
+        }
+
+        $this->assertSame(201, $this->sendForm($replacement, 'application/json')->code());
     }
 
     /** @param array<string, mixed> $body */
