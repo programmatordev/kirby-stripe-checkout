@@ -19,6 +19,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmission;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionParser;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\NewPurchase;
@@ -75,7 +76,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         ];
         $this->request($body);
         $acceptedAt = new DateTimeImmutable();
-        $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
+        $submission = $this->createSubmission($acceptedAt);
         $purchase = $submission->purchase();
         $this->assertInstanceOf(NewPurchase::class, $purchase);
         $lineItem = $purchase->checkoutContext->items()[0];
@@ -98,7 +99,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             'options' => (object) ['001' => 'blue', '01' => 'large'],
         ]];
         $this->request($body);
-        $duplicate = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt->modify('+1 minute'));
+        $duplicate = $this->createSubmission($acceptedAt->modify('+1 minute'));
         $duplicatePurchase = $duplicate->purchase();
         $this->assertInstanceOf(NewPurchase::class, $duplicatePurchase);
         $this->assertSame($purchase->binding->fingerprint(), $duplicatePurchase->binding->fingerprint());
@@ -111,7 +112,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $store = new KirbySessionCartStore($this->kirby->session(), static fn(): string => 'cart');
         $store->mutate(static fn(CartSnapshot $current): CartSnapshot => $cart);
         $this->request($this->bootstrapData(CheckoutSource::Cart));
-        $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+        $submission = $this->createSubmission();
         $purchase = $submission->purchase();
         $this->assertInstanceOf(NewPurchase::class, $purchase);
         $this->assertSame(CheckoutSource::Cart, $purchase->checkoutContext->checkoutSource());
@@ -133,15 +134,9 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
         $acceptedAt = new DateTimeImmutable();
         $this->request($firstBody);
-        $first = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
-            input: CheckoutSubmissionParser::parse($this->kirby),
-            acceptedAt: $acceptedAt,
-        );
+        $first = $this->createSubmission($acceptedAt);
         $this->request($secondBody);
-        $second = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
-            input: CheckoutSubmissionParser::parse($this->kirby),
-            acceptedAt: $acceptedAt->modify('+1 second'),
-        );
+        $second = $this->createSubmission($acceptedAt->modify('+1 second'));
 
         $this->assertSame($firstBody['attemptToken'], $first->attempt()->token()->value());
         $this->assertSame($secondBody['attemptToken'], $second->attempt()->token()->value());
@@ -172,7 +167,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
         $this->request(http_build_query($body), headers: ['Content-Type' => 'application/x-www-form-urlencoded', 'X-CSRF' => null]);
         $acceptedAt = new DateTimeImmutable();
-        $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
+        $submission = $this->createSubmission($acceptedAt);
         $purchase = $submission->purchase();
         $this->assertInstanceOf(NewPurchase::class, $purchase);
         $this->assertCount(1, $purchase->checkoutContext->shippableItems());
@@ -200,17 +195,17 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         ]]);
         $body = $this->bootstrapData();
         $this->request([...$body, 'items' => [['reference' => 'alias']]]);
-        $factory = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory();
+        $checkoutSubmissionFactory = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory();
 
         try {
-            $factory->create(CheckoutSubmissionParser::parse($this->kirby), new DateTimeImmutable());
+            $checkoutSubmissionFactory->create(CheckoutSubmissionParser::parse($this->kirby), new DateTimeImmutable());
             $this->fail('A Direct submission must use the product reference returned by the resolver.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(SelectionErrorCode::INVALID, $error->errorCode());
         }
 
         $this->request([...$body, 'items' => [['reference' => 'shirt']]]);
-        $factory->create(CheckoutSubmissionParser::parse($this->kirby), new DateTimeImmutable());
+        $checkoutSubmissionFactory->create(CheckoutSubmissionParser::parse($this->kirby), new DateTimeImmutable());
         $this->assertSame(['shirt'], $validated);
     }
 
@@ -232,10 +227,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             ['reference' => 'shirt'],
             ['reference' => 'shirt', 'quantity' => 2],
         ]]);
-        $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
-            input: CheckoutSubmissionParser::parse($this->kirby),
-            acceptedAt: new DateTimeImmutable(),
-        );
+        $submission = $this->createSubmission();
         $purchase = $submission->purchase();
         $this->assertInstanceOf(NewPurchase::class, $purchase);
         $this->assertCount(1, $purchase->checkoutContext->items());
@@ -288,7 +280,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request([...$submissionData, 'items' => [['reference' => 'shirt']]]);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+            $this->createSubmission();
             $this->fail('An unavailable product cannot accept the action.');
         } catch (\ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException) {
             /** @var array{attempts: array<string, array{boundAt: int|null}>} $state */
@@ -317,12 +309,12 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             }
         };
         $this->request($body);
-        (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+        $this->createSubmission();
         $this->assertCount(1, $this->resolved);
     }
 
     #[DataProvider('changedPurchases')]
-    public function testAnAcceptedActionCannotBeRetargeted(string $change): void
+    public function testBoundDirectPurchaseCannotChangeBeforeOrderPersistence(string $change): void
     {
         $body = [
             ...$this->bootstrapData(),
@@ -331,7 +323,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         ];
         $this->request($body);
         $acceptedAt = new DateTimeImmutable();
-        $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
+        $submission = $this->createSubmission($acceptedAt);
 
         if ($change === 'country') {
             $body['shippingCountry'] = 'ES';
@@ -354,7 +346,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt->modify('+1 second'));
+            $this->createSubmission($acceptedAt->modify('+1 second'));
             $this->fail('An accepted purchase must remain bound.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
@@ -397,7 +389,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $body = [...$this->bootstrapData(), 'items' => [['reference' => 'physical']], 'shippingCountry' => 'PT'];
         $this->request($body);
         $acceptedAt = new DateTimeImmutable();
-        $submission = (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt);
+        $submission = $this->createSubmission($acceptedAt);
         $purchase = $submission->purchase();
         $this->assertInstanceOf(NewPurchase::class, $purchase);
         $this->assertNotNull($purchase->initiatingShippingSnapshot);
@@ -408,7 +400,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: $acceptedAt->modify('+1 minute'));
+            $this->createSubmission($acceptedAt->modify('+1 minute'));
             $this->fail('Changed shipping tax policy must not rebind an accepted purchase.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
@@ -439,7 +431,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+            $this->createSubmission();
             $this->fail('The issued revision must match.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
@@ -454,7 +446,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+            $this->createSubmission();
             $this->fail('Changing actor cannot reuse guest authority.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
@@ -469,7 +461,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body);
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_CONFLICT);
-        (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+        $this->createSubmission();
     }
 
     public function testAnUnissuedTokenCannotResolveProducts(): void
@@ -479,7 +471,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+            $this->createSubmission();
             $this->fail('A valid token must also be issued in this browser.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID, $error->errorCode());
@@ -507,7 +499,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+            $this->createSubmission();
             $this->fail('Expected invalid transport.');
         } catch (CheckoutInputException $error) {
             $this->assertSame($errorCode, $error->errorCode());
@@ -564,7 +556,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->request($body, $headers);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(input: CheckoutSubmissionParser::parse($this->kirby), acceptedAt: new DateTimeImmutable());
+            $this->createSubmission();
             $this->fail('Request security must reject this submission.');
         } catch (CheckoutInputException $error) {
             $this->assertSame($errorCode, $error->errorCode());
@@ -601,6 +593,14 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         yield 'explicit default port' => ['https://KIRBY-STRIPE-CHECKOUT.test:443', null];
         yield 'same-origin referer' => [null, 'https://kirby-stripe-checkout.test/shop'];
         yield 'browser omits both' => [null, null];
+    }
+
+    private function createSubmission(?DateTimeImmutable $acceptedAt = null): CheckoutSubmission
+    {
+        return (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
+            checkoutSubmissionInput: CheckoutSubmissionParser::parse($this->kirby),
+            acceptedAt: $acceptedAt ?? new DateTimeImmutable(),
+        );
     }
 
     /**

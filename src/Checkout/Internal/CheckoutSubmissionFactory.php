@@ -17,6 +17,7 @@ use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\SessionWriteLock;
+use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 
@@ -31,167 +32,190 @@ final readonly class CheckoutSubmissionFactory
     public function __construct(
         private App $kirby,
         private Configuration $configuration,
-        private CheckoutResolver $resolver,
+        private CheckoutResolver $checkoutResolver,
         private CheckoutPreparationFactory $checkoutPreparationFactory,
         private CartStoreInterface $cartStore,
-        private CompletedCheckoutCartClearer $cartClearer,
-        private BrowserAttemptStore $attemptStore,
+        private CompletedCheckoutCartClearer $completedCheckoutCartClearer,
+        private BrowserAttemptStore $browserAttemptStore,
         private OrderPageStore $orderPageStore,
     ) {}
 
-    public function create(CheckoutSubmissionInput $input, DateTimeImmutable $acceptedAt): CheckoutSubmission
-    {
+    public function create(
+        CheckoutSubmissionInput $checkoutSubmissionInput,
+        DateTimeImmutable $acceptedAt,
+    ): CheckoutSubmission {
         return $this->createAuthorized(
-            authorization: $this->authorize($input, $acceptedAt),
+            checkoutSubmissionAuthorization: $this->authorize($checkoutSubmissionInput, $acceptedAt),
             acceptedAt: $acceptedAt,
         );
     }
 
-    public function authorize(CheckoutSubmissionInput $input, DateTimeImmutable $checkedAt): CheckoutSubmissionAuthorization
-    {
+    public function authorize(
+        CheckoutSubmissionInput $checkoutSubmissionInput,
+        DateTimeImmutable $checkedAt,
+    ): CheckoutSubmissionAuthorization {
         $uiMode = $this->configuration->settings()->uiMode();
 
-        $cart = $input->checkoutSource() === CheckoutSource::Cart ? $this->submittedCart($input) : null;
-        $context = BrowserAttemptContext::capture(
-            checkoutSource: $input->checkoutSource(),
+        $cartSnapshot = $checkoutSubmissionInput->checkoutSource() === CheckoutSource::Cart
+            ? $this->submittedCart($checkoutSubmissionInput)
+            : null;
+        $browserAttemptContext = BrowserAttemptContext::capture(
+            checkoutSource: $checkoutSubmissionInput->checkoutSource(),
             uiMode: $uiMode,
             languageCode: $this->kirby->languageCode(),
             userUuid: $this->kirby->user()?->uuid()?->toString(),
             csrf: (string) $this->kirby->csrf(),
-            cart: $cart,
+            cart: $cartSnapshot,
         );
-        // Verify browser authority before resolver callbacks; purchase acceptance follows successful resolution.
-        $attempt = $cart !== null
-            ? $this->attemptStore->load($input->attemptToken(), $context, $checkedAt)
-            : $this->attemptStore->loadDirect($input, $context, $checkedAt);
+
+        // Verify browser authority before product and shipping callbacks can run.
+        $browserAttempt = $this->browserAttemptStore->loadByToken($checkoutSubmissionInput->attemptToken(), $browserAttemptContext, $checkedAt);
 
         return new CheckoutSubmissionAuthorization(
-            input: $input->forAttempt($attempt),
-            attempt: $attempt,
-            context: $context,
-            cart: $cart,
+            checkoutSubmissionInput: $checkoutSubmissionInput,
+            browserAttempt: $browserAttempt,
+            cartSnapshot: $cartSnapshot,
         );
     }
 
     public function createAuthorized(
-        CheckoutSubmissionAuthorization $authorization,
+        CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization,
         DateTimeImmutable $acceptedAt,
     ): CheckoutSubmission {
-        $input = $authorization->input();
-        $attempt = $authorization->attempt();
+        $browserAttempt = $checkoutSubmissionAuthorization->attempt();
 
-        if ($attempt->boundAt() !== null) {
-            if ($attempt->conflictsWithDirectInput($input)) {
-                throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
-            }
-
-            $pageUuid = OrderData::pageUuid($attempt->token()->orderUuid());
+        if ($browserAttempt->boundAt() !== null) {
+            $pageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
             $orderData = $this->orderPageStore->orderData($pageUuid);
 
+            // Browser Back can restore a Direct form whose token already belongs to a different selection.
+            // If another request binds the token after authorization, bindAttempt() must reject different choices.
+            if ($browserAttempt->conflictsWithDirectInput($checkoutSubmissionAuthorization->input())) {
+                return match ($orderData['checkoutStatus'] ?? null) {
+                    CheckoutStatus::Open->value,
+                    CheckoutStatus::Expired->value,
+                    CheckoutStatus::CreationFailed->value => $this->createDirectSubmission(
+                        checkoutSubmissionAuthorization: $checkoutSubmissionAuthorization,
+                        acceptedAt: $acceptedAt,
+                        issueNewAttempt: true,
+                    ),
+                    default => throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT),
+                };
+            }
+
             if ($orderData !== null) {
-                return new CheckoutSubmission($attempt, new SavedPurchase($orderData));
+                return new CheckoutSubmission($browserAttempt, new SavedPurchase($orderData));
             }
 
             // A temporarily unavailable Order must never be recreated under the same token.
-            if ($attempt->orderPersisted()) {
+            if ($browserAttempt->orderPersisted()) {
                 throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
             }
         }
 
-        return $this->createNewSubmission($authorization, $acceptedAt);
+        $cartSnapshot = $checkoutSubmissionAuthorization->cart();
+
+        return $cartSnapshot !== null
+            ? $this->createCartSubmission($checkoutSubmissionAuthorization, $cartSnapshot, $acceptedAt)
+            : $this->createDirectSubmission($checkoutSubmissionAuthorization, $acceptedAt);
     }
 
-    /** Resolve and bind a purchase only after the caller has ruled out recovery of a saved Order. */
-    public function createNewSubmission(
-        CheckoutSubmissionAuthorization $authorization,
-        DateTimeImmutable $acceptedAt,
-    ): CheckoutSubmission {
-        $cart = $authorization->cart();
-
-        return $cart !== null
-            ? $this->createCartSubmission($authorization, $cart, $acceptedAt)
-            : $this->createDirectSubmission($authorization, $acceptedAt);
-    }
-
-    private function submittedCart(CheckoutSubmissionInput $input): CartSnapshot
+    private function submittedCart(CheckoutSubmissionInput $checkoutSubmissionInput): CartSnapshot
     {
         if ($this->configuration->cartEnabled() === false) {
             throw new CheckoutInputException(CheckoutErrorCode::CART_DISABLED);
         }
 
         // Use one snapshot for the revision, selections and country.
-        $cart = $this->cartStore->read();
+        $cartSnapshot = $this->cartStore->read();
 
-        if ($input->cartRevision() !== $cart->revision()) {
+        if ($checkoutSubmissionInput->cartRevision() !== $cartSnapshot->revision()) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        return $cart;
+        return $cartSnapshot;
     }
 
     private function createCartSubmission(
-        CheckoutSubmissionAuthorization $authorization,
-        CartSnapshot $cart,
+        CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization,
+        CartSnapshot $cartSnapshot,
         DateTimeImmutable $acceptedAt,
     ): CheckoutSubmission {
         // Another Checkout can complete the Cart after this token is bound but before its Order is saved.
-        $currentCart = $this->cartClearer->clearIfCheckoutCompleted($acceptedAt, $cart);
+        $currentCartSnapshot = $this->completedCheckoutCartClearer->clearIfCheckoutCompleted($acceptedAt, $cartSnapshot);
 
-        if ($currentCart->revision() !== $cart->revision()) {
+        if ($currentCartSnapshot->revision() !== $cartSnapshot->revision()) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
         }
 
-        $purchase = $this->prepareNewPurchase($authorization);
+        $newPurchase = $this->prepareNewPurchase($checkoutSubmissionAuthorization);
 
         // Hooks can change the Cart while we resolve products or shipping.
         // Keep the final Cart read and binding under the same session lock.
-        $attempt = SessionWriteLock::run($this->kirby->session(), function () use ($authorization, $cart, $purchase, $acceptedAt): BrowserAttempt {
-            $currentCart = $this->cartStore->read();
+        $browserAttempt = SessionWriteLock::run($this->kirby->session(), function () use (
+            $checkoutSubmissionAuthorization,
+            $cartSnapshot,
+            $newPurchase,
+            $acceptedAt,
+        ): BrowserAttempt {
+            $currentCartSnapshot = $this->cartStore->read();
 
-            if ($currentCart->id() !== $cart->id() || $currentCart->revision() !== $cart->revision()) {
+            if (
+                $currentCartSnapshot->id() !== $cartSnapshot->id()
+                || $currentCartSnapshot->revision() !== $cartSnapshot->revision()
+            ) {
                 throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
             }
 
-            return $this->attemptStore->bind(
-                input: $authorization->input(),
-                context: $authorization->context(),
+            return $this->browserAttemptStore->bindAttempt(
+                checkoutSubmissionInput: $checkoutSubmissionAuthorization->input(),
+                browserAttemptContext: $checkoutSubmissionAuthorization->attempt()->context(),
                 boundAt: $acceptedAt,
-                binding: $purchase->binding,
+                attemptBinding: $newPurchase->binding,
             );
         });
 
-        return new CheckoutSubmission($attempt, $purchase);
+        return new CheckoutSubmission($browserAttempt, $newPurchase);
     }
 
     private function createDirectSubmission(
-        CheckoutSubmissionAuthorization $authorization,
+        CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization,
         DateTimeImmutable $acceptedAt,
+        bool $issueNewAttempt = false,
     ): CheckoutSubmission {
-        $input = $authorization->input();
-        $context = $authorization->context();
-        $purchase = $this->prepareNewPurchase($authorization);
+        $newPurchase = $this->prepareNewPurchase($checkoutSubmissionAuthorization);
+        $checkoutSubmissionInput = $checkoutSubmissionAuthorization->input();
+        $browserAttempt = $checkoutSubmissionAuthorization->attempt();
 
-        // Use the binding seen at authorization. A concurrent first submission cannot turn this one into an edit.
-        $attempt = $authorization->attempt()->conflictsWithDirectInput($input)
-            ? $this->attemptStore->bindDirectChange($input, $context, $acceptedAt, $purchase->binding)
-            : $this->attemptStore->bind($input, $context, $acceptedAt, $purchase->binding);
+        // A rejected selection must not consume a browser slot or evict another form.
+        if ($issueNewAttempt) {
+            $browserAttempt = $this->browserAttemptStore->issue($browserAttempt->context(), $browserAttempt->initiatingUrl(), $acceptedAt);
+            $checkoutSubmissionInput = $checkoutSubmissionInput->withAttemptToken($browserAttempt->token());
+        }
 
-        return new CheckoutSubmission($attempt, $purchase);
+        $browserAttempt = $this->browserAttemptStore->bindAttempt(
+            checkoutSubmissionInput: $checkoutSubmissionInput,
+            browserAttemptContext: $browserAttempt->context(),
+            boundAt: $acceptedAt,
+            attemptBinding: $newPurchase->binding,
+        );
+
+        return new CheckoutSubmission($browserAttempt, $newPurchase);
     }
 
-    private function prepareNewPurchase(CheckoutSubmissionAuthorization $authorization): NewPurchase
+    private function prepareNewPurchase(CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization): NewPurchase
     {
-        $input = $authorization->input();
-        $cart = $authorization->cart();
-        $context = $authorization->context();
+        $checkoutSubmissionInput = $checkoutSubmissionAuthorization->input();
+        $cartSnapshot = $checkoutSubmissionAuthorization->cart();
+        $browserAttemptContext = $checkoutSubmissionAuthorization->attempt()->context();
 
-        if ($cart !== null) {
-            $shippingContext = $this->resolver->shippingContext($cart->shippingCountry());
-            $checkoutContext = $this->cartCheckoutContext($cart);
+        if ($cartSnapshot !== null) {
+            $shippingContext = $this->checkoutResolver->shippingContext($cartSnapshot->shippingCountry());
+            $checkoutContext = $this->cartCheckoutContext($cartSnapshot);
         } else {
-            $directSelection = $input->directSelection();
-            $shippingContext = $this->resolver->directShippingContext($directSelection->shippingCountry);
-            $checkoutContext = $this->resolver->directCheckoutContext($directSelection);
+            $directSelection = $checkoutSubmissionInput->directSelection();
+            $shippingContext = $this->checkoutResolver->directShippingContext($directSelection->shippingCountry);
+            $checkoutContext = $this->checkoutResolver->directCheckoutContext($directSelection);
         }
 
         // A rejected destination must leave the token free for a correction.
@@ -205,40 +229,40 @@ final readonly class CheckoutSubmissionFactory
             'shippingTaxBehavior' => $shippingContext->taxBehavior()->value,
             'shippingTaxCode' => $shippingContext->taxCode(),
         ], JSON_THROW_ON_ERROR));
-        $binding = $cart !== null
+        $attemptBinding = $cartSnapshot !== null
             ? AttemptBinding::cart(
-                cart: $cart,
+                cart: $cartSnapshot,
                 contextFingerprint: $contextFingerprint,
-                userUuid: $context->userUuid(),
-                guestReference: $context->guestReference(),
+                userUuid: $browserAttemptContext->userUuid(),
+                guestReference: $browserAttemptContext->guestReference(),
             )
             : AttemptBinding::direct(
-                items: $input->directSelection()->items,
+                items: $checkoutSubmissionInput->directSelection()->items,
                 contextFingerprint: $contextFingerprint,
-                userUuid: $context->userUuid(),
-                guestReference: $context->guestReference(),
+                userUuid: $browserAttemptContext->userUuid(),
+                guestReference: $browserAttemptContext->guestReference(),
             );
 
         return new NewPurchase(
             checkoutContext: $checkoutContext,
             initiatingShippingSnapshot: $initiatingShippingSnapshot,
-            binding: $binding,
+            binding: $attemptBinding,
         );
     }
 
-    private function cartCheckoutContext(CartSnapshot $cart): CheckoutContext
+    private function cartCheckoutContext(CartSnapshot $cartSnapshot): CheckoutContext
     {
-        if ($cart->entries() === []) {
+        if ($cartSnapshot->entries() === []) {
             throw new CheckoutInputException(SelectionErrorCode::INVALID);
         }
 
         $lineItems = [];
 
-        foreach ($cart->entries() as $entry) {
-            $purchaseItem = $this->resolver->resolveCartPurchase($entry->request());
-            $lineItems[] = $this->resolver->checkoutLineItem($purchaseItem);
+        foreach ($cartSnapshot->entries() as $entry) {
+            $purchaseItem = $this->checkoutResolver->resolveCartPurchase($entry->request());
+            $lineItems[] = $this->checkoutResolver->checkoutLineItem($purchaseItem);
         }
 
-        return $this->resolver->checkoutContext($lineItems, CheckoutSource::Cart);
+        return $this->checkoutResolver->checkoutContext($lineItems, CheckoutSource::Cart);
     }
 }

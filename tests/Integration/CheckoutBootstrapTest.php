@@ -59,7 +59,7 @@ final class CheckoutBootstrapTest extends KirbyTestCase
         ], $bootstrap->toArray());
         $this->assertSame($bootstrap->toArray(), json_decode(json_encode($bootstrap, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR));
         $context = BrowserAttemptContext::capture(CheckoutSource::Cart, UiMode::Hosted, null, null, $submissionData['csrf'], $cart);
-        $attempt = (new BrowserAttemptStore($session))->load(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
+        $attempt = (new BrowserAttemptStore($session))->loadByToken(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
         $this->assertNotNull($attempt->context()->guestReference());
         $this->assertSame('https://kirby-stripe-checkout.test/shop?category=shirts', $attempt->initiatingUrl());
         $this->assertSame(900, $session->duration());
@@ -101,7 +101,7 @@ final class CheckoutBootstrapTest extends KirbyTestCase
         $englishSubmissionData = $englishBootstrap->submissionData();
         $this->assertNotSame($submissionData['attemptToken'], $englishSubmissionData['attemptToken']);
         $context = BrowserAttemptContext::capture(CheckoutSource::Direct, UiMode::Embedded, 'en', null, $englishSubmissionData['csrf'], null);
-        $attempt = (new BrowserAttemptStore($this->kirby->session()))->load(new AttemptToken($englishSubmissionData['attemptToken']), $context, new DateTimeImmutable());
+        $attempt = (new BrowserAttemptStore($this->kirby->session()))->loadByToken(new AttemptToken($englishSubmissionData['attemptToken']), $context, new DateTimeImmutable());
         $this->assertSame('en', $attempt->context()->languageCode());
     }
 
@@ -150,7 +150,7 @@ final class CheckoutBootstrapTest extends KirbyTestCase
         $this->restart(request: ['method' => $method, 'url' => $url]);
         $submissionData = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct)->submissionData();
         $context = BrowserAttemptContext::capture(CheckoutSource::Direct, UiMode::Hosted, null, null, $submissionData['csrf'], null);
-        $attempt = (new BrowserAttemptStore($this->kirby->session()))->load(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
+        $attempt = (new BrowserAttemptStore($this->kirby->session()))->loadByToken(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
         $this->assertSame($expected, $attempt->initiatingUrl());
     }
 
@@ -171,7 +171,7 @@ final class CheckoutBootstrapTest extends KirbyTestCase
         $context = BrowserAttemptContext::capture(CheckoutSource::Direct, UiMode::Hosted, null, null, (string) $this->kirby->csrf(), null);
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_CONFLICT);
-        (new BrowserAttemptStore($this->kirby->session()))->load(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
+        (new BrowserAttemptStore($this->kirby->session()))->loadByToken(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
     }
 
     #[DataProvider('checkoutWithoutUuids')]
@@ -208,12 +208,12 @@ final class CheckoutBootstrapTest extends KirbyTestCase
         $submissionData = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct)->submissionData();
         $context = BrowserAttemptContext::capture(CheckoutSource::Direct, UiMode::Hosted, null, $userUuid, $submissionData['csrf'], null);
         $store = new BrowserAttemptStore($this->kirby->session());
-        $attempt = $store->load(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
+        $attempt = $store->loadByToken(new AttemptToken($submissionData['attemptToken']), $context, new DateTimeImmutable());
         $this->assertSame($userUuid, $attempt->context()->userUuid());
         $this->assertNull($attempt->context()->guestReference());
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_CONFLICT);
-        $store->load(new AttemptToken($guestSubmission['attemptToken']), $context, new DateTimeImmutable());
+        $store->loadByToken(new AttemptToken($guestSubmission['attemptToken']), $context, new DateTimeImmutable());
     }
 
     private function login(): User

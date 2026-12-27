@@ -10,7 +10,7 @@ The plugin saves one Order before requesting a Session. This gives the browser, 
 
 | What happened? | What the plugin does today |
 | --- | --- |
-| The customer submits the same form twice | Uses the same authorized attempt and Order. |
+| The customer repeats the selection accepted by the submitted token | Uses the same authorized attempt and Order. |
 | The connection drops during Session creation | Uses the saved request and key if the same attempt can safely retry. |
 | The customer returns from a bank while Embedded Checkout is still open | Lets the original browser resume the existing Session. |
 | The customer submits a separately issued Cart or Direct form | Starts an independent purchase, even with identical items. |
@@ -18,7 +18,9 @@ The plugin saves one Order before requesting a Session. This gives the browser, 
 
 The plugin uses the authorized attempt token to identify a purchase. The Cart revision tells the plugin whether the customer’s selections are still current. Two forms can share a revision and create separate payable Sessions, so a retry must preserve its original token. See [browser ownership and lifetime](../docs/checkout.md#browser-ownership-and-lifetime).
 
-For Direct Checkout, an accepted change of selection needs its own Order and creation key. The browser may still send the original form token after a lost response. The plugin records the new attempt against that form and the normalized choices so a repeated edit recovers the same purchase. This association identifies an accepted edit. It does not decide whether a new purchase is safe.
+For Direct Checkout, the plugin treats a changed selection on an eligible form as a new payment attempt. The server issues a fresh token for a separate Order, idempotency key and Checkout Session. The original token still identifies its original purchase. Stripe recommends a new Session per payment attempt. Defining an attempt by the submitted token and customer choices is a plugin decision.
+
+The plugin stores no link between the two attempts. Submitting the changed selection again with the original token can create another payable Session, including after a lost response. A Hosted form error can return the new token and Embedded Checkout can resume it on return. A JSON error cannot offer a safe retry with the old token.
 
 ## Retrying a request after a lost response
 

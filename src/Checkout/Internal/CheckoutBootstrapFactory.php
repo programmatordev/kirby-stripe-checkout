@@ -27,8 +27,8 @@ final class CheckoutBootstrapFactory
         private readonly Configuration $configuration,
         private readonly SessionRequestContextFactory $requestContextFactory,
         private readonly CheckoutUrlBuilder $checkoutUrlBuilder,
-        private readonly CompletedCheckoutCartClearer $cartClearer,
-        private readonly BrowserAttemptStore $attemptStore,
+        private readonly CompletedCheckoutCartClearer $completedCheckoutCartClearer,
+        private readonly BrowserAttemptStore $browserAttemptStore,
         private readonly CheckoutFormResultStore $formResultStore,
     ) {}
 
@@ -51,55 +51,59 @@ final class CheckoutBootstrapFactory
         $now = new DateTimeImmutable();
         // Apply locally reconciled completion before issuing an action that could bind the stale Cart.
         // Capture saved input without invoking product or shipping resolvers just to render a form.
-        $cart = $checkoutSource === CheckoutSource::Cart
-            ? $this->cartClearer->clearIfCheckoutCompleted($now)
+        $cartSnapshot = $checkoutSource === CheckoutSource::Cart
+            ? $this->completedCheckoutCartClearer->clearIfCheckoutCompleted($now)
             : null;
         $csrf = (string) $this->kirby->csrf();
-        $context = BrowserAttemptContext::capture(
+        $browserAttemptContext = BrowserAttemptContext::capture(
             checkoutSource: $checkoutSource,
             uiMode: $uiMode,
             languageCode: $languageCode,
             userUuid: $this->kirby->user()?->uuid()?->toString(),
             csrf: $csrf,
-            cart: $cart,
+            cart: $cartSnapshot,
         );
         $reference = $requestUrl?->query()->get(CheckoutUrlValidator::FORM_RESULT_QUERY_KEY);
         $formResult = is_string($reference) ? $this->formResultStore->find($reference, $now) : null;
         $error = null;
-        $submissionInput = null;
-        $attempt = null;
+        $checkoutSubmissionInput = null;
+        $browserAttempt = null;
 
         // A matching result may show its error even when its exact retry is no longer valid.
         // In that case the page receives a fresh action instead of reviving stale authority.
-        if ($formResult !== null && $formResult->context()->matches($context, $initiatingUrl)) {
+        if ($formResult !== null && $formResult->context()->matches($browserAttemptContext, $initiatingUrl)) {
             $error = $formResult->error();
-            $submissionInput = $formResult->retryInput();
+            $checkoutSubmissionInput = $formResult->retryInput();
 
-            if ($submissionInput !== null) {
-                if ($submissionInput->checkoutSource() !== $checkoutSource) {
-                    $submissionInput = null;
+            if ($checkoutSubmissionInput !== null) {
+                if ($checkoutSubmissionInput->checkoutSource() !== $checkoutSource) {
+                    $checkoutSubmissionInput = null;
                 } else {
                     try {
-                        $attempt = $this->attemptStore->load($submissionInput->attemptToken(), $context, $now);
+                        $browserAttempt = $this->browserAttemptStore->loadByToken(
+                            attemptToken: $checkoutSubmissionInput->attemptToken(),
+                            browserAttemptContext: $browserAttemptContext,
+                            checkedAt: $now,
+                        );
                     } catch (CheckoutInputException) {
-                        $submissionInput = null;
+                        $checkoutSubmissionInput = null;
                     }
                 }
             }
         }
 
-        if ($attempt === null && $error === null && $uiMode === UiMode::Embedded && $resumablePageUuid !== null) {
-            $attempt = $this->attemptStore->findAcceptedAttemptForOrder($resumablePageUuid, $context, $now);
+        if ($browserAttempt === null && $error === null && $uiMode === UiMode::Embedded && $resumablePageUuid !== null) {
+            $browserAttempt = $this->browserAttemptStore->findAcceptedAttemptForOrder($resumablePageUuid, $browserAttemptContext, $now);
 
-            if ($attempt === null) {
+            if ($browserAttempt === null) {
                 throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
             }
 
-            $submissionInput = $attempt->acceptedInput();
+            $checkoutSubmissionInput = $browserAttempt->acceptedInput();
         }
 
-        $attempt ??= $this->attemptStore->issue(
-            context: $context,
+        $browserAttempt ??= $this->browserAttemptStore->issue(
+            context: $browserAttemptContext,
             initiatingUrl: $initiatingUrl,
             issuedAt: $now,
         );
@@ -109,11 +113,11 @@ final class CheckoutBootstrapFactory
             checkoutSource: $checkoutSource,
             actionUrl: $this->checkoutUrlBuilder->submissionUrl($languageCode),
             csrf: $csrf,
-            attemptToken: $attempt->token(),
-            cartRevision: $cart?->revision(),
+            attemptToken: $browserAttempt->token(),
+            cartRevision: $cartSnapshot?->revision(),
             publishableKey: $uiMode === UiMode::Embedded ? $this->configuration->stripe()->publishableKey() : null,
             error: $error,
-            submissionInput: $submissionInput,
+            submissionInput: $checkoutSubmissionInput,
         );
     }
 

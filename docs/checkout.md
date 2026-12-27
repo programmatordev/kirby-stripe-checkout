@@ -37,7 +37,7 @@ JSON serialization returns the same data as `toArray()`.
 
 Submission fields are `csrf`, `source`, `attemptToken`, and, for Cart, `revision`. Direct does not include a revision. Retain the issued fields together; do not fetch a fresh revision to submit an older form. For JSON submission, the CSRF value belongs in `X-CSRF`, with the remaining submission fields in the body. Escape values when rendering them into HTML.
 
-For both Cart and Direct Checkout, the attempt token identifies the purchase. If the response is lost, retry with the same submission data. The plugin can then recover the saved Order and Stripe Checkout Session.
+For both Cart and Direct Checkout, the attempt token identifies the purchase. Repeating the selection accepted by that token lets the plugin recover the saved Order and Stripe Checkout Session.
 
 Two independently issued forms can create separate Orders and Sessions, even when both tabs show the same unchanged Cart. Each new purchase uses current prices. Starting another Checkout leaves an earlier open Session payable, so the customer could pay both. Once the plugin observes [completion of that Cart](#browser-returns), it rejects a stale form before creating another Order.
 
@@ -45,7 +45,11 @@ After a hosted form failure that must reuse an existing attempt, Direct submissi
 
 Use `$product->reference()` for every Direct item. The built-in resolver returns a Kirby Page UUID such as `page://abc123`. A custom resolver can return a stable identifier such as an ERP SKU and must accept that identifier on subsequent lookups. Page paths and other aliases still work for catalogue lookup and Cart additions, but submitting an alias to Direct Checkout returns `selection.invalid`.
 
-Direct Checkout combines quantities for identical references and option selections in the order they first appear. Changing the order of option keys makes no difference. Once an attempt is bound, changing a product, option, combined quantity, line order or shipping country conflicts with that attempt. Keep the original submission after a lost response. Opening the product page again without a return reference issues an independent form.
+Direct Checkout combines quantities for identical references and option selections in the order they first appear. Changing the order of option keys makes no difference. Changing a product, option, combined quantity, line order or shipping country changes the selection.
+
+For example, a shopper can go back from Stripe, change the quantity from two to three and submit the same form. If the original Order is open, expired or definitively rejected, the server issues a fresh token and starts a separate purchase. A missing Order, unresolved creation or completed Checkout blocks the change. Before the first selection is accepted, the shopper can still correct the form using its original token.
+
+**The original token still belongs to the original selection.** Repeating the changed selection with that old token can create another Order and payable Session, even if the previous response was lost. Avoid automatic resubmission. Use the submission data returned with a Hosted form error or an Embedded return when available.
 
 The action URL targets the plugin's fixed, language-aware POST endpoint. Route registration itself opens no session and performs no Stripe operation.
 
@@ -168,7 +172,9 @@ Submit the returned bootstrap through the ordinary embedded JSON flow. The endpo
 
 Direct checkout reuses the accepted canonical items and shipping country. Cart checkout requires the same Cart identity and revision. A completed return should present completion, and an expired return should present expiration or an explicit new-checkout action.
 
-Only mount Embedded Checkout automatically when resuming an open Session. On an ordinary page load, call `checkout()` to render the form and wait for the customer to submit it. If the response is lost, let the customer retry with the same submission data on that page.
+Only mount Embedded Checkout automatically when resuming an open Session. On an ordinary page load, call `checkout()` to render the form and wait for the customer to submit it.
+
+If the response is lost, let the customer retry with the same submission data only when the token still belongs to that selection. If the customer changed a Direct selection after the original purchase was accepted, the server may have issued a new token. Resubmitting those changes with the old token can create another Order and payable Session.
 
 If the Cart changed before a resumable return is rendered, `checkout()` throws `CheckoutInputException` with `CheckoutErrorCode::ATTEMPT_CONFLICT`. Present a separate action that starts again from the current Cart; the plugin does not silently replace the resume with a fresh Order or Session.
 
@@ -213,17 +219,15 @@ The repository development store demonstrates Direct Checkout from product pages
 
 For Kirby-priced products with selected options, Checkout identifies the chosen variant in the customer-visible Product name, for example `Poster (Printed / Portuguese)`. The values use the frozen localized Order snapshot and follow the configured option order. Products backed by an existing Stripe Price keep their Stripe Product presentation; give those Products distinct customer-facing names in Stripe when their variants need to be distinguishable in Checkout.
 
-For example, serialize `$checkoutBootstrap` into private, escaped page data and use that value as `checkoutBootstrap`:
+Serialize `$checkoutBootstrap` into private, escaped page data and use that value as `checkoutBootstrap`. Add the customer's selections only for a fresh Direct form. If `submissionData` already contains `items`, send it unchanged, even when it has no `shippingCountry`.
 
 ```js
 const { csrf, ...submissionData } = checkoutBootstrap.submissionData;
-const body = checkoutBootstrap.source === "direct"
-  ? {
-      ...submissionData,
-      items: [{ reference: "page://your-product-uuid", quantity: 2 }],
-      shippingCountry: "PT"
-    }
-  : submissionData;
+
+if (submissionData.source === "direct" && !submissionData.items) {
+  submissionData.items = [{ reference: "page://your-product-uuid", quantity: 2 }];
+  submissionData.shippingCountry = "PT";
+}
 
 const response = await fetch(checkoutBootstrap.actionUrl, {
   method: "POST",
@@ -233,7 +237,7 @@ const response = await fetch(checkoutBootstrap.actionUrl, {
     "Content-Type": "application/json",
     "X-CSRF": csrf
   },
-  body: JSON.stringify(body)
+  body: JSON.stringify(submissionData)
 });
 const result = await response.json();
 
@@ -274,12 +278,12 @@ Failures contain `ok: false` and `error.code`, translated `error.message` and in
 | `422` | Product, shipping, order number or customized Session request configuration needs attention. |
 | `503` | Invalid Settings, unavailable storage or a temporary product/Session dependency. |
 | `502` | Definitive Stripe rejection or unverifiable Session facts. |
-| `202` | Session creation is uncertain. Preserve this same action and original submission. |
+| `202` | Session creation is uncertain. Check `error.retryable` before offering a retry. |
 | `500` | Unexpected local failure. Contact the store before trying again. |
 
 If the first submission returns `shipping.country_required` or `shipping.unavailable`, let the shopper correct the destination. Direct Checkout can submit the corrected country with the same attempt token. For Cart Checkout, update the Cart's shipping country and use the new revision and submission data.
 
-An uncertain JSON mutation receives `checkout.session_uncertain`. Offer an explicit retry of the **same** original submission only when `error.retryable` is true. Hosted forms receive the same error through `CheckoutBootstrap::error()` and retain the exact action/input when creator state requires it. Do not issue another action yourself, change the purchase or infer failure/payment from the error. The existing saved request, idempotency key and retry deadline govern retries; repeating a request never extends that deadline. `checkout.attempt_retry_expired` retains the unresolved Order and requires store guidance.
+An uncertain JSON mutation receives `checkout.session_uncertain`. Offer an explicit retry of the **same** original submission only when `error.retryable` is true. If the server issued a new token for changed Direct selections, the JSON client still has the old token, so the error reports `retryable: false`. Hosted forms receive the error through `CheckoutBootstrap::error()` and retain the exact submission data needed for recovery. A retry uses the saved request and idempotency key without extending the deadline. `checkout.attempt_retry_expired` retains the unresolved Order and requires store guidance.
 
 A temporarily unavailable duplicate presentation read receives `503` with `checkout.session_unavailable`, rather than `202`; it does not create another Session. A correlated Session that Stripe has already completed or expired receives `409` even if its webhook has not updated the local Order yet. This read does not change payment state.
 
@@ -305,6 +309,6 @@ Unused actions expire after 24 hours. First purchase binding retains its browser
 
 The native attempt state contains browser context and the resolved purchase fingerprint, with token hashes for lookup. At first binding, Direct Checkout also records a fingerprint of the customer's choices independent of prices and catalogue details. Cart uses its ID and revision. Only Embedded actions retain the normalized submission on the attempt, including the opaque token needed to resume the Session.
 
-Hosted Checkout keeps normalized retry fields only in the form result when an existing action must be submitted unchanged. A conflicting Direct form can restore those fields only from a result for that exact attempt. If the original response was JSON and no matching form result exists, a changed Direct form receives HTTP `409` without a redirect. Neither store contains a raw request, provider response, credentials, hosted checkout URL or client secret.
+Hosted Checkout keeps normalized retry fields only in the form result when an existing action must be submitted unchanged. A conflicting Direct form can restore those fields only from a result for that exact attempt. If the original JSON request left creation uncertain and no matching form result exists, a changed Direct form receives HTTP `409` without a redirect. Neither store contains a raw request, provider response, credentials, hosted checkout URL or client secret.
 
 **Bootstrap data is private request data.** Do not put it into shared/static HTML, cached fragments, analytics, logs or long-lived JavaScript bundles. Configure pages that render a bootstrap to bypass shared caching; the PHP API cannot add response headers on behalf of a project template.

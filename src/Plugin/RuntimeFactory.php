@@ -128,19 +128,19 @@ final class RuntimeFactory
         $configuration = $this->checkoutConfiguration();
         $session = $this->kirby->session();
         $cartStore = new KirbySessionCartStore($session, Uuid::generate(...));
-        $attemptStore = new BrowserAttemptStore($session);
+        $browserAttemptStore = new BrowserAttemptStore($session);
 
         return new CheckoutBootstrapFactory(
             kirby: $this->kirby,
             configuration: $configuration,
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
-            cartClearer: $this->createCompletedCheckoutCartClearer(
+            completedCheckoutCartClearer: $this->createCompletedCheckoutCartClearer(
                 $cartStore,
                 new CartMutator($cartStore, Uuid::generate(...)),
-                $attemptStore,
+                $browserAttemptStore,
             ),
-            attemptStore: $attemptStore,
+            browserAttemptStore: $browserAttemptStore,
             formResultStore: new CheckoutFormResultStore($session),
         );
     }
@@ -179,20 +179,20 @@ final class RuntimeFactory
         $configuration = $this->checkoutConfiguration();
         $session = $this->kirby->session();
         $cartStore = new KirbySessionCartStore($session, Uuid::generate(...));
-        $attemptStore = new BrowserAttemptStore($session);
+        $browserAttemptStore = new BrowserAttemptStore($session);
 
         return new CheckoutSubmissionFactory(
             kirby: $this->kirby,
             configuration: $configuration,
-            resolver: $this->checkoutResolver(),
+            checkoutResolver: $this->checkoutResolver(),
             checkoutPreparationFactory: $this->checkoutPreparationFactory(),
             cartStore: $cartStore,
-            cartClearer: $this->createCompletedCheckoutCartClearer(
+            completedCheckoutCartClearer: $this->createCompletedCheckoutCartClearer(
                 $cartStore,
                 new CartMutator($cartStore, Uuid::generate(...)),
-                $attemptStore,
+                $browserAttemptStore,
             ),
-            attemptStore: $attemptStore,
+            browserAttemptStore: $browserAttemptStore,
             orderPageStore: $this->orderPageStore(),
         );
     }
@@ -241,13 +241,13 @@ final class RuntimeFactory
     private function createCompletedCheckoutCartClearer(
         KirbySessionCartStore $cartStore,
         CartMutator $cartMutator,
-        BrowserAttemptStore $attemptStore,
+        BrowserAttemptStore $browserAttemptStore,
     ): CompletedCheckoutCartClearer {
         return new CompletedCheckoutCartClearer(
             cartStore: $cartStore,
             cartMutator: $cartMutator,
-            attemptStore: $attemptStore,
-            attemptContextResolver: new BrowserAttemptContextResolver($this->kirby, $attemptStore),
+            attemptStore: $browserAttemptStore,
+            attemptContextResolver: new BrowserAttemptContextResolver($this->kirby, $browserAttemptStore),
             orderPageStore: $this->orderPageStore(),
         );
     }

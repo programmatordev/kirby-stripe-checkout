@@ -972,7 +972,7 @@ final class CartApiTest extends KirbyTestCase
 
         try {
             (new RuntimeFactory($this->kirby))->checkoutSubmissionFactory()->create(
-                input: new CheckoutSubmissionInput(
+                checkoutSubmissionInput: new CheckoutSubmissionInput(
                     checkoutSource: CheckoutSource::Cart,
                     attemptToken: new AttemptToken($submissionData['attemptToken']),
                     cartRevision: $submissionData['revision'] ?? null,

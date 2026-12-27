@@ -6,33 +6,32 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 
-/** @internal Browser-authorized input and its single current Cart snapshot, before commerce resolution. */
+/**
+ * Preserves the form's original attempt even when a changed Direct selection receives a new token.
+ * CheckoutSubmission carries the accepted attempt for Hosted retries and Embedded resume.
+ *
+ * @internal
+ */
 final readonly class CheckoutSubmissionAuthorization
 {
     public function __construct(
-        private CheckoutSubmissionInput $input,
-        private BrowserAttempt $attempt,
-        private BrowserAttemptContext $context,
-        private ?CartSnapshot $cart,
+        private CheckoutSubmissionInput $checkoutSubmissionInput,
+        private BrowserAttempt $browserAttempt,
+        private ?CartSnapshot $cartSnapshot,
     ) {}
 
     public function input(): CheckoutSubmissionInput
     {
-        return $this->input;
+        return $this->checkoutSubmissionInput;
     }
 
     public function attempt(): BrowserAttempt
     {
-        return $this->attempt;
-    }
-
-    public function context(): BrowserAttemptContext
-    {
-        return $this->context;
+        return $this->browserAttempt;
     }
 
     public function cart(): ?CartSnapshot
     {
-        return $this->cart;
+        return $this->cartSnapshot;
     }
 }

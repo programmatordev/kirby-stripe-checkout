@@ -38,19 +38,11 @@ final readonly class CheckoutSubmissionInput
         return $this->attemptToken;
     }
 
-    /**
-     * A repeated edit can arrive with the original form token.
-     * Retry fields and Embedded resume must carry the token of the Order that accepted the edit.
-     */
-    public function forAttempt(BrowserAttempt $attempt): self
+    public function withAttemptToken(AttemptToken $attemptToken): self
     {
-        if ($this->attemptToken === $attempt->token()) {
-            return $this;
-        }
-
         return new self(
             checkoutSource: $this->checkoutSource,
-            attemptToken: $attempt->token(),
+            attemptToken: $attemptToken,
             cartRevision: $this->cartRevision,
             directSelection: $this->directSelection,
         );
