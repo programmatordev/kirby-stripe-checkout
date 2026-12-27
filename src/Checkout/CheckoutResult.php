@@ -23,6 +23,7 @@ final readonly class CheckoutResult
         private ?CheckoutStatus $checkoutStatus,
         private ?PaymentStatus $paymentStatus,
         private ?Payment $payment,
+        private ?string $resumableFormId = null,
     ) {
         $available = $order !== null;
 
@@ -81,6 +82,15 @@ final readonly class CheckoutResult
     public function resumableCheckoutSource(): ?CheckoutSource
     {
         return $this->resumableCheckoutSource;
+    }
+
+    /**
+     * Returns the original formId for a resumable Checkout.
+     * Check resumableCheckoutSource() for availability because the default form has a null ID.
+     */
+    public function resumableFormId(): ?string
+    {
+        return $this->resumableFormId;
     }
 
     public function checkoutStatus(): ?CheckoutStatus

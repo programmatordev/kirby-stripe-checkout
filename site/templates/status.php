@@ -37,7 +37,7 @@ if (($checkoutSource = $checkoutResult?->resumableCheckoutSource()) !== null) {
         $embeddedResumeMessage = 'This Checkout cannot be resumed while the store uses hosted mode.';
     } else {
         try {
-            $embeddedCheckoutBootstrap = $stripeCheckout->checkout($checkoutSource);
+            $embeddedCheckoutBootstrap = $stripeCheckout->checkout($checkoutSource, formId: $checkoutResult->resumableFormId());
         } catch (CheckoutInputException $error) {
             $embeddedResumeMessage = match ([$error->errorCode(), $checkoutSource]) {
                 [CheckoutErrorCode::ATTEMPT_CONFLICT, CheckoutSource::Cart] => 'The cart changed after Checkout started. Return to the cart to start a new Checkout.',

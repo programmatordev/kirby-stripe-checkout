@@ -55,6 +55,7 @@ final class CheckoutResultStore
                 guestReference: $context->guestReference(),
                 destinationUrl: $destinationUrl,
                 canResumeCheckout: $canResumeCheckout,
+                formId: $context->formId(),
                 paymentIntentId: $paymentIntentId,
                 nextAction: $nextAction,
                 expiresAt: $savedAt->add(new DateInterval(self::RETENTION))->getTimestamp(),

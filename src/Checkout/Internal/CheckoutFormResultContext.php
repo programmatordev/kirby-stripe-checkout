@@ -20,6 +20,7 @@ final readonly class CheckoutFormResultContext
         private ?string $userUuid,
         private ?string $guestReference,
         private string $initiatingUrl,
+        private ?string $formId,
     ) {}
 
     public static function fromAttempt(BrowserAttempt $attempt): self
@@ -33,6 +34,7 @@ final readonly class CheckoutFormResultContext
             userUuid: $context->userUuid(),
             guestReference: $context->guestReference(),
             initiatingUrl: $attempt->initiatingUrl(),
+            formId: $context->formId(),
         );
     }
 
@@ -41,6 +43,7 @@ final readonly class CheckoutFormResultContext
         // Cart revision belongs to exact retry authorization, not error presentation.
         // A changed cart may receive a fresh action while still showing the preceding failure.
         return $this->checkoutSource === $context->checkoutSource()
+            && $this->formId === $context->formId()
             && $this->uiMode === $context->uiMode()
             && $this->languageCode === $context->languageCode()
             && $this->userUuid === $context->userUuid()
@@ -58,6 +61,7 @@ final readonly class CheckoutFormResultContext
             'userUuid' => $this->userUuid,
             'guestReference' => $this->guestReference,
             'initiatingUrl' => $this->initiatingUrl,
+            'formId' => $this->formId,
         ];
     }
 
@@ -65,7 +69,7 @@ final readonly class CheckoutFormResultContext
     {
         if (
             is_array($data) === false
-            || array_diff(array_keys($data), ['source', 'uiMode', 'languageCode', 'userUuid', 'guestReference', 'initiatingUrl']) !== []
+            || array_diff(array_keys($data), ['source', 'uiMode', 'languageCode', 'userUuid', 'guestReference', 'initiatingUrl', 'formId']) !== []
         ) {
             throw new InvalidArgumentException(self::INVALID_CONTEXT_MESSAGE);
         }
@@ -96,6 +100,7 @@ final readonly class CheckoutFormResultContext
             userUuid: $userUuid,
             guestReference: $guestReference,
             initiatingUrl: $initiatingUrl,
+            formId: isset($data['formId']) ? self::nullableString($data, 'formId') : null,
         );
     }
 

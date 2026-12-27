@@ -25,6 +25,7 @@ final readonly class BrowserAttemptContext
         private string $csrfFingerprint,
         private ?string $cartId,
         private ?string $cartRevision,
+        private ?string $formId,
     ) {}
 
     /** @param string $csrf The native App::csrf() value, never an unverified transport field. */
@@ -35,6 +36,7 @@ final readonly class BrowserAttemptContext
         ?string $userUuid,
         string $csrf,
         ?CartSnapshot $cart,
+        ?string $formId = null,
     ): self {
         if (($checkoutSource === CheckoutSource::Cart) !== ($cart !== null)) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
@@ -48,12 +50,18 @@ final readonly class BrowserAttemptContext
             csrfFingerprint: hash('sha256', $csrf),
             cartId: $cart?->id(),
             cartRevision: $cart?->revision(),
+            formId: $formId,
         );
     }
 
     public function checkoutSource(): CheckoutSource
     {
         return $this->checkoutSource;
+    }
+
+    public function formId(): ?string
+    {
+        return $this->formId;
     }
 
     public function uiMode(): UiMode
@@ -107,6 +115,7 @@ final readonly class BrowserAttemptContext
         return $this->userUuid === $userUuid && $this->guestReference() === $guestReference;
     }
 
+    /** The form ID only selects where to present recovery. It is never submitted for authorization. */
     public function assertMatches(self $context): void
     {
         if ($this->userUuid !== $context->userUuid || hash_equals($this->csrfFingerprint, $context->csrfFingerprint) === false) {
@@ -143,6 +152,7 @@ final readonly class BrowserAttemptContext
             'csrfFingerprint' => $this->csrfFingerprint,
             'cartId' => $this->cartId,
             'cartRevision' => $this->cartRevision,
+            'formId' => $this->formId,
         ];
     }
 
@@ -179,6 +189,7 @@ final readonly class BrowserAttemptContext
             csrfFingerprint: self::requiredString($data, 'csrfFingerprint'),
             cartId: $cartId,
             cartRevision: $cartRevision,
+            formId: isset($data['formId']) ? self::requiredString($data, 'formId') : null,
         );
     }
 

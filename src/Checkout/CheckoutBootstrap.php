@@ -96,6 +96,12 @@ final readonly class CheckoutBootstrap implements JsonSerializable
         return $this->canSubmit;
     }
 
+    /** Only a verified Embedded return supplies accepted input for this form. */
+    public function isResuming(): bool
+    {
+        return $this->uiMode === UiMode::Embedded && $this->submissionInput !== null;
+    }
+
     /** @return array<string, mixed> */
     public function toArray(): array
     {
@@ -108,6 +114,10 @@ final readonly class CheckoutBootstrap implements JsonSerializable
 
         if ($this->uiMode === UiMode::Embedded) {
             $data['publishableKey'] = $this->publishableKey;
+        }
+
+        if ($this->isResuming()) {
+            $data['isResuming'] = true;
         }
 
         if ($this->error !== null) {

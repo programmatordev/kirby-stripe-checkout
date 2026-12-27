@@ -19,6 +19,20 @@ Configure the store currency, Stripe secret key and webhook signing secret befor
 
 Keep Kirby's content UUIDs enabled (the default). Cart and Direct Checkout use them to identify orders and signed-in customers. If `content.uuid` is `false`, `checkout()` throws a `ConfigurationException` for that option, even for guests. Diagnostics also reports the problem.
 
+## Independent forms on one page
+
+A Cart form and a Direct form can share a page without extra configuration. When several independent forms use the same source, give each a stable `formId` so only the intended form receives its Hosted error or resumes its Embedded Session.
+
+```php
+$stripeCheckout = $site->stripeCheckout();
+$featured = $stripeCheckout->checkout(CheckoutSource::Direct, formId: 'featured');
+$sidebar = $stripeCheckout->checkout(CheckoutSource::Direct, formId: 'sidebar');
+```
+
+Use the same ID when rendering the form again. For a product list, `$product->reference()` works if each product appears once. An omitted or empty ID identifies the default form. Forms with the same source and ID share the same recovery target.
+
+The ID stays in the browser's Kirby session. Keep submitting the usual `submissionData()` and product selections. Each independent form still gets its own attempt token. Reusing an ID on a normal page load does not resume a purchase.
+
 ## Returned data
 
 `CheckoutBootstrap` is immutable and exposes:
@@ -32,7 +46,8 @@ Keep Kirby's content UUIDs enabled (the default). Cart and Direct Checkout use t
 | `publishableKey()` | Embedded publishable key; `null` for hosted mode |
 | `error()` | Safe `CheckoutError` after a hosted form failure; otherwise `null` |
 | `canSubmit()` | Optional hint for hiding or disabling a blocked form. The server checks every submission independently. |
-| `toArray()` | `uiMode`, `source`, `actionUrl`, `submissionData`, embedded-only `publishableKey`, an error when present and `canSubmit: false` when blocked |
+| `isResuming()` | True only for the form resuming a verified open Embedded Session |
+| `toArray()` | `uiMode`, `source`, `actionUrl`, `submissionData`, embedded-only `publishableKey`, an error when present, `canSubmit: false` when blocked and `isResuming: true` when resuming |
 
 JSON serialization returns the same data as `toArray()`.
 
@@ -157,7 +172,9 @@ For example, the customer opens two Cart forms and completes Checkout in the fir
 
 Embedded resume is intended for a customer who leaves Embedded Checkout for an external payment step and returns without completing Checkout. For example, a bank authorization may be cancelled or fail while the Stripe Checkout Session remains open. The return destination can then mount that same Session again so the customer can retry or choose another payment method without creating another Order or Session.
 
-After a correlated same-browser return, `resumableCheckoutSource()` returns a source only while that original Session is open and unexpired. Use it to decide whether the return page should mount Embedded Checkout again:
+On a page that already renders the original form, use the usual `checkout()` call with the same source and optional ID. If you want to mount Checkout automatically, do so only when that form's `$checkoutBootstrap->isResuming()` is true.
+
+A dedicated return page can get both the source and the optional ID from the result.
 
 ```php
 <?php
@@ -165,7 +182,7 @@ $stripeCheckout = $site->stripeCheckout();
 $checkoutResult = $stripeCheckout->checkoutResult();
 
 if (($checkoutSource = $checkoutResult?->resumableCheckoutSource()) !== null) {
-    $checkoutBootstrap = $stripeCheckout->checkout($checkoutSource);
+    $checkoutBootstrap = $stripeCheckout->checkout($checkoutSource, formId: $checkoutResult->resumableFormId());
 
     // Use the normal embedded JSON integration with this bootstrap.
 }
@@ -174,8 +191,6 @@ if (($checkoutSource = $checkoutResult?->resumableCheckoutSource()) !== null) {
 Submit the returned bootstrap through the ordinary embedded JSON flow. The endpoint recognizes the accepted action, retrieves the existing Session and returns its current `data.clientSecret`; the frontend uses that secret to mount Embedded Checkout as usual. There is no separate resume endpoint or frontend submission format.
 
 Direct checkout reuses the accepted canonical items and shipping country. Cart checkout requires the same Cart identity and revision. A completed return should present completion, and an expired return should present expiration or an explicit new-checkout action.
-
-Only mount Embedded Checkout automatically when resuming an open Session. On an ordinary page load, call `checkout()` to render the form and wait for the customer to submit it.
 
 If the response is lost, let the customer retry with the same submission data only when the token still belongs to that selection. If the customer changed a Direct selection after the original purchase was accepted, the server may have issued a new token. Resubmitting those changes with the old token can create another Order and payable Session.
 

@@ -56,16 +56,20 @@ final class StripeCheckout
         return (new RuntimeFactory($this->kirby))->shippingCountryOptions();
     }
 
-    public function checkout(CheckoutSource $checkoutSource = CheckoutSource::Cart): CheckoutBootstrap
+    /** Give independent forms with the same source stable, distinct IDs across requests. */
+    public function checkout(CheckoutSource $checkoutSource = CheckoutSource::Cart, ?string $formId = null): CheckoutBootstrap
     {
+        $formId = $formId === '' ? null : $formId;
         $checkoutResult = $this->checkoutResult();
-        // A Cart sidebar and a Direct form can share the return page. Only the matching form should try to resume.
-        $resumablePageUuid = $checkoutResult?->resumableCheckoutSource() === $checkoutSource
+        $matchesReturningForm = $checkoutResult?->resumableCheckoutSource() === $checkoutSource
+            && $checkoutResult->resumableFormId() === $formId;
+        $resumablePageUuid = $matchesReturningForm
             ? $checkoutResult->order()?->uuid()?->toString()
             : null;
 
         return (new RuntimeFactory($this->kirby))->checkoutBootstrapFactory()->create(
             checkoutSource: $checkoutSource,
+            formId: $formId,
             resumablePageUuid: $resumablePageUuid,
         );
     }

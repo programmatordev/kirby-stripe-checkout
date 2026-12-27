@@ -1589,6 +1589,30 @@ final class CheckoutRoutesTest extends KirbyTestCase
         yield 'provider declined a retry' => [500, false];
     }
 
+    #[DataProvider('checkoutSources')]
+    public function testHostedFailureOnlyRestoresTheInitiatingForm(CheckoutSource $checkoutSource): void
+    {
+        $body = $this->submission($checkoutSource, formId: 'featured');
+        $this->uncertain = true;
+        $location = $this->sendForm($body)->headers()['Location'];
+        $this->assertIsString($location);
+
+        $this->setRequest($location);
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $otherForm = $stripeCheckout->checkout($checkoutSource, formId: 'sidebar');
+        $this->assertNull($otherForm->error());
+        $this->assertNotSame($body['attemptToken'], $otherForm->submissionData()['attemptToken']);
+        $this->assertArrayNotHasKey('items', $otherForm->submissionData());
+        $this->assertNull($stripeCheckout->checkout($checkoutSource)->error());
+
+        $originalForm = $stripeCheckout->checkout($checkoutSource, formId: 'featured');
+        $this->assertSame('checkout.session_uncertain', $originalForm->error()?->code());
+        $this->assertFalse($originalForm->isResuming());
+        $retryData = $originalForm->submissionData();
+        unset($retryData['csrf']);
+        $this->assertSame($body, $retryData);
+    }
+
     public function testHostedFormResultsRemainIndependentAcrossTabs(): void
     {
         $this->restart(options: [
@@ -2236,7 +2260,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     public function testEmbeddedOpenReturnRejectsResumeAfterTheCartChanges(): void
     {
         $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
-        $body = $this->submission(CheckoutSource::Cart);
+        $body = $this->submission(CheckoutSource::Cart, formId: 'sidebar');
         $this->assertSame(201, $this->send($body)->code());
         $cart = (new StripeCheckout($this->kirby))->cart();
         $this->assertNotNull($cart);
@@ -2251,9 +2275,10 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $stripeCheckout = new StripeCheckout($this->kirby);
         $result = $stripeCheckout->checkoutResult();
         $this->assertSame(CheckoutSource::Cart, $result?->resumableCheckoutSource());
+        $this->assertFalse($stripeCheckout->checkout(CheckoutSource::Cart, formId: 'summary')->isResuming());
 
         try {
-            $stripeCheckout->checkout(CheckoutSource::Cart);
+            $stripeCheckout->checkout(CheckoutSource::Cart, formId: 'sidebar');
             $this->fail('A changed Cart must not resume an accepted Checkout attempt.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
@@ -2267,7 +2292,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     public function testEmbeddedReturnResumesTheChangedSelectionWithItsOwnToken(string $originalSessionStatus): void
     {
         $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
-        $body = $this->submission();
+        $body = $this->submission(formId: 'featured');
         $this->assertSame(201, $this->send($body)->code());
 
         $this->sessionStatus = $originalSessionStatus;
@@ -2282,10 +2307,26 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $this->setRequest($location);
         $stripeCheckout = new StripeCheckout($this->kirby);
-        $this->assertSame(CheckoutSource::Direct, $stripeCheckout->checkoutResult()?->resumableCheckoutSource());
-        $resumeData = $stripeCheckout->checkout(CheckoutSource::Direct)->submissionData();
+        $otherForm = $stripeCheckout->checkout(CheckoutSource::Direct, formId: 'sidebar');
+        $this->assertFalse($otherForm->isResuming());
+        $this->assertArrayNotHasKey('items', $otherForm->submissionData());
+        $this->assertFalse($stripeCheckout->checkout(CheckoutSource::Direct)->isResuming());
+
+        $result = $stripeCheckout->checkoutResult();
+        $this->assertSame(CheckoutSource::Direct, $result?->resumableCheckoutSource());
+        $this->assertSame('featured', $result->resumableFormId());
+        $originalForm = $stripeCheckout->checkout(CheckoutSource::Direct, formId: $result->resumableFormId());
+        $this->assertTrue($originalForm->isResuming());
+        $this->assertTrue($originalForm->toArray()['isResuming']);
+        $resumeData = $originalForm->submissionData();
         $this->assertNotSame($body['attemptToken'], $resumeData['attemptToken']);
         $this->assertSame($body['items'], $resumeData['items'] ?? null);
+
+        // A new page request no longer has the one-use return, even with the same form ID.
+        $reloaded = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct, formId: 'featured');
+        $this->assertFalse($reloaded->isResuming());
+        $this->assertArrayNotHasKey('items', $reloaded->submissionData());
+
         unset($resumeData['csrf']);
         $this->assertSame(200, $this->send($resumeData)->code());
         $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
@@ -3307,7 +3348,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     }
 
     /** @return array<string, mixed> */
-    private function submission(CheckoutSource $checkoutSource = CheckoutSource::Direct): array
+    private function submission(CheckoutSource $checkoutSource = CheckoutSource::Direct, ?string $formId = null): array
     {
         $stripeCheckout = new StripeCheckout($this->kirby);
 
@@ -3315,7 +3356,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
             $stripeCheckout->cart()?->add('product', 2);
         }
 
-        $data = $stripeCheckout->checkout($checkoutSource)->submissionData();
+        $data = $stripeCheckout->checkout($checkoutSource, formId: $formId)->submissionData();
         unset($data['csrf']);
 
         if ($checkoutSource === CheckoutSource::Direct) {

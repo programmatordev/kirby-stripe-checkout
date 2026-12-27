@@ -35,6 +35,7 @@ final class CheckoutBootstrapFactory
     public function create(
         CheckoutSource $checkoutSource,
         ?string $resumablePageUuid = null,
+        ?string $formId = null,
     ): CheckoutBootstrap {
         $this->requireReadyConfiguration();
 
@@ -62,6 +63,7 @@ final class CheckoutBootstrapFactory
             userUuid: $this->kirby->user()?->uuid()?->toString(),
             csrf: $csrf,
             cart: $cartSnapshot,
+            formId: $formId,
         );
         $reference = $requestUrl?->query()->get(CheckoutUrlValidator::FORM_RESULT_QUERY_KEY);
         $formResult = is_string($reference) ? $this->formResultStore->find($reference, $now) : null;

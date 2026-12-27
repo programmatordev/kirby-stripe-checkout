@@ -100,6 +100,7 @@ final readonly class CheckoutResultResolver
                 reason: $state->reason(),
                 order: $page,
                 resumableCheckoutSource: $resumableCheckoutSource,
+                resumableFormId: $canResumeCheckout ? $state->formId() : null,
                 checkoutStatus: $checkoutStatus,
                 paymentStatus: $paymentStatus,
                 payment: $payment,

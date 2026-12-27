@@ -25,6 +25,7 @@ final readonly class CheckoutResultState
         private ?string $guestReference,
         private string $destinationUrl,
         private bool $canResumeCheckout,
+        private ?string $formId,
         private ?string $paymentIntentId,
         private ?PaymentAction $nextAction,
         private int $expiresAt,
@@ -73,6 +74,11 @@ final readonly class CheckoutResultState
         return $this->canResumeCheckout;
     }
 
+    public function formId(): ?string
+    {
+        return $this->formId;
+    }
+
     public function paymentIntentId(): ?string
     {
         return $this->paymentIntentId;
@@ -108,6 +114,7 @@ final readonly class CheckoutResultState
             'guestReference' => $this->guestReference,
             'destinationUrl' => $this->destinationUrl,
             'canResumeCheckout' => $this->canResumeCheckout,
+            'formId' => $this->formId,
             'paymentIntentId' => $this->paymentIntentId,
             'nextAction' => $this->nextAction?->toJson(),
             'expiresAt' => $this->expiresAt,
@@ -118,7 +125,7 @@ final readonly class CheckoutResultState
     {
         if (
             is_array($data) === false
-            || array_diff(array_keys($data), ['reason', 'pageUuid', 'userUuid', 'guestReference', 'destinationUrl', 'canResumeCheckout', 'paymentIntentId', 'nextAction', 'expiresAt']) !== []
+            || array_diff(array_keys($data), ['reason', 'pageUuid', 'userUuid', 'guestReference', 'destinationUrl', 'canResumeCheckout', 'formId', 'paymentIntentId', 'nextAction', 'expiresAt']) !== []
         ) {
             throw new InvalidArgumentException(self::INVALID_STATE_MESSAGE);
         }
@@ -149,6 +156,7 @@ final readonly class CheckoutResultState
             guestReference: $guestReference,
             destinationUrl: $destinationUrl,
             canResumeCheckout: $canResumeCheckout,
+            formId: isset($data['formId']) ? self::nullableString($data, 'formId') : null,
             paymentIntentId: $paymentIntentId,
             nextAction: $nextAction === null ? null : PaymentAction::fromJson($nextAction),
             expiresAt: $expiresAt,
