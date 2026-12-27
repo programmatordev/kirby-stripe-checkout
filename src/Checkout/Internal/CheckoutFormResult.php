@@ -9,55 +9,46 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutError;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 use Throwable;
 
-/** @internal Safe form failure and optional exact input for an existing action. */
+/** @internal A Hosted redirect keeps its attempt even when no selection can be restored. */
 final readonly class CheckoutFormResult
 {
     private const INVALID_RESULT_MESSAGE = 'Invalid Checkout form result.';
 
     public function __construct(
-        private CheckoutError $error,
-        private CheckoutFormResultContext $context,
-        private ?CheckoutSubmissionInput $retryInput,
-        private int $expiresAt,
+        public CheckoutError $error,
+        public CheckoutFormResultContext $context,
+        public CheckoutRecoveryDecision $decision,
+        public AttemptToken $attemptToken,
+        public ?CheckoutSubmissionInput $retryInput,
+        public int $expiresAt,
     ) {}
-
-    public function error(): CheckoutError
-    {
-        return $this->error;
-    }
-
-    public function context(): CheckoutFormResultContext
-    {
-        return $this->context;
-    }
-
-    public function retryInput(): ?CheckoutSubmissionInput
-    {
-        return $this->retryInput;
-    }
-
-    public function expiresAt(): int
-    {
-        return $this->expiresAt;
-    }
 
     /** @return array<string, mixed> */
     public function toArray(): array
     {
-        return [
+        $data = [
             'error' => $this->error->toArray(),
             'context' => $this->context->toArray(),
-            'retryInput' => $this->retryInput?->toSessionData(),
+            'decision' => $this->decision->value,
             'expiresAt' => $this->expiresAt,
         ];
+
+        if ($this->retryInput !== null) {
+            $data['retryInput'] = $this->retryInput->toSessionData();
+        } else {
+            $data['attemptToken'] = $this->attemptToken->value();
+        }
+
+        return $data;
     }
 
     public static function fromArray(mixed $data): self
     {
         if (
             is_array($data) === false
-            || array_diff(array_keys($data), ['error', 'context', 'retryInput', 'expiresAt']) !== []
+            || array_diff(array_keys($data), ['error', 'context', 'decision', 'attemptToken', 'retryInput', 'expiresAt']) !== []
             || is_array($data['error'] ?? null) === false
+            || is_string($data['decision'] ?? null) === false
         ) {
             throw new InvalidArgumentException(self::INVALID_RESULT_MESSAGE);
         }
@@ -86,13 +77,19 @@ final readonly class CheckoutFormResult
         }
 
         try {
-            $retryInput = ($data['retryInput'] ?? null) === null
-                ? null
-                : CheckoutSubmissionInput::fromSessionData($data['retryInput']);
+            if (is_string($data['attemptToken'] ?? null)) {
+                $attemptToken = new AttemptToken($data['attemptToken']);
+                $retryInput = null;
+            } else {
+                $retryInput = CheckoutSubmissionInput::fromSessionData($data['retryInput'] ?? null);
+                $attemptToken = $retryInput->attemptToken();
+            }
 
             return new self(
                 error: new CheckoutError($code, $message, $retryable),
                 context: CheckoutFormResultContext::fromArray($data['context'] ?? null),
+                decision: CheckoutRecoveryDecision::from($data['decision']),
+                attemptToken: $attemptToken,
                 retryInput: $retryInput,
                 expiresAt: $expiresAt,
             );

@@ -36,8 +36,7 @@ final readonly class CheckoutHtmlResponse
                 // Constructing the store accesses Kirby's session, so defer it until an authorized form needs a redirect.
                 $reference = $this->runtimeFactory->checkoutFormResultStore()->save(
                     error: $httpFailure->error(),
-                    attempt: $checkoutRecovery->browserAttempt,
-                    retryInput: $checkoutRecovery->retryInput(),
+                    checkoutRecovery: $checkoutRecovery,
                     savedAt: $this->acceptedAt,
                 );
 

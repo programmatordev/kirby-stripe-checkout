@@ -31,7 +31,8 @@ Keep Kirby's content UUIDs enabled (the default). Cart and Direct Checkout use t
 | `submissionData()` | Form/JSON fields to retain together for this action |
 | `publishableKey()` | Embedded publishable key; `null` for hosted mode |
 | `error()` | Safe `CheckoutError` after a hosted form failure; otherwise `null` |
-| `toArray()` | `uiMode`, `source`, `actionUrl`, `submissionData`, embedded-only `publishableKey`, and an error only when present |
+| `canSubmit()` | Optional hint for hiding or disabling a blocked form. The server checks every submission independently. |
+| `toArray()` | `uiMode`, `source`, `actionUrl`, `submissionData`, embedded-only `publishableKey`, an error when present and `canSubmit: false` when blocked |
 
 JSON serialization returns the same data as `toArray()`.
 
@@ -41,7 +42,7 @@ For both Cart and Direct Checkout, the attempt token identifies the purchase. Re
 
 Two independently issued forms can create separate Orders and Sessions, even when both tabs show the same unchanged Cart. Each new purchase uses current prices. Starting another Checkout leaves an earlier open Session payable, so the customer could pay both. Once the plugin observes [completion of that Cart](#browser-returns), it rejects a stale form before creating another Order.
 
-After a hosted form failure that must reuse an existing attempt, Direct submission data additionally contains the exact normalized `items` and optional `shippingCountry` to render unchanged. If a store currency change blocks recovery, the form keeps the original action because the existing Session may still be payable. An initial validation failure still receives a fresh action.
+After a Hosted form failure, a matching Direct purchase can include the exact normalized `items` and optional `shippingCountry` to render unchanged. If a store currency change blocks recovery, the form keeps the original action because the existing Session may still be payable. Before acceptance, validation errors leave the original token and editable controls available for corrections.
 
 Use `$product->reference()` for every Direct item. The built-in resolver returns a Kirby Page UUID such as `page://abc123`. A custom resolver can return a stable identifier such as an ERP SKU and must accept that identifier on subsequent lookups. Page paths and other aliases still work for catalogue lookup and Cart additions, but submitting an alias to Direct Checkout returns `selection.invalid`.
 
@@ -51,7 +52,7 @@ For example, a shopper can go back from Stripe, change the quantity from two to 
 
 The plugin blocks the change if Checkout is complete, creation is unresolved, the Order is missing or the Session cannot be verified. Before the first selection is accepted, the shopper can still correct the form using its original token.
 
-**The original token still belongs to the original selection.** Repeating the changed selection with that old token can create another Order and payable Session, even if the previous response was lost. Avoid automatic resubmission. Use the submission data returned with a Hosted form error or an Embedded return when available.
+**The original token still belongs to the original selection.** Repeating the changed selection with that old token can create another Order and payable Session, even if the previous response was lost. Avoid automatic resubmission. Apply any updated submission fields from a JSON response before redirecting or mounting Checkout. Use the submission data returned with a Hosted form error or an Embedded return when available.
 
 The action URL targets the plugin's fixed, language-aware POST endpoint. Route registration itself opens no session and performs no Stripe operation.
 
@@ -243,26 +244,30 @@ const response = await fetch(checkoutBootstrap.actionUrl, {
 });
 const result = await response.json();
 
+Object.assign(checkoutBootstrap.submissionData, result.submissionData);
+
 if (result.ok && result.data.uiMode === "hosted") {
   window.location.assign(result.data.redirectUrl);
 }
 ```
 
-The example shows submission, not a complete storefront or error interface. When `ok` is false, display the safe `error.message` and handle `error.code` as described below. Embedded success supplies `data.clientSecret` for Stripe.js instead of a redirect URL. The bootstrap's publishable key is the browser key; never send the server key to the browser. An eligible embedded return uses this same submission contract to retrieve the existing Session's current client secret.
+Keep the updated submission for the next deliberate submit. Both success and error responses can include a top-level `submissionData` object containing only changed fields. For example, after a quantity change the server can return a new `attemptToken`. Merge it into the submitted data, or update the corresponding hidden input if you read the form on each submit. When the property is absent, keep the existing fields.
 
-Successful JSON responses contain only:
+When `ok` is false, display the safe `error.message`. You can optionally disable the button when `result.canSubmit === false`. Embedded success supplies `data.clientSecret` for Stripe.js instead of a redirect URL. The bootstrap's publishable key is the browser key. Never send the server key to the browser. An eligible Embedded return uses this same submission contract to retrieve the existing Session's current client secret.
+
+A successful Hosted response with an unchanged token looks like this.
 
 ```json
 {"ok":true,"data":{"uiMode":"hosted","redirectUrl":"https://checkout.stripe.com/..."}}
 ```
 
-or:
+An Embedded response can also include updated submission fields when the shopper changes a Direct selection.
 
 ```json
-{"ok":true,"data":{"uiMode":"embedded","clientSecret":"..."}}
+{"ok":true,"data":{"uiMode":"embedded","clientSecret":"..."},"submissionData":{"attemptToken":"..."}}
 ```
 
-A newly created Session returns `201`. A successful recovery returns `200` and uses the same Order. Presentation is available only to the initiating browser with matching actor, language, Cart and purchase context. Responses exclude Order identity and saved provider request data.
+A newly created Session returns `201`. A successful recovery returns `200` and uses the same Order. Presentation is available only to the initiating browser with matching actor, language, Cart and purchase context. An `attemptToken` contains the encoded Order UUID. Treat the token as opaque and submit it unchanged. Responses omit the saved Stripe request.
 
 Once the Order and its Stripe request are saved, an unchanged submission uses those saved facts even if the price, stock or product listing changes. Recovery skips product resolution, purchase hooks, Stripe Price lookups, shipping quotes and request customization. The plugin retrieves an open Session or retries eligible creation with the original request and idempotency key. Before an Order exists, a repeated submission still goes through purchase checks.
 
@@ -280,12 +285,12 @@ Failures contain `ok: false` and `error.code`, translated `error.message` and in
 | `422` | Product, shipping, order number or customized Session request configuration needs attention. |
 | `503` | Missing Stripe secret key, invalid Settings, unavailable storage or a temporary product/Session dependency. |
 | `502` | Definitive Stripe rejection or unverifiable Session facts. |
-| `202` | Session creation is uncertain. Check `error.retryable` before offering a retry. |
+| `202` | Session creation is uncertain. Display the error, apply any updated submission fields and wait for the shopper to act. |
 | `500` | Unexpected local failure. Contact the store before trying again. |
 
 If the first submission returns `shipping.country_required` or `shipping.unavailable`, let the shopper correct the destination. Direct Checkout can submit the corrected country with the same attempt token. For Cart Checkout, update the Cart's shipping country and use the new revision and submission data.
 
-An uncertain JSON mutation receives `checkout.session_uncertain`. Offer an explicit retry of the **same** original submission only when `error.retryable` is true. If the server issued a new token for changed Direct selections, the JSON client still has the old token, so the error reports `retryable: false`. Hosted forms receive the error through `CheckoutBootstrap::error()` and retain the exact submission data needed for recovery. A retry uses the saved request and idempotency key without extending the deadline. `checkout.attempt_retry_expired` retains the unresolved Order and requires store guidance.
+An uncertain JSON mutation receives `checkout.session_uncertain`. When the server accepted a changed Direct selection, the returned `submissionData` identifies that purchase even if creation timed out. Hosted forms receive the error through `CheckoutBootstrap::error()`. A permitted retry uses the saved request and idempotency key without extending the deadline. `checkout.attempt_retry_expired` retains the unresolved Order and requires store guidance.
 
 If the Stripe secret key is missing at submission, Checkout returns `503` without issuing a new attempt or redirecting the Hosted form. After restoring the key, resubmit the original form to check the existing purchase.
 
@@ -309,7 +314,7 @@ Switching language allows a new bootstrap and independent Checkout in that langu
 
 The initiating URL comes from the current same-site GET request, with internal result parameters and the fragment removed. Other methods or an unsuitable URL use the localized site URL. Request-body and Referer destinations are not used.
 
-Hosted form failures use a random opaque reference in the redirect URL to retrieve bounded native-session state. Results from separate tabs cannot replace one another. The reference has no authority outside its browser session and exposes no Order identity, provider response, credentials, Checkout URL or client secret. Refreshing the initiating page performs no Stripe call.
+Hosted form failures use an opaque reference in the redirect URL to retrieve bounded native-session state. Repeated failures for one attempt update its result. Independently issued forms keep separate results. The reference has no authority outside its browser session and exposes no Order identity, provider response, credentials, Checkout URL or client secret. Refreshing the initiating page performs no Stripe call.
 
 Native state retains at most 100 actions per browser. Issuing another action retires the oldest unused form when needed; accepted purchases are preserved. If all retained actions have been accepted, issuance throws `CheckoutInputException` with `CheckoutErrorCode::ATTEMPT_LIMIT_REACHED`.
 
@@ -317,6 +322,6 @@ Unused actions expire after 24 hours. First purchase binding retains its browser
 
 The native attempt state contains browser context and the resolved purchase fingerprint, with token hashes for lookup. At first binding, Direct Checkout also records a fingerprint of the customer's choices independent of prices and catalogue details. Cart uses its ID and revision. Only Embedded actions retain the normalized submission on the attempt, including the opaque token needed to resume the Session.
 
-Hosted Checkout keeps normalized retry fields only in the form result when an existing action must be submitted unchanged. A conflicting Direct form can restore those fields only from a result for that exact attempt. If the original JSON request left creation uncertain and no matching form result exists, a changed Direct form receives HTTP `409` without a redirect. Neither store contains a raw request, provider response, credentials, hosted checkout URL or client secret.
+Hosted Checkout saves the recovery decision and token with the form error. If Stripe is temporarily unavailable while checking a changed Direct selection, the form keeps its token and leaves the selection editable. A blocked Direct change keeps the original token and any accepted selection already saved for that attempt. If the attempt has no saved selection, the form receives the error without another attempt's fields. Neither store contains a raw request, provider response, credentials, Hosted Checkout URL or client secret.
 
 **Bootstrap data is private request data.** Do not put it into shared/static HTML, cached fragments, analytics, logs or long-lived JavaScript bundles. Configure pages that render a bootstrap to bypass shared caching; the PHP API cannot add response headers on behalf of a project template.

@@ -13,11 +13,11 @@ use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use Throwable;
 
 /** @internal What the shopper can do after an authorized Checkout submission fails. */
-enum CheckoutRecoveryDecision
+enum CheckoutRecoveryDecision: string
 {
-    case Fresh;
-    case Reuse;
-    case Stop;
+    case Fresh = 'fresh';
+    case Reuse = 'reuse';
+    case Stop = 'stop';
 
     public static function afterValidationFailure(BrowserAttempt $browserAttempt, ?SavedPurchase $savedPurchase): self
     {

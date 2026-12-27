@@ -27,6 +27,7 @@ final readonly class CheckoutBootstrap implements JsonSerializable
         private ?string $publishableKey,
         private ?CheckoutError $error = null,
         private ?CheckoutSubmissionInput $submissionInput = null,
+        private bool $canSubmit = true,
     ) {}
 
     public function uiMode(): UiMode
@@ -89,6 +90,12 @@ final readonly class CheckoutBootstrap implements JsonSerializable
         return $this->error;
     }
 
+    /** Optional presentation hint. The endpoint always checks the submitted attempt. */
+    public function canSubmit(): bool
+    {
+        return $this->canSubmit;
+    }
+
     /** @return array<string, mixed> */
     public function toArray(): array
     {
@@ -105,6 +112,10 @@ final readonly class CheckoutBootstrap implements JsonSerializable
 
         if ($this->error !== null) {
             $data['error'] = $this->error->toArray();
+        }
+
+        if ($this->canSubmit === false) {
+            $data['canSubmit'] = false;
         }
 
         return $data;

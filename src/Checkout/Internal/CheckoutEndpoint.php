@@ -72,7 +72,11 @@ final class CheckoutEndpoint
                 now: $acceptedAt,
             );
 
-            return $checkoutResponse->success($checkoutSessionPresentation);
+            if ($checkoutResponse instanceof CheckoutHtmlResponse) {
+                return $checkoutResponse->success($checkoutSessionPresentation);
+            }
+
+            return $checkoutResponse->success($checkoutSessionPresentation, $checkoutSubmission->attempt(), $checkoutSubmissionInput);
         } catch (Throwable $failure) {
             $httpFailure = $checkoutFailureMapper->map($failure);
 

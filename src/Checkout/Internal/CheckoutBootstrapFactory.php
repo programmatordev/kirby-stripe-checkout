@@ -66,29 +66,28 @@ final class CheckoutBootstrapFactory
         $reference = $requestUrl?->query()->get(CheckoutUrlValidator::FORM_RESULT_QUERY_KEY);
         $formResult = is_string($reference) ? $this->formResultStore->find($reference, $now) : null;
         $error = null;
+        $canSubmit = true;
         $checkoutSubmissionInput = null;
         $browserAttempt = null;
 
         // A matching result may show its error even when its exact retry is no longer valid.
         // In that case the page receives a fresh action instead of reviving stale authority.
-        if ($formResult !== null && $formResult->context()->matches($browserAttemptContext, $initiatingUrl)) {
-            $error = $formResult->error();
-            $checkoutSubmissionInput = $formResult->retryInput();
+        if ($formResult !== null && $formResult->context->matches($browserAttemptContext, $initiatingUrl)) {
+            $error = $formResult->error;
 
-            if ($checkoutSubmissionInput !== null) {
-                if ($checkoutSubmissionInput->checkoutSource() !== $checkoutSource) {
-                    $checkoutSubmissionInput = null;
-                } else {
-                    try {
-                        $browserAttempt = $this->browserAttemptStore->loadByToken(
-                            attemptToken: $checkoutSubmissionInput->attemptToken(),
-                            browserAttemptContext: $browserAttemptContext,
-                            checkedAt: $now,
-                        );
-                    } catch (CheckoutInputException) {
-                        $checkoutSubmissionInput = null;
-                    }
+            try {
+                $browserAttempt = $this->browserAttemptStore->loadByToken(
+                    attemptToken: $formResult->attemptToken,
+                    browserAttemptContext: $browserAttemptContext,
+                    checkedAt: $now,
+                );
+                $canSubmit = $formResult->decision !== CheckoutRecoveryDecision::Stop;
+
+                if ($formResult->retryInput?->checkoutSource() === $checkoutSource) {
+                    $checkoutSubmissionInput = $formResult->retryInput;
                 }
+            } catch (CheckoutInputException) {
+                // The Cart may have changed since the redirect.
             }
         }
 
@@ -118,6 +117,7 @@ final class CheckoutBootstrapFactory
             publishableKey: $uiMode === UiMode::Embedded ? $this->configuration->stripe()->publishableKey() : null,
             error: $error,
             submissionInput: $checkoutSubmissionInput,
+            canSubmit: $canSubmit,
         );
     }
 

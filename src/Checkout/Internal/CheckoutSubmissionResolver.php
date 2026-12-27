@@ -141,10 +141,25 @@ final readonly class CheckoutSubmissionResolver
             $decision = CheckoutRecoveryDecision::afterFailure($checkoutSubmission, $failure, $error);
         }
 
+        $submittedInput = $checkoutSubmissionAuthorization->input();
+
+        // Keep the token for corrections. A Direct edit only gets its own attempt once accepted.
+        if (
+            $decision === CheckoutRecoveryDecision::Fresh
+            && $browserAttempt->boundAt() !== null
+            && $browserAttempt->conflictsWithDirectInput($submittedInput) === false
+        ) {
+            $browserAttempt = $this->browserAttemptStore->issue(
+                context: $browserAttempt->context(),
+                initiatingUrl: $browserAttempt->initiatingUrl(),
+                issuedAt: $acceptedAt,
+            );
+        }
+
         return new CheckoutRecovery(
             browserAttempt: $browserAttempt,
             decision: $decision,
-            submittedInput: $checkoutSubmissionAuthorization->input(),
+            submittedInput: $submittedInput,
         );
     }
 }
