@@ -30,6 +30,11 @@ final readonly class CheckoutSubmissionAuthorization
         return $this->browserAttempt;
     }
 
+    public function changesDirectSelection(): bool
+    {
+        return $this->browserAttempt->conflictsWithDirectInput($this->checkoutSubmissionInput);
+    }
+
     public function cart(): ?CartSnapshot
     {
         return $this->cartSnapshot;

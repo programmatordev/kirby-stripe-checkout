@@ -12,7 +12,6 @@ final readonly class CheckoutHttpFailure
     public function __construct(
         private CheckoutError $error,
         private int $httpStatus,
-        private bool $requiresExistingAction,
     ) {}
 
     public function error(): CheckoutError
@@ -23,10 +22,5 @@ final readonly class CheckoutHttpFailure
     public function httpStatus(): int
     {
         return $this->httpStatus;
-    }
-
-    public function requiresExistingAction(): bool
-    {
-        return $this->requiresExistingAction;
     }
 }

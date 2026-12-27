@@ -96,17 +96,6 @@ final readonly class CheckoutFailureMapper
             ? $failure->isRetryable()
             : in_array($code, [ProductErrorCode::RESOLUTION_UNAVAILABLE, PersistenceErrorCode::ORDER_UNAVAILABLE], true);
 
-        // Even a non-retryable conflict can leave the original Stripe Session payable.
-        // Keep the accepted form input so the browser cannot accidentally start a second purchase.
-        $requiresExistingAction = in_array($code, [
-            CheckoutErrorCode::ATTEMPT_CONFLICT,
-            CheckoutErrorCode::SESSION_UNCERTAIN,
-            CheckoutErrorCode::SESSION_UNAVAILABLE,
-            CheckoutErrorCode::SESSION_ATTACHMENT_FAILED,
-            PersistenceErrorCode::ORDER_UNAVAILABLE,
-            InternalErrorCode::ERROR,
-        ], true);
-
         return new CheckoutHttpFailure(
             error: new CheckoutError(
                 code: $code,
@@ -114,7 +103,6 @@ final readonly class CheckoutFailureMapper
                 retryable: $httpStatus !== self::HTTP_INTERNAL_SERVER_ERROR && $retryable,
             ),
             httpStatus: $httpStatus,
-            requiresExistingAction: $requiresExistingAction,
         );
     }
 

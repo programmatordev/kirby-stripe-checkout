@@ -104,18 +104,22 @@ final class CheckoutEndpoint
                             browserAttemptContext: $browserAttempt->context(),
                             checkedAt: $acceptedAt,
                         );
-                        $keepAttempt = $browserAttempt->boundAt() !== null;
-                    } elseif ($checkoutSubmission === null && $browserAttempt->conflictsWithDirectInput($checkoutSubmissionInput) === false) {
-                        // A matching request may still be saving the Order when this submission fails validation.
-                        $keepAttempt = true;
-                    } else {
-                        $keepAttempt = $httpFailure->requiresExistingAction();
                     }
 
+                    $checkoutRecoveryDecision = CheckoutRecoveryDecision::afterFailure(
+                        checkoutSubmissionAuthorization: $checkoutSubmissionAuthorization,
+                        browserAttempt: $browserAttempt,
+                        submissionResolved: $checkoutSubmission !== null,
+                        failure: $failure,
+                    );
+
+                    // Dropping the input issues a fresh token on redirect. Stop must preserve the original binding too.
                     $reference = $runtimeFactory->checkoutFormResultStore()->save(
                         error: $httpFailure->error(),
                         attempt: $browserAttempt,
-                        retryInput: $keepAttempt ? $checkoutSubmissionInput->withAttemptToken($browserAttempt->token()) : null,
+                        retryInput: $checkoutRecoveryDecision === CheckoutRecoveryDecision::Fresh
+                            ? null
+                            : $checkoutSubmissionInput->withAttemptToken($browserAttempt->token()),
                         savedAt: $acceptedAt,
                     );
                     $location = (new CheckoutUrlBuilder($this->kirby))->formResultUrl($browserAttempt->initiatingUrl(), $reference);

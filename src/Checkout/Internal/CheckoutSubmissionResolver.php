@@ -72,7 +72,7 @@ final readonly class CheckoutSubmissionResolver
 
             // Browser Back can restore a Direct form whose token already belongs to a different selection.
             // If another request binds the token after authorization, bindAttempt() must reject different choices.
-            if ($browserAttempt->conflictsWithDirectInput($checkoutSubmissionInput)) {
+            if ($checkoutSubmissionAuthorization->changesDirectSelection()) {
                 return match ($orderData['checkoutStatus'] ?? null) {
                     CheckoutStatus::Open->value,
                     CheckoutStatus::Expired->value,

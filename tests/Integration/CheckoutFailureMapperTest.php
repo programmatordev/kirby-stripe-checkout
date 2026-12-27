@@ -17,7 +17,6 @@ final class CheckoutFailureMapperTest extends KirbyTestCase
         string $errorCode,
         bool $retryable,
         int $httpStatus,
-        bool $requiresExistingAction,
     ): void {
         $failure = (new CheckoutFailureMapper($this->kirby))->map(new CheckoutSessionException(
             errorCode: $errorCode,
@@ -27,16 +26,15 @@ final class CheckoutFailureMapperTest extends KirbyTestCase
         $this->assertSame($errorCode, $failure->error()->code());
         $this->assertSame($retryable, $failure->error()->retryable());
         $this->assertSame($httpStatus, $failure->httpStatus());
-        $this->assertSame($requiresExistingAction, $failure->requiresExistingAction());
     }
 
-    /** @return iterable<string, array{string, bool, int, bool}> */
+    /** @return iterable<string, array{string, bool, int}> */
     public static function sessionFailures(): iterable
     {
-        yield 'rejected' => [CheckoutErrorCode::SESSION_REJECTED, false, 502, false];
-        yield 'unavailable without retry' => [CheckoutErrorCode::SESSION_UNAVAILABLE, false, 503, true];
-        yield 'unavailable with retry' => [CheckoutErrorCode::SESSION_UNAVAILABLE, true, 503, true];
-        yield 'uncertain without retry' => [CheckoutErrorCode::SESSION_UNCERTAIN, false, 202, true];
-        yield 'uncertain with retry' => [CheckoutErrorCode::SESSION_UNCERTAIN, true, 202, true];
+        yield 'rejected' => [CheckoutErrorCode::SESSION_REJECTED, false, 502];
+        yield 'unavailable without retry' => [CheckoutErrorCode::SESSION_UNAVAILABLE, false, 503];
+        yield 'unavailable with retry' => [CheckoutErrorCode::SESSION_UNAVAILABLE, true, 503];
+        yield 'uncertain without retry' => [CheckoutErrorCode::SESSION_UNCERTAIN, false, 202];
+        yield 'uncertain with retry' => [CheckoutErrorCode::SESSION_UNCERTAIN, true, 202];
     }
 }

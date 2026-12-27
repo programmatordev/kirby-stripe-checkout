@@ -1171,19 +1171,32 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(CheckoutStatus::Open->value, $this->orderData($secondBody)['checkoutStatus']);
     }
 
-    public function testHostedFormUnavailablePresentationKeepsTheExistingAction(): void
+    #[DataProvider('unavailableSessionReads')]
+    public function testHostedFormUnavailablePresentationKeepsTheExistingAction(?int $providerStatus, bool $retryable): void
     {
         $body = $this->submission();
         $this->assertSame(303, $this->sendForm($body)->code());
-        $this->readUnavailable = true;
+
+        $this->providerStatus = $providerStatus;
+        $this->readUnavailable = $providerStatus === null;
+
         $response = $this->sendForm($body);
         $this->assertSame(303, $response->code());
         $location = $response->headers()['Location'];
         $this->assertIsString($location);
-        $bootstrap = $this->checkoutAt($location);
-        $this->assertSame('checkout.session_unavailable', $bootstrap->error()?->code());
-        $this->assertSame($body['attemptToken'], $bootstrap->submissionData()['attemptToken']);
+        $checkoutBootstrap = $this->checkoutAt($location);
+        $this->assertSame('checkout.session_unavailable', $checkoutBootstrap->error()?->code());
+        $this->assertSame($retryable, $checkoutBootstrap->error()->retryable());
+        $this->assertSame($body['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
         $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
+    }
+
+    /** @return iterable<string, array{?int, bool}> */
+    public static function unavailableSessionReads(): iterable
+    {
+        yield 'connection interrupted' => [null, true];
+        // The fake client's 500 response includes Stripe-Should-Retry: false.
+        yield 'provider declined a retry' => [500, false];
     }
 
     public function testHostedFormResultsRemainIndependentAcrossTabs(): void
