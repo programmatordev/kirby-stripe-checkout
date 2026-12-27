@@ -21,6 +21,8 @@ final class CheckoutErrorCode
 
     public const CART_DISABLED = 'checkout.cart_disabled';
 
+    public const PREPARATION_FAILED = 'checkout.preparation_failed';
+
     public const SESSION_ATTACHMENT_FAILED = 'checkout.session_attachment_failed';
 
     public const SESSION_INCOMPATIBLE = 'checkout.session_incompatible';

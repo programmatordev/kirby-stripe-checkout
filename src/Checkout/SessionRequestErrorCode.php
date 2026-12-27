@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout;
 
-/** Stable session request error codes for exceptions and boundary mappings. */
+/** PHP exceptions retain these details while Hosted forms and JSON expose checkout.preparation_failed. */
 final class SessionRequestErrorCode
 {
     public const FILTER_FAILED = 'session_request.filter_failed';

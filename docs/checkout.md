@@ -299,11 +299,15 @@ Failures contain `ok: false` and `error.code`, translated `error.message` and in
 | `405` / `406` | Unsupported method or requested response representation. |
 | `415` | Unsupported request media type. Send JSON with `application/json`. |
 | `409` | Stale or closed action, changed purchase/configuration, unavailable product, shipping input that needs review, or expired uncertain retry. |
-| `422` | Product, shipping, order number or customized Session request configuration needs attention. |
+| `422` | `checkout.preparation_failed` — the store couldn’t prepare the order. |
 | `503` | Missing Stripe secret key, invalid Settings, unavailable storage or a temporary product/Session dependency. |
 | `502` | Definitive Stripe rejection or unverifiable Session facts. |
 | `202` | Session creation is uncertain. Display the error, apply any updated submission fields and wait for the shopper to act. |
 | `500` | Unexpected local failure. Contact the store before trying again. |
+
+Hosted forms and JSON use `checkout.preparation_failed` when the store supplies an invalid price, fails to build a shipping quote or order number, or cannot customize the Session request. You can [override the message](translations.md) with the same key. PHP exceptions retain their specific error codes and, where available, the affected parameter path.
+
+For example, if the `purchase.price` hook returns a string such as `'8.00'`, JSON reports `422 checkout.preparation_failed`. If a price lookup throws an unexpected exception, JSON reports `503 product.resolution_unavailable` and the shopper can retry.
 
 If the first submission returns `shipping.country_required` or `shipping.unavailable`, let the shopper correct the destination. Direct Checkout can submit the corrected country with the same attempt token. For Cart Checkout, update the Cart's shipping country and use the new revision and submission data.
 

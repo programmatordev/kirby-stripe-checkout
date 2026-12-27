@@ -1131,7 +1131,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         // Order numbering runs after the second token is bound and before its Order is saved.
         $orderNumber = '';
-        $this->assertError($this->sendForm($secondBody, 'application/json'), 422, 'order.number_invalid', false);
+        $this->assertError($this->sendForm($secondBody, 'application/json'), 422, 'checkout.preparation_failed', false);
         $orderNumber = 'ORD-SECOND';
 
         $this->completeCheckout($firstBody);
@@ -1316,13 +1316,19 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
     public function testHostedOrderNumberFailureAllowsAFreshAttemptBeforePersistence(): void
     {
-        $this->restart(options: ['orders' => ['numberFormatter' => static fn(): string => '']]);
+        $this->restart(options: [
+            'orders' => ['numberFormatter' => static fn(): string => ''],
+            'translations' => ['en' => ['checkout.preparation_failed' => 'We couldn’t prepare your tickets.']],
+        ]);
         $body = $this->submission();
         $location = $this->sendForm($body)->headers()['Location'];
         $this->assertIsString($location);
         $checkout = $this->checkoutAt($location);
 
-        $this->assertSame('order.number_invalid', $checkout->error()?->code());
+        $checkoutError = $checkout->error();
+        $this->assertNotNull($checkoutError);
+        $this->assertSame('checkout.preparation_failed', $checkoutError->code());
+        $this->assertSame('We couldn’t prepare your tickets.', $checkoutError->message());
         $this->assertNotSame($body['attemptToken'], $checkout->submissionData()['attemptToken']);
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
         $this->assertCount(0, $this->requests);
@@ -2033,6 +2039,19 @@ final class CheckoutRoutesTest extends KirbyTestCase
         unset($updated['csrf']);
         $this->assertSame(201, $this->send($updated)->code());
         $this->assertSame(['allowed_countries' => ['PT']], $this->requests[0]['parameters']['shipping_address_collection']);
+    }
+
+    public function testShippingResolverFailureIsReportedAsACheckoutPreparationFailure(): void
+    {
+        $this->restart(options: ['shipping' => [
+            'resolver' => static fn(): never => throw new RuntimeException('private shipping details'),
+        ]]);
+        $body = $this->submission();
+        $body['items'] = [['reference' => 'physical']];
+        $body['shippingCountry'] = 'PT';
+
+        $this->assertError($this->send($body), 422, 'checkout.preparation_failed', false);
+        $this->assertCount(0, $this->requests);
     }
 
     public function testCustomUnavailableShippingReasonRemainsASafeReviewConflict(): void
@@ -2973,7 +2992,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
             return ++$numberCalls === 1 ? '' : $pageUuid;
         }]]);
         $body = $this->submission($checkoutSource);
-        $this->assertError($this->send($body), 422, 'order.number_invalid', false);
+        $this->assertError($this->send($body), 422, 'checkout.preparation_failed', false);
         $this->assertIsString($body['attemptToken']);
         $pageUuid = OrderData::pageUuid((new AttemptToken($body['attemptToken']))->orderUuid());
 
@@ -3168,7 +3187,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     /** @return iterable<string, array{mixed, int, string}> */
     public static function invalidPurchasePrices(): iterable
     {
-        yield 'invalid value' => ['8.00', 422, 'product.invalid'];
+        yield 'invalid value' => ['8.00', 422, 'checkout.preparation_failed'];
         yield 'changed source' => [new StripePriceReference('other'), 409, 'product.price_source_mismatch'];
     }
 
@@ -3184,7 +3203,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
             return $parameters;
         }]]);
         $response = $this->send($body);
-        $this->assertError($response, 422, 'session_request.filter_failed', false);
+        $this->assertError($response, 422, 'checkout.preparation_failed', false);
         $this->assertCount(0, $this->requests);
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
 
@@ -3220,7 +3239,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->restart(options: ['products' => ['resolver' => static function (): never {
             throw new InvalidProductException('private callback code');
         }]]);
-        $this->assertError($this->send($this->submission()), 422, 'product.invalid', false);
+        $this->assertError($this->send($this->submission()), 422, 'checkout.preparation_failed', false);
     }
 
     #[DataProvider('orderNumberFormatterFailures')]
@@ -3234,10 +3253,10 @@ final class CheckoutRoutesTest extends KirbyTestCase
             return '';
         }]]);
         $response = $this->send($this->submission());
-        $this->assertError($response, 422, 'order.number_invalid', false);
+        $this->assertError($response, 422, 'checkout.preparation_failed', false);
         $error = $this->body($response)['error'];
         $this->assertIsArray($error);
-        $this->assertSame('The order number configuration needs attention. Contact the store.', $error['message']);
+        $this->assertSame('We couldn’t prepare your order.', $error['message']);
         $this->assertCount(0, $this->requests);
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
     }

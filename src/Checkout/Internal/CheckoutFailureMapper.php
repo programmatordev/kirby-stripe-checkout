@@ -12,7 +12,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutSessionException;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\InvalidSessionRequestException;
 use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
-use ProgrammatorDev\StripeCheckout\Checkout\SessionRequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Exception\InternalErrorCode;
@@ -67,11 +66,11 @@ final readonly class CheckoutFailureMapper
             $failure instanceof ConfigurationException => $failure->errorCode() === ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH
                 ? ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH : ConfigurationErrorCode::NOT_READY,
             $failure instanceof ProductException => $this->productErrorCode($failure),
-            $failure instanceof ShippingException => ShippingErrorCode::INVALID,
-            $failure instanceof InvalidSessionRequestException => $failure->errorCode(),
-            $failure instanceof MoneyException => ProductErrorCode::INVALID,
+            $failure instanceof OrderDataException && $failure->errorCode() === OrderErrorCode::NUMBER_INVALID,
+            $failure instanceof ShippingException,
+            $failure instanceof InvalidSessionRequestException,
+            $failure instanceof MoneyException => CheckoutErrorCode::PREPARATION_FAILED,
             $failure instanceof OrderStorageException || $failure instanceof OrderQueryException => PersistenceErrorCode::ORDER_UNAVAILABLE,
-            $failure instanceof OrderDataException && $failure->errorCode() === OrderErrorCode::NUMBER_INVALID => OrderErrorCode::NUMBER_INVALID,
             default => InternalErrorCode::ERROR,
         };
         $httpStatus = match ($code) {
@@ -86,10 +85,7 @@ final readonly class CheckoutFailureMapper
             ProductErrorCode::UNAVAILABLE, ProductErrorCode::PRICE_SOURCE_MISMATCH,
             ShippingErrorCode::COUNTRY_REQUIRED, ShippingErrorCode::COUNTRY_INVALID, ShippingErrorCode::UNAVAILABLE,
             ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH => self::HTTP_CONFLICT,
-            ProductErrorCode::INVALID, ShippingErrorCode::INVALID, OrderErrorCode::NUMBER_INVALID,
-            SessionRequestErrorCode::FILTER_FAILED, SessionRequestErrorCode::FILTER_INVALID,
-            SessionRequestErrorCode::INVARIANT_VIOLATION, SessionRequestErrorCode::PARAMETER_INVALID,
-            SessionRequestErrorCode::PARAMETER_PROTECTED => self::HTTP_UNPROCESSABLE_ENTITY,
+            CheckoutErrorCode::PREPARATION_FAILED => self::HTTP_UNPROCESSABLE_ENTITY,
             ConfigurationErrorCode::NOT_READY, PersistenceErrorCode::ORDER_UNAVAILABLE,
             ProductErrorCode::RESOLUTION_UNAVAILABLE, CheckoutErrorCode::SESSION_UNAVAILABLE,
             CheckoutErrorCode::SESSION_ATTACHMENT_FAILED => self::HTTP_SERVICE_UNAVAILABLE,
@@ -142,7 +138,7 @@ final readonly class CheckoutFailureMapper
             ProductErrorCode::STRIPE_PRICE_UNAVAILABLE, ProductErrorCode::RESOLVER_FAILED, ProductErrorCode::PURCHASE_HOOK_FAILED,
             TaxErrorCode::CATALOGUE_UNAVAILABLE => ProductErrorCode::RESOLUTION_UNAVAILABLE,
             ProductErrorCode::PRICE_SOURCE_MISMATCH => ProductErrorCode::PRICE_SOURCE_MISMATCH,
-            default => ProductErrorCode::INVALID,
+            default => CheckoutErrorCode::PREPARATION_FAILED,
         };
     }
 
