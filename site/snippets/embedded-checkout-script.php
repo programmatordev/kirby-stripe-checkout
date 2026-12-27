@@ -7,74 +7,43 @@
             return;
         }
 
-        const checkoutError = checkoutForm.querySelector('[data-checkout-error]');
-        const checkoutFieldset = checkoutForm.querySelector('fieldset');
-
-        const showError = error => {
-            showCheckoutError(checkoutForm, error);
-            checkoutMount.hidden = true;
-            checkoutMount.removeAttribute('aria-busy');
-            // A failed automatic resume must reveal the form because reloading loses the one-time result.
-            checkoutFieldset.disabled = false;
-            checkoutFieldset.hidden = false;
-            checkoutForm.removeAttribute('aria-busy');
-        };
-
-        const fetchClientSecret = async () => {
-            let responsePayload;
-
-            try {
-                responsePayload = await submitCheckoutForm(checkoutForm);
-            } catch (error) {
-                showError();
-
-                throw error;
-            }
-
-            if (
-                responsePayload.ok === true
-                && responsePayload.data?.uiMode === 'embedded'
-                && typeof responsePayload.data.clientSecret === 'string'
-            ) {
-                return responsePayload.data.clientSecret;
-            }
-
-            showError(responsePayload.error);
-            throw new Error('Embedded Checkout could not be initialized.');
-        };
-
         const initialize = async event => {
             event.preventDefault();
 
-            if (checkoutFieldset.disabled) {
+            const checkout = await submitCheckoutForm(checkoutForm);
+
+            if (!checkout) {
+                return;
+            }
+
+            if (checkout.uiMode !== 'embedded' || typeof checkout.clientSecret !== 'string') {
+                showCheckoutError(checkoutForm);
                 return;
             }
 
             checkoutMount.setAttribute('aria-busy', 'true');
 
             try {
-                // Resolve plugin validation before Stripe creates any embedded visual state.
-                const clientSecret = await fetchClientSecret();
                 const stripe = Stripe(checkoutForm.dataset.publishableKey);
-                const checkout = await stripe.createEmbeddedCheckoutPage({
-                    fetchClientSecret: async () => clientSecret,
+                const embeddedCheckout = await stripe.createEmbeddedCheckoutPage({
+                    fetchClientSecret: async () => checkout.clientSecret,
                 });
 
                 checkoutMount.hidden = false;
-                checkout.mount('#embedded-checkout');
-                checkoutFieldset.hidden = true;
-                checkoutMount.removeAttribute('aria-busy');
+                embeddedCheckout.mount('#embedded-checkout');
+                checkoutForm.hidden = true;
                 checkoutForm.removeAttribute('aria-busy');
             } catch {
-                if (checkoutError.hidden) {
-                    showError({ message: 'Embedded Checkout is unavailable. Try again on this page.' });
-                }
+                checkoutMount.hidden = true;
+                showCheckoutError(checkoutForm, 'Embedded Checkout is unavailable. Try again on this page.');
+            } finally {
+                checkoutMount.removeAttribute('aria-busy');
             }
         };
 
         // Keep the form disabled until the listener can request JSON. A native POST would receive HTTP 406.
         checkoutForm.addEventListener('submit', initialize);
-        checkoutFieldset.disabled = false;
+        checkoutForm.querySelector('fieldset').disabled = false;
 
         if (checkoutForm.hasAttribute('data-embedded-checkout-resume')) {
             checkoutForm.requestSubmit();

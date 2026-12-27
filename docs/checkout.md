@@ -91,9 +91,11 @@ $checkout = $site->stripeCheckout()->checkout();
         'checkoutBootstrap' => $checkout,
     ]) ?>
 
-    <button type="submit">Checkout</button>
+    <button type="submit" <?= $checkout->canSubmit() ? '' : 'disabled' ?>>Checkout</button>
 </form>
 ```
+
+Disabling a blocked form is optional. Keep the error visible and the Cart controls available. When the shopper edits the Cart, render Checkout with the new Cart revision and its own submission data.
 
 The snippet is a convenience, not a checkout dependency. A project can render the Cart fields itself:
 
@@ -284,7 +286,9 @@ if (result.ok && result.data.uiMode === "hosted") {
 
 Keep the updated submission for the next deliberate submit. Both success and error responses can include a top-level `submissionData` object containing only changed fields. For example, after a quantity change the server can return a new `attemptToken`. Merge it into the submitted data, or update the corresponding hidden input if you read the form on each submit. When the property is absent, keep the existing fields.
 
-When `ok` is false, display the safe `error.message`. You can optionally disable the button when `result.canSubmit === false`. Embedded success supplies `data.clientSecret` for Stripe.js instead of a redirect URL. The bootstrap's publishable key is the browser key. Never send the server key to the browser. An eligible Embedded return uses this same submission contract to retrieve the existing Session's current client secret.
+When `ok` is false, display the safe `error.message`. You can disable the submitted form when `result.canSubmit === false`. A validation error can have `retryable: false` and still allow the shopper to correct the input. If no response arrives, keep the current fields and avoid automatic resubmission.
+
+Embedded success supplies `data.clientSecret` for Stripe.js instead of a redirect URL. The bootstrap's publishable key is the browser key. Never send the server key to the browser. An eligible Embedded return uses this same submission contract to retrieve the existing Session's current client secret.
 
 A successful Hosted response with an unchanged token looks like this.
 

@@ -58,14 +58,14 @@
 
             if (embedded) {
                 const freshFields = page?.querySelector('[data-embedded-checkout="cart"] fieldset');
-                checkoutFieldset.hidden = !freshFields;
-
                 if (freshFields) {
-                    // The Embedded submit listener keeps a reference to this fieldset.
                     checkoutFieldset.replaceChildren(...freshFields.childNodes);
+                    checkoutFieldset.hidden = false;
+                    checkoutFieldset.disabled = false;
                     checkoutFieldset.form.querySelector('[data-checkout-error]').hidden = true;
                 } else {
-                    showCheckoutError(checkoutFieldset.form, { message: 'Your cart changed. Review the cart to continue.' });
+                    showCheckoutError(checkoutFieldset.form, 'Your cart changed. Review the cart to continue.', false);
+                    checkoutFieldset.hidden = true;
                 }
             }
 
@@ -77,14 +77,17 @@
 
             // The page URL can still carry a result from a previous checkout submission.
             const checkoutError = pageCart.querySelector('[data-checkout-error]');
-            if (checkoutError) checkoutError.hidden = true;
+            if (checkoutError && !pageCart.querySelector('[data-hosted-checkout] fieldset:disabled')) {
+                checkoutError.hidden = true;
+            }
 
             return pageCart;
         };
 
         const request = async (form = null, submitter = null) => {
+            // A blocked form can receive a new Cart revision. Leave a mounted Checkout alone.
             const checkoutForm = sidebar.querySelector('[data-hosted-checkout]')
-                ?? document.querySelector('[data-embedded-checkout="cart"]');
+                ?? document.querySelector('[data-embedded-checkout="cart"]:not([hidden])');
             if (busy || checkoutForm?.getAttribute('aria-busy') === 'true') return;
 
             const previous = cartView();
@@ -96,13 +99,12 @@
             const active = document.activeElement;
             const restoreCartFocus = previous.contains(active);
             const action = form?.action;
-            const checkoutFieldset = checkoutForm?.querySelector('fieldset:enabled');
-            // Lock all controls while pending, preserving already-unavailable variants.
-            const fieldsets = [...document.querySelectorAll('[data-cart-method] fieldset')];
-            if (checkoutFieldset) fieldsets.push(checkoutFieldset);
-            const disabled = fieldsets.map(fieldset => fieldset.disabled);
+            const checkoutFieldset = checkoutForm?.querySelector('fieldset');
+            const enabledFieldsets = [...document.querySelectorAll('[data-cart-method] fieldset:enabled')];
+            if (checkoutFieldset?.disabled === false) enabledFieldsets.push(checkoutFieldset);
+
             busy = true;
-            fieldsets.forEach(fieldset => { fieldset.disabled = true; });
+            enabledFieldsets.forEach(fieldset => { fieldset.disabled = true; });
             refresh.disabled = true;
             sidebar.setAttribute('aria-busy', 'true');
             feedback.textContent = method === 'GET' ? 'Refreshing cart…' : 'Updating cart…';
@@ -148,7 +150,11 @@
                 // A network failure is ambiguous. Offer a read, not a mutation retry.
                 feedback.textContent = 'Could not confirm the result. Refresh the cart before trying again.';
             } finally {
-                fieldsets.forEach((fieldset, index) => { fieldset.disabled = disabled[index]; });
+                // Keep stale Embedded fields disabled if the Cart is empty or the replacement form failed to load.
+                for (const fieldset of enabledFieldsets) {
+                    if (!fieldset.hidden) fieldset.disabled = false;
+                }
+
                 refresh.disabled = false;
                 busy = false;
                 sidebar.removeAttribute('aria-busy');

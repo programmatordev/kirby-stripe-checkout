@@ -13,31 +13,21 @@
 
         event.preventDefault();
 
-        const checkoutFieldset = checkoutForm.querySelector('fieldset');
+        const checkout = await submitCheckoutForm(checkoutForm);
 
-        if (checkoutFieldset.disabled) {
+        if (!checkout) {
+            return;
+        }
+
+        if (checkout.uiMode !== 'hosted' || typeof checkout.redirectUrl !== 'string') {
+            showCheckoutError(checkoutForm);
             return;
         }
 
         try {
-            const responsePayload = await submitCheckoutForm(checkoutForm);
-
-            if (
-                responsePayload.ok === true
-                && responsePayload.data?.uiMode === 'hosted'
-                && typeof responsePayload.data.redirectUrl === 'string'
-            ) {
-                window.location.assign(responsePayload.data.redirectUrl);
-
-                return;
-            }
-
-            showCheckoutError(checkoutForm, responsePayload.error);
+            window.location.assign(checkout.redirectUrl);
         } catch {
-            showCheckoutError(checkoutForm);
+            showCheckoutError(checkoutForm, 'Could not open Checkout. Try again on this page.');
         }
-
-        checkoutFieldset.disabled = false;
-        checkoutForm.removeAttribute('aria-busy');
     });
 </script>

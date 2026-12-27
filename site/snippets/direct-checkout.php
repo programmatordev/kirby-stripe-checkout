@@ -40,7 +40,7 @@ $embeddedCheckout = $checkoutBootstrap->uiMode() === UiMode::Embedded;
         <?php endif ?>
     >
         <p class="notice error" data-checkout-error role="alert" tabindex="-1" <?= $checkoutError === null ? 'hidden' : '' ?>><?= $checkoutError === null ? '' : esc($checkoutError->message()) ?></p>
-        <fieldset <?= $embeddedCheckout ? 'disabled' : '' ?>>
+        <fieldset <?= $embeddedCheckout || !$checkoutBootstrap->canSubmit() ? 'disabled' : '' ?>>
             <?php snippet('stripe-checkout/submission-fields', ['checkoutBootstrap' => $checkoutBootstrap]) ?>
             <?php if ($retainsAcceptedSubmission): ?>
                 <p class="checkout-note">This action keeps the product selection accepted by the previous Checkout attempt.</p>
