@@ -141,7 +141,7 @@ final readonly class CheckoutSubmissionResolver
             // Another submission may have bound this token to different Direct choices after authorization.
             $completedDuringValidation = $savedPurchase?->checkoutStatus === CheckoutStatus::Complete
                 && $browserAttempt->conflictsWithDirectInput($submittedInput) === false;
-            $decision = CheckoutRecoveryDecision::afterValidationFailure($browserAttempt, $savedPurchase);
+            $decision = CheckoutRecoveryDecision::afterValidationFailure($browserAttempt, $savedPurchase, $failure);
         } else {
             $decision = CheckoutRecoveryDecision::afterFailure($checkoutSubmission, $failure);
         }

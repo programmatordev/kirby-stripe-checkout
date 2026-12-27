@@ -26,8 +26,16 @@ enum CheckoutRecoveryDecision: string
     case Reuse = 'reuse';
     case Stop = 'stop';
 
-    public static function afterValidationFailure(BrowserAttempt $browserAttempt, ?SavedPurchase $savedPurchase): self
-    {
+    public static function afterValidationFailure(
+        BrowserAttempt $browserAttempt,
+        ?SavedPurchase $savedPurchase,
+        Throwable $failure,
+    ): self {
+        // Another tab can complete the Cart before this form has an Order of its own.
+        if ($failure instanceof CheckoutInputException && $failure->errorCode() === CheckoutErrorCode::ATTEMPT_CLOSED) {
+            return self::Stop;
+        }
+
         if ($browserAttempt->boundAt() === null || self::allowsReplacement($savedPurchase?->checkoutStatus)) {
             return self::Fresh;
         }

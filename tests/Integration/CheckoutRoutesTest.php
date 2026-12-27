@@ -1217,7 +1217,11 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->completeCheckout($firstBody);
         $providerRequestCount = count($this->requests);
 
-        $this->assertError($this->send($secondBody, languageCode: $languageCode), 409, 'checkout.attempt_closed', false);
+        $response = $this->send($secondBody, languageCode: $languageCode);
+        $this->assertError($response, 409, 'checkout.attempt_closed', false);
+        $json = $this->body($response);
+        $this->assertFalse($json['canSubmit']);
+        $this->assertArrayNotHasKey('submissionData', $json);
         $this->assertCount($providerRequestCount, $this->requests);
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
 
@@ -1231,6 +1235,30 @@ final class CheckoutRoutesTest extends KirbyTestCase
     {
         yield 'same language' => [UiMode::Hosted, 'en'];
         yield 'different language' => [UiMode::Embedded, 'pt'];
+    }
+
+    public function testHostedFormShowsTheCompletedCartErrorWithoutBlockingTheNewCart(): void
+    {
+        $firstBody = $this->submission(CheckoutSource::Cart);
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $secondBody = $stripeCheckout->checkout()->submissionData();
+        $this->assertSame(201, $this->send($firstBody)->code());
+        $this->completeCheckout($firstBody);
+        $providerRequestCount = count($this->requests);
+
+        $response = $this->sendForm($secondBody);
+        $this->assertSame(303, $response->code());
+        $location = $response->headers()['Location'];
+        $this->assertIsString($location);
+
+        $stripeCheckout->cart()?->add('product');
+        $checkoutBootstrap = $this->checkoutAt($location, CheckoutSource::Cart);
+        $this->assertSame('checkout.attempt_closed', $checkoutBootstrap->error()?->code());
+        $this->assertTrue($checkoutBootstrap->canSubmit());
+        $this->assertCount($providerRequestCount, $this->requests);
+
+        $this->createdSessionId = 'cs_test_new_cart';
+        $this->assertSame(201, $this->sendForm($checkoutBootstrap->submissionData(), 'application/json')->code());
     }
 
     #[DataProvider('uiModes')]
@@ -1251,7 +1279,9 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $this->completeCheckout($firstBody);
         $providerRequestCount = count($this->requests);
-        $this->assertError($this->sendForm($secondBody, 'application/json'), 409, 'checkout.attempt_closed', false);
+        $response = $this->sendForm($secondBody, 'application/json');
+        $this->assertError($response, 409, 'checkout.attempt_closed', false);
+        $this->assertFalse($this->body($response)['canSubmit']);
         $this->assertCount($providerRequestCount, $this->requests);
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
     }
