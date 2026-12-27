@@ -23,16 +23,4 @@ final readonly class CheckoutHttpFailure
     {
         return $this->httpStatus;
     }
-
-    public function withoutRetry(): self
-    {
-        if ($this->error->retryable() === false) {
-            return $this;
-        }
-
-        return new self(
-            error: new CheckoutError($this->error->code(), $this->error->message(), retryable: false),
-            httpStatus: $this->httpStatus,
-        );
-    }
 }

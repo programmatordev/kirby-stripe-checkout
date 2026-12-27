@@ -78,28 +78,19 @@ final class CheckoutEndpoint
 
             return $checkoutResponse->success($checkoutSessionPresentation, $checkoutSubmission->attempt(), $checkoutSubmissionInput);
         } catch (Throwable $failure) {
-            $httpFailure = $checkoutFailureMapper->map($failure);
-
             try {
                 $checkoutRecovery = $checkoutSubmissionResolver->recoveryAfterFailure(
                     checkoutSubmissionAuthorization: $checkoutSubmissionAuthorization,
                     checkoutSubmission: $checkoutSubmission,
                     failure: $failure,
-                    error: $httpFailure->error(),
                     acceptedAt: $acceptedAt,
                 );
             } catch (Throwable) {
-                // Preserve the original HTTP failure when the browser attempt cannot be recovered.
-                return $checkoutResponse->failure($httpFailure);
+                // Report the original failure without offering an unverified attempt.
+                $checkoutRecovery = null;
             }
 
-            // A verified completion supersedes the losing submission's validation error.
-            if ($checkoutRecovery->completedDuringValidation) {
-                $httpFailure = $checkoutFailureMapper->completedCheckout();
-            } elseif ($checkoutRecovery->decision === CheckoutRecoveryDecision::Stop) {
-                $httpFailure = $httpFailure->withoutRetry();
-            }
-
+            $httpFailure = $checkoutFailureMapper->map($failure, $checkoutRecovery);
             return $checkoutResponse->failure($httpFailure, $checkoutRecovery);
         }
     }

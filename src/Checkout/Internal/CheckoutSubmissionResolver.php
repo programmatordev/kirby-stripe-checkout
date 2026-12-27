@@ -6,7 +6,6 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use DateTimeImmutable;
 use Kirby\Cms\App;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutError;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
@@ -119,7 +118,6 @@ final readonly class CheckoutSubmissionResolver
         CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization,
         ?CheckoutSubmission $checkoutSubmission,
         Throwable $failure,
-        CheckoutError $error,
         DateTimeImmutable $acceptedAt,
     ): CheckoutRecovery {
         $browserAttempt = $checkoutSubmission?->attempt() ?? $checkoutSubmissionAuthorization->attempt();
@@ -145,7 +143,7 @@ final readonly class CheckoutSubmissionResolver
                 && $browserAttempt->conflictsWithDirectInput($submittedInput) === false;
             $decision = CheckoutRecoveryDecision::afterValidationFailure($browserAttempt, $savedPurchase);
         } else {
-            $decision = CheckoutRecoveryDecision::afterFailure($checkoutSubmission, $failure, $error);
+            $decision = CheckoutRecoveryDecision::afterFailure($checkoutSubmission, $failure);
         }
 
         // Keep the token for corrections. A Direct edit only gets its own attempt once accepted.

@@ -19,6 +19,7 @@ use Kirby\Toolkit\A;
 use PHPUnit\Framework\Attributes\BackupGlobals;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\KirbySessionCartStore;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutBootstrap;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -585,6 +586,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertIsString($location);
         $checkout = $this->checkoutAt($location);
         $this->assertSame('persistence.order_unavailable', $checkout->error()?->code());
+        $this->assertTrue($checkout->canSubmit());
         $this->assertSame($body['attemptToken'], $checkout->submissionData()['attemptToken']);
         $this->assertCount(0, $store->orders());
         $this->assertSame(['post'], array_column($this->requests, 'method'));
@@ -681,7 +683,11 @@ final class CheckoutRoutesTest extends KirbyTestCase
                 $session->data()->remove(BrowserAttemptStore::KEY);
             },
         ]]);
-        $this->assertError($this->send($body), 409, 'checkout.attempt_token_invalid', false);
+        $response = $this->send($body);
+        $this->assertError($response, 409, 'checkout.attempt_token_invalid', false);
+        $json = $this->body($response);
+        $this->assertArrayNotHasKey('submissionData', $json);
+        $this->assertFalse($json['canSubmit']);
         $this->assertCount(0, $this->requests);
         $this->assertSame(CheckoutStatus::Creating->value, $this->orderData($body)['checkoutStatus']);
 
@@ -692,6 +698,41 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertTrue(Dir::remove($order->root()));
         $this->assertError($this->send($body), 503, 'persistence.order_unavailable', true);
         $this->assertSame(1, $this->resolutions);
+        $this->assertCount(1, $this->requests);
+    }
+
+    #[DataProvider('checkoutSources')]
+    public function testHostedFormCannotReplaceAnAttemptLostAfterOrderCreation(CheckoutSource $checkoutSource): void
+    {
+        $body = $this->submission($checkoutSource);
+        $session = $this->kirby->session();
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.order.created' => function () use ($session): void {
+                $session->data()->remove(BrowserAttemptStore::KEY);
+            },
+        ]]);
+
+        $location = $this->sendForm($body)->headers()['Location'];
+        $this->assertIsString($location);
+        $checkoutBootstrap = $this->checkoutAt($location, $checkoutSource);
+        $this->assertSame('checkout.attempt_token_invalid', $checkoutBootstrap->error()?->code());
+        $this->assertLostAttemptCannotBeReplaced($checkoutBootstrap, $body);
+        $this->assertCount(0, $this->requests);
+    }
+
+    #[DataProvider('checkoutSources')]
+    public function testHostedFormCannotReplaceAnAttemptLostAfterATimeout(CheckoutSource $checkoutSource): void
+    {
+        $body = $this->submission($checkoutSource);
+        $this->uncertain = true;
+        $location = $this->sendForm($body)->headers()['Location'];
+        $this->assertIsString($location);
+
+        // The redirect result survives, but the browser can no longer authorize the original retry.
+        $this->kirby->session()->data()->remove(BrowserAttemptStore::KEY);
+        $checkoutBootstrap = $this->checkoutAt($location, $checkoutSource);
+        $this->assertSame('checkout.session_uncertain', $checkoutBootstrap->error()?->code());
+        $this->assertLostAttemptCannotBeReplaced($checkoutBootstrap, $body);
         $this->assertCount(1, $this->requests);
     }
 
@@ -838,6 +879,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertIsString($location);
         $checkout = $this->checkoutAt($location);
         $this->assertSame('checkout.attempt_conflict', $checkout->error()?->code());
+        $this->assertFalse($checkout->canSubmit());
         $retryData = $checkout->submissionData();
         $this->assertSame($body['attemptToken'], $retryData['attemptToken']);
         $this->assertSame($body['items'], $retryData['items'] ?? null);
@@ -1011,6 +1053,21 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertError($this->sendForm($checkoutBootstrap->submissionData(), 'application/json'), 409, 'checkout.attempt_closed', false);
         $this->assertSame(['post', 'get', 'get'], array_column($this->requests, 'method'));
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testEditedCartCanStartCheckoutAfterAStoppedHostedSubmission(): void
+    {
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        $this->sessionStatus = 'complete';
+        $location = $this->sendForm($body)->headers()['Location'];
+        $this->assertIsString($location);
+
+        (new StripeCheckout($this->kirby))->cart()?->add('product');
+        $checkoutBootstrap = $this->checkoutAt($location, CheckoutSource::Cart);
+        $this->assertTrue($checkoutBootstrap->canSubmit());
+        $this->createdSessionId = 'cs_test_changed_cart';
+        $this->assertSame(201, $this->sendForm($checkoutBootstrap->submissionData(), 'application/json')->code());
     }
 
     public function testHostedExpiryBeforeWebhookAllowsAReplacement(): void
@@ -3036,6 +3093,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(CheckoutStatus::CreationUncertain->value, $this->orderData($body)['checkoutStatus']);
         $this->assertSame(['post', 'post'], array_column($this->requests, 'method'));
         $this->assertError($response, 503, 'product.resolution_unavailable', $retryable);
+        $this->assertSame($retryable, $this->body($response)['canSubmit'] ?? true);
     }
 
     /** @return iterable<string, array{bool}> */
@@ -3117,12 +3175,20 @@ final class CheckoutRoutesTest extends KirbyTestCase
     public function testInvalidSettingsAndCallbackFailuresAreSafe(): void
     {
         $body = $this->submission();
-        $this->kirby->extend(['hooks' => [SessionRequestCustomizer::FILTER => function (): never {
-            throw new RuntimeException('private provider details');
+        $filterCalls = 0;
+        $this->kirby->extend(['hooks' => [SessionRequestCustomizer::FILTER => function (array $parameters) use (&$filterCalls): array {
+            if (++$filterCalls === 1) {
+                throw new RuntimeException('private provider details');
+            }
+
+            return $parameters;
         }]]);
-        $this->assertError($this->send($body), 422, 'session_request.filter_failed', false);
+        $response = $this->send($body);
+        $this->assertError($response, 422, 'session_request.filter_failed', false);
         $this->assertCount(0, $this->requests);
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+
+        $this->assertSame(201, $this->send($this->applySubmissionData($body, $response))->code());
 
         $this->restart(options: ['settings' => ['uiMode' => 'invalid']]);
         $this->assertError($this->send($body), 503, 'configuration.not_ready', false);
@@ -3199,6 +3265,23 @@ final class CheckoutRoutesTest extends KirbyTestCase
                 throw new ProductUnavailableException();
             },
         ]]);
+    }
+
+    /** @param array<string, mixed> $body */
+    private function assertLostAttemptCannotBeReplaced(CheckoutBootstrap $checkoutBootstrap, array $body): void
+    {
+        $this->assertFalse($checkoutBootstrap->canSubmit());
+        $submissionData = $checkoutBootstrap->submissionData();
+        $this->assertSame($body['attemptToken'], $submissionData['attemptToken']);
+
+        if ($checkoutBootstrap->checkoutSource() === CheckoutSource::Direct) {
+            // Supply valid items so the request reaches token authorization.
+            $submissionData['items'] = $body['items'];
+        }
+
+        // A form can still be submitted without checking canSubmit().
+        $this->assertError($this->sendForm($submissionData, 'application/json'), 409, 'checkout.attempt_token_invalid', false);
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
     }
 
     /** @param array<string, mixed> $body */
@@ -3551,7 +3634,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     private function checkoutAt(
         string $url,
         CheckoutSource $checkoutSource = CheckoutSource::Direct,
-    ): \ProgrammatorDev\StripeCheckout\Checkout\CheckoutBootstrap {
+    ): CheckoutBootstrap {
         (new ReflectionProperty(App::class, 'request'))->setValue($this->kirby, new Request([
             'method' => 'GET',
             'url' => $url,

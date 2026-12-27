@@ -47,20 +47,20 @@ final readonly class CheckoutFailureMapper
 
     public function __construct(private App $kirby) {}
 
-    public function completedCheckout(): CheckoutHttpFailure
+    public function map(Throwable $failure, ?CheckoutRecovery $checkoutRecovery = null): CheckoutHttpFailure
     {
-        return new CheckoutHttpFailure(
-            error: new CheckoutError(
-                code: CheckoutErrorCode::ATTEMPT_CLOSED,
-                message: $this->message('checkout.already_completed'),
-                retryable: false,
-            ),
-            httpStatus: self::HTTP_CONFLICT,
-        );
-    }
+        // A verified completion supersedes the losing submission's validation error.
+        if ($checkoutRecovery?->completedDuringValidation) {
+            return new CheckoutHttpFailure(
+                error: new CheckoutError(
+                    code: CheckoutErrorCode::ATTEMPT_CLOSED,
+                    message: $this->message('checkout.already_completed'),
+                    retryable: false,
+                ),
+                httpStatus: self::HTTP_CONFLICT,
+            );
+        }
 
-    public function map(Throwable $failure): CheckoutHttpFailure
-    {
         $code = match (true) {
             $failure instanceof CheckoutInputException => $this->inputErrorCode($failure),
             $failure instanceof CheckoutSessionException => $failure->errorCode(),
@@ -103,16 +103,19 @@ final readonly class CheckoutFailureMapper
             $code = InternalErrorCode::ERROR;
         }
 
-        // A failed read and an uncertain mutation can both be retryable; only the latter receives 202.
-        $retryable = $failure instanceof CheckoutSessionException
-            ? $failure->isRetryable()
-            : in_array($code, [ProductErrorCode::RESOLUTION_UNAVAILABLE, PersistenceErrorCode::ORDER_UNAVAILABLE], true);
+        // A fresh attempt can be submitted even when the failed operation itself cannot be retried.
+        $retryable = match (true) {
+            $checkoutRecovery?->decision === CheckoutRecoveryDecision::Stop,
+            $httpStatus === self::HTTP_INTERNAL_SERVER_ERROR => false,
+            $failure instanceof CheckoutSessionException => $failure->isRetryable(),
+            default => in_array($code, [ProductErrorCode::RESOLUTION_UNAVAILABLE, PersistenceErrorCode::ORDER_UNAVAILABLE], true),
+        };
 
         return new CheckoutHttpFailure(
             error: new CheckoutError(
                 code: $code,
                 message: $this->message($code),
-                retryable: $httpStatus !== self::HTTP_INTERNAL_SERVER_ERROR && $retryable,
+                retryable: $retryable,
             ),
             httpStatus: $httpStatus,
         );

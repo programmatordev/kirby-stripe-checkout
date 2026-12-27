@@ -70,51 +70,56 @@ final class CheckoutBootstrapFactory
         $error = null;
         $canSubmit = true;
         $checkoutSubmissionInput = null;
-        $browserAttempt = null;
+        $attemptToken = null;
 
-        // A matching result may show its error even when its exact retry is no longer valid.
-        // In that case the page receives a fresh action instead of reviving stale authority.
+        // A changed Cart can still show the previous error while receiving its own action.
         if ($formResult !== null && $formResult->context->matches($browserAttemptContext, $initiatingUrl)) {
             $error = $formResult->error;
 
             try {
-                $browserAttempt = $this->browserAttemptStore->loadByToken(
+                $attemptToken = $this->browserAttemptStore->loadByToken(
                     attemptToken: $formResult->attemptToken,
                     browserAttemptContext: $browserAttemptContext,
                     checkedAt: $now,
-                );
+                )->token();
                 $canSubmit = $formResult->decision !== CheckoutRecoveryDecision::Stop;
 
                 if ($formResult->retryInput?->checkoutSource() === $checkoutSource) {
                     $checkoutSubmissionInput = $formResult->retryInput;
                 }
-            } catch (CheckoutInputException) {
-                // The Cart may have changed since the redirect.
+            } catch (CheckoutInputException $failure) {
+                // Reuse and Stop both protect an existing purchase. Keep the invalid token to prevent a second one.
+                if (
+                    $failure->errorCode() === CheckoutErrorCode::ATTEMPT_TOKEN_INVALID
+                    && $formResult->decision !== CheckoutRecoveryDecision::Fresh
+                ) {
+                    $attemptToken = $formResult->attemptToken;
+                    $canSubmit = false;
+                }
             }
-        }
-
-        if ($browserAttempt === null && $error === null && $uiMode === UiMode::Embedded && $resumablePageUuid !== null) {
+        } elseif ($uiMode === UiMode::Embedded && $resumablePageUuid !== null) {
             $browserAttempt = $this->browserAttemptStore->findAcceptedAttemptForOrder($resumablePageUuid, $browserAttemptContext, $now);
 
             if ($browserAttempt === null) {
                 throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
             }
 
+            $attemptToken = $browserAttempt->token();
             $checkoutSubmissionInput = $browserAttempt->acceptedInput();
         }
 
-        $browserAttempt ??= $this->browserAttemptStore->issue(
+        $attemptToken ??= $this->browserAttemptStore->issue(
             context: $browserAttemptContext,
             initiatingUrl: $initiatingUrl,
             issuedAt: $now,
-        );
+        )->token();
 
         return new CheckoutBootstrap(
             uiMode: $uiMode,
             checkoutSource: $checkoutSource,
             actionUrl: $this->checkoutUrlBuilder->submissionUrl($languageCode),
             csrf: $csrf,
-            attemptToken: $browserAttempt->token(),
+            attemptToken: $attemptToken,
             cartRevision: $cartSnapshot?->revision(),
             publishableKey: $uiMode === UiMode::Embedded ? $this->configuration->stripe()->publishableKey() : null,
             error: $error,
