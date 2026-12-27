@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
+use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
@@ -24,6 +25,47 @@ final readonly class CheckoutPreparationFactory
         private SessionRequestBuilder $requestBuilder,
         private SessionRequestCustomizer $requestCustomizer,
     ) {}
+
+    public function newPurchase(
+        CartSnapshot|DirectSelection $selection,
+        BrowserAttemptContext $browserAttemptContext,
+        CheckoutContext $checkoutContext,
+        ShippingContext $shippingContext,
+    ): NewPurchase {
+        // Check the destination before binding so the customer can correct it on the same form.
+        $initiatingShippingSnapshot = $this->initiatingShippingSnapshot($checkoutContext, $shippingContext);
+
+        // Use the checkout fingerprint here. Different item prices can produce the same shipping quote.
+        $checkoutFingerprint = $initiatingShippingSnapshot?->checkoutFingerprint()
+            ?? CheckoutContextFingerprint::fromCheckout($checkoutContext);
+
+        // Country and shipping tax inputs can change the request even when the items stay the same.
+        $contextFingerprint = hash('sha256', json_encode([
+            'checkout' => $checkoutFingerprint,
+            'shippingCountry' => $shippingContext->shippingCountry(),
+            'shippingTaxBehavior' => $shippingContext->taxBehavior()->value,
+            'shippingTaxCode' => $shippingContext->taxCode(),
+        ], JSON_THROW_ON_ERROR));
+        $attemptBinding = $selection instanceof CartSnapshot
+            ? AttemptBinding::cart(
+                cart: $selection,
+                contextFingerprint: $contextFingerprint,
+                userUuid: $browserAttemptContext->userUuid(),
+                guestReference: $browserAttemptContext->guestReference(),
+            )
+            : AttemptBinding::direct(
+                items: $selection->items,
+                contextFingerprint: $contextFingerprint,
+                userUuid: $browserAttemptContext->userUuid(),
+                guestReference: $browserAttemptContext->guestReference(),
+            );
+
+        return new NewPurchase(
+            checkoutContext: $checkoutContext,
+            initiatingShippingSnapshot: $initiatingShippingSnapshot,
+            binding: $attemptBinding,
+        );
+    }
 
     public function initiatingShippingSnapshot(
         CheckoutContext $checkoutContext,

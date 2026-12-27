@@ -150,7 +150,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
     }
 
     #[DataProvider('physicalCheckoutSources')]
-    public function testPhysicalSubmissionFreezesShippingForTheSelectedCountry(CheckoutSource $checkoutSource): void
+    public function testPhysicalSubmissionBindsTheItemPriceAndShippingCountryBeforeOrderPersistence(CheckoutSource $checkoutSource): void
     {
         if ($checkoutSource === CheckoutSource::Cart) {
             $cart = new CartSnapshot('cart', 'revision', [new CartEntry('line', new ProductRequest('physical', 2))], 1, 1, 'PT');
@@ -165,7 +165,12 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             $body['shippingCountry'] = 'PT';
         }
 
-        $this->request(http_build_query($body), headers: ['Content-Type' => 'application/x-www-form-urlencoded', 'X-CSRF' => null]);
+        $formBody = http_build_query($body);
+        $headers = [
+            'Content-Type' => 'application/x-www-form-urlencoded',
+            'X-CSRF' => null,
+        ];
+        $this->request($formBody, $headers);
         $acceptedAt = new DateTimeImmutable();
         $submission = $this->createSubmission($acceptedAt);
         $purchase = $submission->purchase();
@@ -175,6 +180,18 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->assertSame(2, $purchase->checkoutContext->shippableItems()[0]->quantity());
         $this->assertSame(['PT'], $purchase->initiatingShippingSnapshot?->allowedCountries());
         $this->assertSame($acceptedAt->getTimestamp(), $submission->attempt()->boundAt());
+
+        // The shipping rate stays fixed when the product price changes.
+        $this->price = '12.00';
+        $this->request($formBody, $headers);
+
+        try {
+            $this->createSubmission($acceptedAt->modify('+1 second'));
+            $this->fail('The same attempt cannot accept a different item price before the Order is saved.');
+        } catch (CheckoutInputException $error) {
+            $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
+        }
+
         $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
     }
 

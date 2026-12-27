@@ -93,6 +93,11 @@ final readonly class InitiatingShippingSnapshot
         return $this->options;
     }
 
+    public function checkoutFingerprint(): string
+    {
+        return $this->checkoutFingerprint;
+    }
+
     public function quoteFingerprint(): string
     {
         return $this->quoteFingerprint;

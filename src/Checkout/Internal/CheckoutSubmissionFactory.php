@@ -148,7 +148,13 @@ final readonly class CheckoutSubmissionFactory
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
         }
 
-        $newPurchase = $this->prepareNewPurchase($checkoutSubmissionAuthorization);
+        $shippingContext = $this->checkoutResolver->shippingContext($cartSnapshot->shippingCountry());
+        $newPurchase = $this->checkoutPreparationFactory->newPurchase(
+            selection: $cartSnapshot,
+            browserAttemptContext: $checkoutSubmissionAuthorization->attempt()->context(),
+            checkoutContext: $this->cartCheckoutContext($cartSnapshot),
+            shippingContext: $shippingContext,
+        );
 
         // Hooks can change the Cart while we resolve products or shipping.
         // Keep the final Cart read and binding under the same session lock.
@@ -183,9 +189,16 @@ final readonly class CheckoutSubmissionFactory
         DateTimeImmutable $acceptedAt,
         bool $issueNewAttempt = false,
     ): CheckoutSubmission {
-        $newPurchase = $this->prepareNewPurchase($checkoutSubmissionAuthorization);
         $checkoutSubmissionInput = $checkoutSubmissionAuthorization->input();
         $browserAttempt = $checkoutSubmissionAuthorization->attempt();
+        $directSelection = $checkoutSubmissionInput->directSelection();
+        $shippingContext = $this->checkoutResolver->directShippingContext($directSelection->shippingCountry);
+        $newPurchase = $this->checkoutPreparationFactory->newPurchase(
+            selection: $directSelection,
+            browserAttemptContext: $browserAttempt->context(),
+            checkoutContext: $this->checkoutResolver->directCheckoutContext($directSelection),
+            shippingContext: $shippingContext,
+        );
 
         // A rejected selection must not consume a browser slot or evict another form.
         if ($issueNewAttempt) {
@@ -201,53 +214,6 @@ final readonly class CheckoutSubmissionFactory
         );
 
         return new CheckoutSubmission($browserAttempt, $newPurchase);
-    }
-
-    private function prepareNewPurchase(CheckoutSubmissionAuthorization $checkoutSubmissionAuthorization): NewPurchase
-    {
-        $checkoutSubmissionInput = $checkoutSubmissionAuthorization->input();
-        $cartSnapshot = $checkoutSubmissionAuthorization->cart();
-        $browserAttemptContext = $checkoutSubmissionAuthorization->attempt()->context();
-
-        if ($cartSnapshot !== null) {
-            $shippingContext = $this->checkoutResolver->shippingContext($cartSnapshot->shippingCountry());
-            $checkoutContext = $this->cartCheckoutContext($cartSnapshot);
-        } else {
-            $directSelection = $checkoutSubmissionInput->directSelection();
-            $shippingContext = $this->checkoutResolver->directShippingContext($directSelection->shippingCountry);
-            $checkoutContext = $this->checkoutResolver->directCheckoutContext($directSelection);
-        }
-
-        // A rejected destination must leave the token free for a correction.
-        $initiatingShippingSnapshot = $this->checkoutPreparationFactory->initiatingShippingSnapshot($checkoutContext, $shippingContext);
-
-        // Country and shipping tax inputs affect the saved request even when merchandise has not changed.
-        // Include them in the binding so a duplicate cannot retarget an accepted purchase.
-        $contextFingerprint = hash('sha256', json_encode([
-            'checkout' => CheckoutContextFingerprint::fromCheckout($checkoutContext),
-            'shippingCountry' => $shippingContext->shippingCountry(),
-            'shippingTaxBehavior' => $shippingContext->taxBehavior()->value,
-            'shippingTaxCode' => $shippingContext->taxCode(),
-        ], JSON_THROW_ON_ERROR));
-        $attemptBinding = $cartSnapshot !== null
-            ? AttemptBinding::cart(
-                cart: $cartSnapshot,
-                contextFingerprint: $contextFingerprint,
-                userUuid: $browserAttemptContext->userUuid(),
-                guestReference: $browserAttemptContext->guestReference(),
-            )
-            : AttemptBinding::direct(
-                items: $checkoutSubmissionInput->directSelection()->items,
-                contextFingerprint: $contextFingerprint,
-                userUuid: $browserAttemptContext->userUuid(),
-                guestReference: $browserAttemptContext->guestReference(),
-            );
-
-        return new NewPurchase(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: $initiatingShippingSnapshot,
-            binding: $attemptBinding,
-        );
     }
 
     private function cartCheckoutContext(CartSnapshot $cartSnapshot): CheckoutContext
