@@ -341,7 +341,7 @@ If the initial request times out and Stripe rejects a retry, the original reques
 
 When resuming the same selection, a temporary failure to retrieve the Session returns `503` with `checkout.session_unavailable`. A completed or expired Session returns `409 checkout.attempt_closed` even if its webhook has not updated the local Order yet. The [translation key](translations.md) is `checkout.already_completed` for verified completion and `checkout.session_expired` for verified expiry. Other closed attempts use `checkout.attempt_closed`. This read does not change payment state.
 
-For Hosted forms, render the submission data returned by `checkout()` after the redirect. A definitive creation failure or confirmed Session expiry gives the shopper a fresh attempt. After a completed Session, failed lookup, mismatched Session or elapsed creation retry window, the form keeps the original token while the browser context and any Cart revision still match. For example, once the store restores access to Stripe after a failed lookup, submitting the unchanged form retrieves the original Session.
+For Hosted forms, render the submission data returned by `checkout()` after the redirect. A definitive creation failure or confirmed Session expiry gives the shopper a fresh attempt if the browser has [room for one](#browser-ownership-and-lifetime). After a completed Session, failed lookup, mismatched Session or elapsed creation retry window, the form keeps the original token while the browser context and any Cart revision still match. For example, once the store restores access to Stripe after a failed lookup, submitting the unchanged form retrieves the original Session.
 
 If a webhook has already confirmed completion, `checkout()` clears the matching Cart and issues a fresh token for the empty Cart. An edited Cart keeps its contents and receives a token for its current revision.
 
@@ -365,7 +365,9 @@ Hosted form failures use an opaque reference in the redirect URL to retrieve bou
 
 Native state retains at most 100 actions per browser. Issuing another action retires the oldest unused form when needed. If all actions have been accepted, requesting a new form through `checkout()` throws `CheckoutInputException` with `CheckoutErrorCode::ATTEMPT_LIMIT_REACHED`.
 
-If a changed Direct selection needs a new action at that limit, JSON returns `409 checkout.attempt_conflict` with `canSubmit: false`. Hosted forms redirect back with the same error. Shoppers can resume Checkout with the original selection only while the Stripe Session remains open.
+If Checkout cannot issue a fresh attempt at this limit, it preserves the original error. Hosted forms redirect back and `canSubmit()` returns `false`. JSON returns `canSubmit: false`. Apply any returned `submissionData` as usual. For example, a changed Direct selection may have used the last slot and received its own token before Stripe rejected Session creation.
+
+If all 100 actions have already been accepted when the shopper changes a Direct selection, JSON returns `409 checkout.attempt_conflict` with `canSubmit: false`. Hosted forms redirect back with the same error. Shoppers can resume Checkout with the original selection only while the Stripe Session remains open.
 
 Unused actions expire after 24 hours. First purchase binding retains its browser state for 24 hours from that acceptance; duplicate binding never renews it. The native session may expire sooner. This browser retention does not change the existing creator's Session expiration or uncertain-retry deadline, and pruning browser state does not delete an Order.
 

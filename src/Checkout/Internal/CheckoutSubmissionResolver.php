@@ -152,11 +152,20 @@ final readonly class CheckoutSubmissionResolver
             && $browserAttempt->boundAt() !== null
             && $browserAttempt->conflictsWithDirectInput($submittedInput) === false
         ) {
-            $browserAttempt = $this->browserAttemptStore->issue(
-                context: $browserAttempt->context(),
-                initiatingUrl: $browserAttempt->initiatingUrl(),
-                issuedAt: $acceptedAt,
-            );
+            try {
+                $browserAttempt = $this->browserAttemptStore->issue(
+                    context: $browserAttempt->context(),
+                    initiatingUrl: $browserAttempt->initiatingUrl(),
+                    issuedAt: $acceptedAt,
+                );
+            } catch (CheckoutInputException $error) {
+                if ($error->errorCode() !== CheckoutErrorCode::ATTEMPT_LIMIT_REACHED) {
+                    throw $error;
+                }
+
+                // Keep the original error and return URL, but don't offer the bound token as a fresh attempt.
+                $decision = CheckoutRecoveryDecision::Stop;
+            }
         }
 
         return new CheckoutRecovery(

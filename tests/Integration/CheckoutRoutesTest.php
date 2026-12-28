@@ -212,18 +212,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $original = $this->submission();
         $this->assertSame(201, $this->send($original)->code());
 
-        // Bind the remaining browser attempts without creating another 99 Orders or Stripe Sessions.
-        $runtimeFactory = new RuntimeFactory($this->kirby);
-        $checkoutBootstrapFactory = $runtimeFactory->checkoutBootstrapFactory();
-
-        for ($index = 1; $index < 100; $index++) {
-            $submissionData = $checkoutBootstrapFactory->create(CheckoutSource::Direct)->submissionData();
-            $this->resolveDirectSubmission(
-                runtimeFactory: $runtimeFactory,
-                attemptToken: new AttemptToken($submissionData['attemptToken']),
-                acceptedAt: new DateTimeImmutable(),
-            );
-        }
+        $this->bindRemainingBrowserAttempts();
 
         $changed = $original;
         $changed['items'] = [['reference' => 'product', 'quantity' => 3]];
@@ -1119,6 +1108,44 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $presentation->redirectUrl());
         $this->assertSame(['post', 'post', 'get'], array_column($this->requests, 'method'));
+    }
+
+    #[DataProvider('checkoutResponsesBySource')]
+    public function testExpiredSessionAtCapacityPreservesTheErrorAndBlocksTheForm(
+        CheckoutSource $checkoutSource,
+        UiMode $uiMode,
+        string $accept,
+    ): void {
+        $this->restart($uiMode);
+        $body = $this->submission($checkoutSource);
+        $this->assertSame(201, $this->send($body)->code());
+        $this->bindRemainingBrowserAttempts();
+        $this->sessionStatus = 'expired';
+
+        $response = $this->sendForm($body, $accept);
+
+        if ($accept === 'application/json') {
+            $this->assertError($response, 409, 'checkout.attempt_closed', false);
+            $json = $this->body($response);
+            $this->assertIsArray($json['error']);
+            $this->assertSame('This checkout has expired.', $json['error']['message']);
+            $this->assertFalse($json['canSubmit'] ?? null);
+            $this->assertArrayNotHasKey('submissionData', $json);
+        } else {
+            $this->assertSame(303, $response->code());
+            $location = $response->headers()['Location'];
+            $this->assertIsString($location);
+            $checkoutBootstrap = $this->checkoutAt($location, $checkoutSource);
+            $checkoutError = $checkoutBootstrap->error();
+            $this->assertNotNull($checkoutError);
+            $this->assertSame('checkout.attempt_closed', $checkoutError->code());
+            $this->assertSame('This checkout has expired.', $checkoutError->message());
+            $this->assertFalse($checkoutBootstrap->canSubmit());
+            $this->assertSame($body['attemptToken'], $checkoutBootstrap->submissionData()['attemptToken']);
+        }
+
+        $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
     }
 
     #[DataProvider('closedSessionStatuses')]
@@ -3776,6 +3803,22 @@ final class CheckoutRoutesTest extends KirbyTestCase
             'has_more' => false,
             'url' => '/v1/checkout/sessions/cs_test_browser/line_items',
         ];
+    }
+
+    private function bindRemainingBrowserAttempts(): void
+    {
+        // One attempt is already bound. Fill the remaining slots without creating another 99 Orders or Stripe Sessions.
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $checkoutBootstrapFactory = $runtimeFactory->checkoutBootstrapFactory();
+
+        for ($index = 1; $index < 100; $index++) {
+            $submissionData = $checkoutBootstrapFactory->create(CheckoutSource::Direct)->submissionData();
+            $this->resolveDirectSubmission(
+                runtimeFactory: $runtimeFactory,
+                attemptToken: new AttemptToken($submissionData['attemptToken']),
+                acceptedAt: new DateTimeImmutable(),
+            );
+        }
     }
 
     private function resolveDirectSubmission(
