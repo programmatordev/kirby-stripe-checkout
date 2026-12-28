@@ -252,14 +252,19 @@ final class RuntimeFactory
         }
 
         $store = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
-        $mutator = new CartMutator($store, Uuid::generate(...));
-        $snapshot = $this->createCompletedCheckoutCartClearer(
+        $cartMutator = new CartMutator($store, Uuid::generate(...));
+        $cartSnapshot = $this->createCompletedCheckoutCartClearer(
             $store,
-            $mutator,
+            $cartMutator,
             new BrowserAttemptStore($this->kirby->session()),
         )->clearIfCheckoutCompleted(new DateTimeImmutable());
 
-        return $this->cartViewFactory()->create($snapshot, $mutator, $resolve);
+        return new Cart(
+            cartSnapshot: $cartSnapshot,
+            cartMutator: $cartMutator,
+            cartViewFactory: $this->cartViewFactory(),
+            resolve: $resolve,
+        );
     }
 
     /** Browser-return cleanup uses the same guarded mutation without depending on current cart enablement. */

@@ -641,6 +641,9 @@ final class CartApiTest extends KirbyTestCase
             $this->assertNull($error->getPrevious());
         }
 
+        $this->assertSame($submittedRevision, $otherTab->revision());
+        $this->assertSame('16.00', (string) $otherTab->subtotal()?->getAmount());
+
         try {
             $cart->remove($cart->items()[0]->id(), $submittedRevision);
             $this->fail('Expected a submitted revision conflict.');

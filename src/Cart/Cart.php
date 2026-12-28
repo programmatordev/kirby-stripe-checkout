@@ -11,6 +11,7 @@ use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutationException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutator;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
+use ProgrammatorDev\StripeCheckout\Cart\Internal\CartView;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartViewFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResolver;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
@@ -28,29 +29,23 @@ use Throwable;
  */
 final class Cart
 {
-    /**
-     * @internal Constructed by the Site-scoped plugin entry point.
-     * @param list<CartItem> $items
-     * @param array<string, string> $shippingCountryOptions
-     * @param list<CartError> $errors
-     */
+    private ?CartView $cartView;
+
+    /** @internal */
     public function __construct(
-        private CartSnapshot $snapshot,
-        private array $items,
-        private ?Currency $currency,
-        private ?Money $subtotal,
-        private ?ShippingQuote $shippingQuote,
-        private array $shippingCountryOptions,
-        private array $errors,
-        private readonly CartMutator $mutator,
-        private readonly CartViewFactory $views,
-        private bool $presentationResolved = true,
-    ) {}
+        private CartSnapshot $cartSnapshot,
+        private readonly CartMutator $cartMutator,
+        private readonly CartViewFactory $cartViewFactory,
+        bool $resolve = true,
+    ) {
+        // HTTP writes can discard selections without resolving their products first.
+        $this->cartView = $resolve ? $cartViewFactory->create($cartSnapshot) : null;
+    }
 
     /** @param array<string, string> $options */
     public function add(string $reference, int $quantity = 1, array $options = []): self
     {
-        return $this->mutate(fn(ProductRequestNormalizer $requestNormalizer): CartSnapshot => $this->mutator->add(
+        return $this->mutate(fn(ProductRequestNormalizer $requestNormalizer): CartSnapshot => $this->cartMutator->add(
             request: ProductRequestData::parse([
                 'reference' => $reference,
                 'quantity' => $quantity,
@@ -62,7 +57,7 @@ final class Cart
 
     public function update(string $itemId, int $quantity, ?string $revision = null): self
     {
-        return $this->mutate(fn(ProductRequestNormalizer $requestNormalizer): CartSnapshot => $this->mutator->update(
+        return $this->mutate(fn(ProductRequestNormalizer $requestNormalizer): CartSnapshot => $this->cartMutator->update(
             itemId: $itemId,
             quantity: $quantity,
             revision: $revision ?? $this->revision(),
@@ -72,12 +67,12 @@ final class Cart
 
     public function remove(string $itemId, ?string $revision = null): self
     {
-        return $this->mutate(fn(): CartSnapshot => $this->mutator->remove($itemId, $revision ?? $this->revision()));
+        return $this->mutate(fn(): CartSnapshot => $this->cartMutator->remove($itemId, $revision ?? $this->revision()));
     }
 
     public function updateShippingCountry(?string $shippingCountry, ?string $revision = null): self
     {
-        return $this->mutate(fn(): CartSnapshot => $this->mutator->updateShippingCountry(
+        return $this->mutate(fn(): CartSnapshot => $this->cartMutator->updateShippingCountry(
             $shippingCountry,
             $revision ?? $this->revision(),
         ));
@@ -85,15 +80,13 @@ final class Cart
 
     public function clear(?string $revision = null): self
     {
-        return $this->mutate(fn(): CartSnapshot => $this->mutator->clear($revision ?? $this->revision()));
+        return $this->mutate(fn(): CartSnapshot => $this->cartMutator->clear($revision ?? $this->revision()));
     }
 
     /** @return list<CartItem> */
     public function items(): array
     {
-        $this->resolvePresentation();
-
-        return $this->items;
+        return $this->cartView()->items;
     }
 
     public function item(string $id): ?CartItem
@@ -109,20 +102,18 @@ final class Cart
 
     public function revision(): string
     {
-        return $this->snapshot->revision();
+        return $this->cartSnapshot->revision();
     }
 
     public function shippingCountry(): ?string
     {
-        return $this->snapshot->shippingCountry();
+        return $this->cartSnapshot->shippingCountry();
     }
 
     /** @return array<string, string> Supported code-to-name choices for this Cart. */
     public function shippingCountryOptions(): array
     {
-        $this->resolvePresentation();
-
-        return $this->shippingCountryOptions;
+        return $this->cartView()->shippingCountryOptions;
     }
 
     public function count(): int
@@ -137,24 +128,18 @@ final class Cart
 
     public function currency(): ?Currency
     {
-        $this->resolvePresentation();
-
-        return $this->currency;
+        return $this->cartView()->currency;
     }
 
     public function subtotal(): ?Money
     {
-        $this->resolvePresentation();
-
-        return $this->subtotal;
+        return $this->cartView()->subtotal;
     }
 
     /** Preview only; Checkout resolves shipping again before creating a Session. */
     public function shippingQuote(): ?ShippingQuote
     {
-        $this->resolvePresentation();
-
-        return $this->shippingQuote;
+        return $this->cartView()->shippingQuote;
     }
 
     public function isEmpty(): bool
@@ -170,9 +155,7 @@ final class Cart
     /** @return list<CartError> */
     public function errors(): array
     {
-        $this->resolvePresentation();
-
-        return $this->errors;
+        return $this->cartView()->errors;
     }
 
     /** @param Closure(ProductRequestNormalizer): CartSnapshot $operation */
@@ -181,7 +164,7 @@ final class Cart
         $checkoutResolver = null;
         // Removal and clearing must remain possible without a working catalogue.
         $resolver = function () use (&$checkoutResolver): CheckoutResolver {
-            return $checkoutResolver ??= $this->views->createCheckoutResolver();
+            return $checkoutResolver ??= $this->cartViewFactory->createCheckoutResolver();
         };
         $requestNormalizer = new ProductRequestNormalizer(
             resolveProduct: static fn(string $reference): Product => $resolver()->resolveProduct($reference),
@@ -191,41 +174,30 @@ final class Cart
         );
 
         try {
-            $snapshot = $operation($requestNormalizer);
-            $next = $this->views->create($snapshot, $this->mutator, checkoutResolver: $checkoutResolver);
+            $cartSnapshot = $operation($requestNormalizer);
+            $cartView = $this->cartViewFactory->create($cartSnapshot, $checkoutResolver);
         } catch (Throwable $error) {
-            $current = $error instanceof CartMutationException ? $error->current() : null;
+            $currentCartSnapshot = $error instanceof CartMutationException ? $error->current() : null;
 
-            // Keep the caller's stale view unchanged; conflict recovery gets a separate current Cart rather than silently retrying the write.
+            // Return the current Cart on conflict while leaving the caller's stale view unchanged.
             throw new CartException(
-                $this->views->error($error),
-                $current === null ? null : $this->views->create($current, $this->mutator),
+                $this->cartViewFactory->error($error),
+                $currentCartSnapshot === null ? null : new self(
+                    cartSnapshot: $currentCartSnapshot,
+                    cartMutator: $this->cartMutator,
+                    cartViewFactory: $this->cartViewFactory,
+                ),
             );
         }
 
-        $this->applyView($next);
+        $this->cartSnapshot = $cartSnapshot;
+        $this->cartView = $cartView;
 
         return $this;
     }
 
-    private function resolvePresentation(): void
+    private function cartView(): CartView
     {
-        // HTTP mutations start with selection state only.
-        // Resolve on a read or after the write, so clearing never needs the discarded products first.
-        if ($this->presentationResolved === false) {
-            $this->applyView($this->views->create($this->snapshot, $this->mutator));
-        }
-    }
-
-    private function applyView(self $next): void
-    {
-        $this->snapshot = $next->snapshot;
-        $this->items = $next->items;
-        $this->currency = $next->currency;
-        $this->subtotal = $next->subtotal;
-        $this->shippingQuote = $next->shippingQuote;
-        $this->shippingCountryOptions = $next->shippingCountryOptions;
-        $this->errors = $next->errors;
-        $this->presentationResolved = true;
+        return $this->cartView ??= $this->cartViewFactory->create($this->cartSnapshot);
     }
 }

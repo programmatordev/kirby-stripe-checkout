@@ -8,7 +8,6 @@ use Brick\Money\Currency;
 use Brick\Money\Money;
 use Closure;
 use Kirby\Cms\App;
-use ProgrammatorDev\StripeCheckout\Cart\Cart;
 use ProgrammatorDev\StripeCheckout\Cart\CartError;
 use ProgrammatorDev\StripeCheckout\Cart\CartErrorCode;
 use ProgrammatorDev\StripeCheckout\Cart\CartItem;
@@ -47,23 +46,8 @@ final class CartViewFactory
         return ($this->checkoutResolverFactory)();
     }
 
-    public function create(CartSnapshot $snapshot, CartMutator $mutator, bool $resolve = true, ?CheckoutResolver $checkoutResolver = null): Cart
+    public function create(CartSnapshot $cartSnapshot, ?CheckoutResolver $checkoutResolver = null): CartView
     {
-        if ($resolve === false) {
-            return new Cart(
-                snapshot: $snapshot,
-                items: [],
-                currency: null,
-                subtotal: null,
-                shippingQuote: null,
-                shippingCountryOptions: [],
-                errors: [],
-                mutator: $mutator,
-                views: $this,
-                presentationResolved: false,
-            );
-        }
-
         $currency = null;
         $subtotal = null;
         $shippingQuote = null;
@@ -80,7 +64,7 @@ final class CartViewFactory
             $errors[] = $this->error($error);
         }
 
-        foreach ($snapshot->entries() as $entry) {
+        foreach ($cartSnapshot->entries() as $entry) {
             try {
                 $checkoutResolver ??= $this->createCheckoutResolver();
                 $purchaseItem = $checkoutResolver->resolveCartPurchase($entry->request());
@@ -106,7 +90,7 @@ final class CartViewFactory
 
         $checkoutContext = null;
 
-        if ($snapshot->entries() !== [] && $errors === [] && $checkoutResolver !== null) {
+        if ($cartSnapshot->entries() !== [] && $errors === [] && $checkoutResolver !== null) {
             try {
                 $checkoutContext = $checkoutResolver->checkoutContext(
                     $checkoutItems,
@@ -121,7 +105,7 @@ final class CartViewFactory
         // Shipping availability does not change the resolved merchandise subtotal.
         $resolvedSubtotal = $errors === [] ? $subtotal : null;
 
-        if ($snapshot->entries() !== []) {
+        if ($cartSnapshot->entries() !== []) {
             if ($checkoutContext === null) {
                 // Without one complete valid Checkout context, neither the need for shipping nor its available options can be trusted.
                 $shippingQuote = ShippingQuote::unavailable();
@@ -133,7 +117,7 @@ final class CartViewFactory
                 try {
                     $shippingQuote = $checkoutResolver->resolveShippingQuote(
                         $checkoutContext,
-                        $checkoutResolver->shippingContext($snapshot->shippingCountry()),
+                        $checkoutResolver->shippingContext($cartSnapshot->shippingCountry()),
                     );
 
                     if ($shippingQuote?->status() === ShippingQuoteStatus::Unavailable) {
@@ -151,16 +135,13 @@ final class CartViewFactory
         }
 
         // Keep readable lines, but never present their partial sum as the whole cart.
-        return new Cart(
-            snapshot: $snapshot,
+        return new CartView(
             items: $items,
             currency: $currency,
             subtotal: $resolvedSubtotal,
             shippingQuote: $shippingQuote,
             shippingCountryOptions: $shippingCountryOptions,
             errors: $errors,
-            mutator: $mutator,
-            views: $this,
         );
     }
 
