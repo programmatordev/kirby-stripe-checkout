@@ -1237,6 +1237,29 @@ final class CheckoutRoutesTest extends KirbyTestCase
         yield 'different language' => [UiMode::Embedded, 'pt'];
     }
 
+    #[DataProvider('uiModes')]
+    public function testCompletedCartAlreadyClearedInAnotherTabBlocksTheStaleForm(UiMode $uiMode): void
+    {
+        $this->restart($uiMode);
+        $firstBody = $this->submission(CheckoutSource::Cart);
+        $secondBody = (new StripeCheckout($this->kirby))->checkout()->submissionData();
+        $this->assertSame(201, $this->send($firstBody)->code());
+        $this->completeCheckout($firstBody);
+        $providerRequestCount = count($this->requests);
+
+        // Reading the Cart applies the deferred clear before the second tab submits.
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $this->assertSame(0, $stripeCheckout->cart()?->count());
+
+        $response = $this->sendForm($secondBody, 'application/json');
+        $this->assertError($response, 409, 'checkout.attempt_conflict', false);
+        $json = $this->body($response);
+        $this->assertFalse($json['canSubmit']);
+        $this->assertArrayNotHasKey('submissionData', $json);
+        $this->assertCount($providerRequestCount, $this->requests);
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
     public function testHostedFormShowsTheCompletedCartErrorWithoutBlockingTheNewCart(): void
     {
         $firstBody = $this->submission(CheckoutSource::Cart);
@@ -2183,7 +2206,9 @@ final class CheckoutRoutesTest extends KirbyTestCase
             },
         ]]);
 
-        $this->assertError($this->sendForm($body, 'application/json'), 409, 'checkout.attempt_conflict', false);
+        $response = $this->sendForm($body, 'application/json');
+        $this->assertError($response, 409, 'checkout.attempt_conflict', false);
+        $this->assertFalse($this->body($response)['canSubmit']);
         $this->assertSame([], (new BrowserAttemptStore($session))->acceptedOrderPageUuidsForCart($originalCart, new DateTimeImmutable()));
         $this->assertSame([], array_column($this->requests, 'method'));
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());

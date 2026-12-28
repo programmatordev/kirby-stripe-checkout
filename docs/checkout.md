@@ -178,7 +178,7 @@ If a webhook completes Checkout and the browser never follows the return URL, th
 
 For example, the customer opens two Cart forms and completes Checkout in the first tab. If submitting the second form triggers the deferred clear, the plugin rejects the submission with `checkout.attempt_closed` without creating another Order or calling Stripe. JSON returns HTTP 409 with `canSubmit: false` for that form. Hosted forms redirect back with the error, and the shopper can start a new Cart.
 
-This also applies when the tabs use different languages. If the Cart has already been cleared or edited, the usual revision check rejects the stale form.
+This also applies when the tabs use different languages. If the Cart has already been cleared or edited, the revision check rejects the stale form. JSON returns HTTP 409 with `checkout.attempt_conflict` and `canSubmit: false`. After refreshing the Cart, call `checkout()` again to render the form with fresh submission data.
 
 If two submissions use the same attempt and one completes Checkout while the other is still validating, a verified completion takes precedence over the validation error only when the selections match. The matching submission receives `checkout.attempt_closed` with the [translatable](translations.md) message `checkout.already_completed`. Checkout completion alone does not confirm payment.
 

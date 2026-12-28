@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use Kirby\Cms\App;
+use ProgrammatorDev\StripeCheckout\Cart\CartErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutError;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
@@ -48,9 +49,13 @@ final readonly class CheckoutFailureMapper
 
     public function map(Throwable $failure, ?CheckoutRecovery $checkoutRecovery = null): CheckoutHttpFailure
     {
+        // A stale Cart form must be blocked even before authorization provides a recovery decision.
+        // Other failures share the public attempt conflict code and can still allow resubmission.
+        $isCartRevisionConflict = $failure instanceof CheckoutInputException && $failure->errorCode() === CartErrorCode::REVISION_CONFLICT;
         $code = match (true) {
             // A verified completion supersedes the losing submission's validation error.
             $checkoutRecovery?->completedDuringValidation => CheckoutErrorCode::ATTEMPT_CLOSED,
+            $isCartRevisionConflict => CheckoutErrorCode::ATTEMPT_CONFLICT,
             $failure instanceof CheckoutInputException => $this->inputErrorCode($failure),
             $failure instanceof CheckoutSessionException => $failure->errorCode(),
             $failure instanceof ConfigurationException => $failure->errorCode() === ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH
@@ -113,6 +118,7 @@ final readonly class CheckoutFailureMapper
                 retryable: $retryable,
             ),
             httpStatus: $httpStatus,
+            canSubmit: !$isCartRevisionConflict && $checkoutRecovery?->decision !== CheckoutRecoveryDecision::Stop,
         );
     }
 

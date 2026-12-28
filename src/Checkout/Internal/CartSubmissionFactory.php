@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use DateTimeImmutable;
 use Kirby\Session\Session;
+use ProgrammatorDev\StripeCheckout\Cart\CartErrorCode;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartStoreInterface;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
@@ -38,7 +39,7 @@ final readonly class CartSubmissionFactory
         $cartSnapshot = $this->cartStore->read();
 
         if ($cartRevision !== $cartSnapshot->revision()) {
-            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+            throw new CheckoutInputException(CartErrorCode::REVISION_CONFLICT);
         }
 
         return $cartSnapshot;
@@ -80,7 +81,7 @@ final readonly class CartSubmissionFactory
                 $currentCartSnapshot->id() !== $cartSnapshot->id()
                 || $currentCartSnapshot->revision() !== $cartSnapshot->revision()
             ) {
-                throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+                throw new CheckoutInputException(CartErrorCode::REVISION_CONFLICT);
             }
 
             return $this->browserAttemptStore->bindAttempt(

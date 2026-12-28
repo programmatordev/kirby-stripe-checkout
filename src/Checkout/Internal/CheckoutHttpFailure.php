@@ -12,6 +12,7 @@ final readonly class CheckoutHttpFailure
     public function __construct(
         private CheckoutError $error,
         private int $httpStatus,
+        private bool $canSubmit,
     ) {}
 
     public function error(): CheckoutError
@@ -22,5 +23,10 @@ final readonly class CheckoutHttpFailure
     public function httpStatus(): int
     {
         return $this->httpStatus;
+    }
+
+    public function canSubmit(): bool
+    {
+        return $this->canSubmit;
     }
 }

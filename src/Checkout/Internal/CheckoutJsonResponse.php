@@ -46,10 +46,10 @@ final class CheckoutJsonResponse
 
         if ($checkoutRecovery !== null) {
             $body += $this->submissionUpdate($checkoutRecovery->browserAttempt, $checkoutRecovery->submittedInput);
+        }
 
-            if ($checkoutRecovery->decision === CheckoutRecoveryDecision::Stop) {
-                $body['canSubmit'] = false;
-            }
+        if ($httpFailure->canSubmit() === false) {
+            $body['canSubmit'] = false;
         }
 
         return Response::json($body, code: $httpFailure->httpStatus(), headers: CheckoutEndpoint::HEADERS);
