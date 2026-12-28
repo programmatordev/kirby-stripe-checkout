@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use Closure;
+use InvalidArgumentException;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -24,7 +25,6 @@ use ProgrammatorDev\StripeCheckout\Shipping\Internal\ShippingQuotePipeline;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
-use ProgrammatorDev\StripeCheckout\Shipping\StripeShippingCountryRegistry;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\PriceResolver;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
@@ -160,23 +160,17 @@ final class CheckoutResolver
         return $context;
     }
 
-    /** Maps the optional direct-input country to the same trusted policy used by Cart Checkout. */
-    public function directShippingContext(mixed $shippingCountry = null): ShippingContext
+    public function directShippingContext(?string $shippingCountry = null): ShippingContext
     {
-        if (
-            $shippingCountry !== null
-            && (
-                is_string($shippingCountry) === false
-                || (new StripeShippingCountryRegistry())->supports($shippingCountry) === false
-            )
-        ) {
-            throw new CheckoutInputException(ShippingErrorCode::COUNTRY_INVALID);
+        try {
+            return $this->shippingContext($shippingCountry);
+        } catch (InvalidArgumentException $error) {
+            // Tax settings come from enums, so only the submitted country can fail ShippingContext validation here.
+            throw new CheckoutInputException(ShippingErrorCode::COUNTRY_INVALID, previous: $error);
         }
-
-        return $this->shippingContext($shippingCountry);
     }
 
-    /** Applies the settings-owned tax policy to a trusted shipping country. */
+    /** Applies the same shipping tax policy to Cart and Direct Checkout. */
     public function shippingContext(?string $shippingCountry): ShippingContext
     {
         $settings = $this->settings;

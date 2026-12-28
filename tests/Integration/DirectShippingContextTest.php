@@ -5,10 +5,8 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Brick\Money\Money;
-use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\CartErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
-use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Exception\MoneyException;
@@ -133,27 +131,6 @@ final class DirectShippingContextTest extends KirbyTestCase
             new ProductRequest('limited-product'),
             new ProductRequest('limited-product', 2),
         ]));
-    }
-
-    #[DataProvider('invalidShippingCountries')]
-    public function testDirectInputRejectsInvalidShippingCountries(mixed $shippingCountry): void
-    {
-        try {
-            (new RuntimeFactory($this->kirby))->checkoutResolver()->directShippingContext($shippingCountry);
-            self::fail('The direct shipping country should be rejected.');
-        } catch (CheckoutInputException $error) {
-            $this->assertSame(ShippingErrorCode::COUNTRY_INVALID, $error->errorCode());
-        }
-    }
-
-    /** @return iterable<string, array{mixed}> */
-    public static function invalidShippingCountries(): iterable
-    {
-        yield 'empty string' => [''];
-        yield 'lowercase code' => ['pt'];
-        yield 'unsupported code' => ['CU'];
-        yield 'integer' => [1];
-        yield 'array' => [[]];
     }
 
     public function testDigitalOnlyDirectInputSkipsShippingResolution(): void

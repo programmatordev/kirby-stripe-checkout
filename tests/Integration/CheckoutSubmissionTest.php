@@ -509,7 +509,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
     /** @param array<string, mixed> $changes */
     #[DataProvider('invalidInput')]
-    public function testInvalidTransportDoesNotResolveOrBind(array $changes, string $errorCode): void
+    public function testInvalidInputDoesNotResolveOrBind(array $changes, string $errorCode): void
     {
         $submissionData = $this->bootstrapData();
         $body = [...$submissionData, 'items' => [['reference' => 'shirt']], ...$changes];
@@ -517,7 +517,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
 
         try {
             $this->createSubmission();
-            $this->fail('Expected invalid transport.');
+            $this->fail('Expected invalid input.');
         } catch (CheckoutInputException $error) {
             $this->assertSame($errorCode, $error->errorCode());
             $this->assertSame([], $this->resolved);
@@ -542,8 +542,11 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         yield 'JSON options list' => [['items' => [['reference' => 'shirt', 'options' => []]]], SelectionErrorCode::INVALID];
         yield 'protected line price' => [['items' => [['reference' => 'shirt', 'price' => '0.01']]], SelectionErrorCode::INVALID];
         yield 'internal options key' => [['items' => [['reference' => 'shirt', 'selectedOptions' => []]]], SelectionErrorCode::INVALID];
-        yield 'country type' => [['shippingCountry' => []], ShippingErrorCode::COUNTRY_INVALID];
-        yield 'country value' => [['shippingCountry' => 'unsupported'], ShippingErrorCode::COUNTRY_INVALID];
+        yield 'array country' => [['shippingCountry' => []], ShippingErrorCode::COUNTRY_INVALID];
+        yield 'integer country' => [['shippingCountry' => 1], ShippingErrorCode::COUNTRY_INVALID];
+        yield 'empty JSON country' => [['shippingCountry' => ''], ShippingErrorCode::COUNTRY_INVALID];
+        yield 'lowercase country code' => [['shippingCountry' => 'pt'], ShippingErrorCode::COUNTRY_INVALID];
+        yield 'unsupported country code' => [['shippingCountry' => 'CU'], ShippingErrorCode::COUNTRY_INVALID];
     }
 
     #[DataProvider('invalidBodies')]
