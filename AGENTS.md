@@ -5,6 +5,7 @@
 - Design the plugin from the Kirby developer's point of view. Prefer an intuitive, discoverable API and the fewest reasonable setup steps.
 - Automate deterministic setup and integration work when it remains transparent and debuggable. Do not hide important behavior behind surprising conventions.
 - Keep storefront integrations simple by handling workflow decisions within the plugin whenever possible. A standard integration should work without requiring developers to determine whether Checkout can be submitted, retried or resumed. Expose that information for optional UI enhancements while keeping correctness independent of those enhancements.
+- Support both native HTML and JavaScript-driven storefront integrations. Keep each workflow internally consistent. Avoid introducing fallback logic for the absence of JavaScript in workflows that already require it.
 - Be opinionated about the common path while providing focused extension points for legitimate store-specific requirements.
 - Keep the core suitable for different product and order models. Do not encode assumptions that only fit one storefront.
 - Prefer simple, current solutions over abstractions created only for hypothetical future needs.
