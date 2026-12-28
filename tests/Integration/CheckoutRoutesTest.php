@@ -1287,7 +1287,8 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
     }
 
-    public function testHostedFormShowsTheCompletedCartErrorWithoutBlockingTheNewCart(): void
+    #[DataProvider('completedCartFormAttempts')]
+    public function testHostedFormShowsTheCompletedCartErrorWithoutBlockingTheNewCart(int $additionalForms): void
     {
         $firstBody = $this->submission(CheckoutSource::Cart);
         $stripeCheckout = new StripeCheckout($this->kirby);
@@ -1302,6 +1303,11 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertIsString($location);
 
         $stripeCheckout->cart()?->add('product');
+
+        for ($index = 0; $index < $additionalForms; $index++) {
+            $stripeCheckout->checkout(CheckoutSource::Direct);
+        }
+
         $checkoutBootstrap = $this->checkoutAt($location, CheckoutSource::Cart);
         $this->assertSame('checkout.attempt_closed', $checkoutBootstrap->error()?->code());
         $this->assertTrue($checkoutBootstrap->canSubmit());
@@ -1309,6 +1315,14 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $this->createdSessionId = 'cs_test_new_cart';
         $this->assertSame(201, $this->sendForm($checkoutBootstrap->submissionData(), 'application/json')->code());
+    }
+
+    /** @return iterable<string, array{int}> */
+    public static function completedCartFormAttempts(): iterable
+    {
+        yield 'second attempt retained' => [0];
+        // The completed purchase keeps one of the 100 slots, so the second tab's unused attempt is evicted first.
+        yield 'second attempt evicted' => [99];
     }
 
     #[DataProvider('uiModes')]

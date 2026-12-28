@@ -62,7 +62,7 @@ final class CheckoutFormResultStore
             $results[$reference] = new CheckoutFormResult(
                 error: $error,
                 context: CheckoutFormResultContext::fromAttempt($browserAttempt),
-                decision: $checkoutRecovery->decision,
+                decision: $checkoutRecovery->hostedFormDecision(),
                 attemptToken: $browserAttempt->token(),
                 retryInput: $retryInput,
                 expiresAt: BrowserAttemptStore::retainedUntil($browserAttempt),

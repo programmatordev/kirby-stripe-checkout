@@ -16,6 +16,21 @@ final readonly class CheckoutRecovery
         public bool $completedDuringValidation = false,
     ) {}
 
+    public function hostedFormDecision(): CheckoutRecoveryDecision
+    {
+        // Another tab completed the Cart before this form bound a purchase.
+        // Stop the stale submission, but let the redirected page start a new Cart even if the unused token is evicted.
+        if (
+            $this->decision === CheckoutRecoveryDecision::Stop
+            && $this->submittedInput->checkoutSource() === CheckoutSource::Cart
+            && $this->browserAttempt->boundAt() === null
+        ) {
+            return CheckoutRecoveryDecision::Fresh;
+        }
+
+        return $this->decision;
+    }
+
     public function retryInput(?CheckoutSubmissionInput $previousRetryInput): ?CheckoutSubmissionInput
     {
         // The Cart revision is already verified when the browser attempt is loaded.
