@@ -127,7 +127,11 @@ No setup is required. To match your site design, copy [the bundled error snippet
 
 ## Browser returns
 
-Hosted success and embedded return navigation pass through fixed, language-aware plugin routes. Those routes retrieve the current Checkout Session, run the same guarded reconciliation used by webhooks, commit the authoritative Order state and then redirect to the destination saved when the Session was created. Browser navigation itself is never payment proof.
+Hosted success and Embedded return navigation pass through fixed, language-aware plugin routes. Browser navigation itself is never payment proof.
+
+When the matching Order already records `paid` or `no_payment_required`, the return uses that confirmation without contacting Stripe. Otherwise, the plugin retrieves the current Checkout Session and applies the same guarded Order update used by webhooks. It never waits for payment to settle.
+
+If a concurrent Order update invalidates the Stripe response, the plugin discards it and retrieves fresh details, including any payment instructions. The plugin allows up to two retries. If all three reads conflict, the result is unavailable. A pending payment alone never triggers a retry.
 
 A complete Session redirects to the saved `successDestination`, including when an asynchronous payment remains pending. An embedded open or expired Session redirects to `returnDestination`. When the same browser still owns the attempt and the destination is on the Kirby site, its template can consume the result:
 
@@ -174,7 +178,7 @@ This action copy follows the result's same-browser, same-destination, one-use an
 
 Every browser result reference is bound to its native session and exact destination, expires after 15 minutes and is consumed once. Templates and snippets can read the same result throughout the request while the original customer is active. During temporary impersonation of another user, `checkoutResult()` returns `null`. The original customer can still access the result when impersonation ends.
 
-An authoritative complete return clears only the unchanged Cart from the initiating browser. A changed Cart, Direct checkout, missing browser binding, open/expired Session or unavailable read is preserved. Reconciliation still runs without browser authority, but that request cannot expose an Order result or clear browser state. External destinations receive no result reference; a matching local Cart may still be cleared after authoritative completion.
+An authoritative complete return clears only the unchanged Cart from the initiating browser. A changed Cart, Direct Checkout, missing browser binding, open or expired Session or unavailable result leaves the Cart intact. The plugin can still reconcile an Order without a browser binding, but that request cannot expose an Order result or clear browser state. External destinations receive no result reference. A matching local Cart may still be cleared after authoritative completion.
 
 If a webhook completes Checkout and the browser never follows the return URL, the next Cart read, Cart mutation, Cart Checkout bootstrap or fresh Cart submission checks the retained accepted attempt against the local Order. The plugin clears only the unchanged Cart for the same browser and actor. Direct Checkout never clears the Cart.
 

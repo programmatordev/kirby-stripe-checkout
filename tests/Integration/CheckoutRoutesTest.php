@@ -2508,6 +2508,36 @@ final class CheckoutRoutesTest extends KirbyTestCase
         yield 'embedded completion' => [UiMode::Embedded, 'return_url', CheckoutResultReason::EmbeddedReturn];
     }
 
+    #[DataProvider('providerReturnModes')]
+    public function testReturnUsesConfirmedPaymentEvenWhenStripeIsUnavailable(
+        UiMode $uiMode,
+        string $requestUrlKey,
+        CheckoutResultReason $reason,
+    ): void {
+        $this->restart($uiMode, ['settings' => ['successDestination' => '/completed']]);
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        $returnUrl = $this->requests[0]['parameters'][$requestUrlKey];
+        $this->assertIsString($returnUrl);
+        $this->completeCheckout($body);
+        $providerRequestCount = count($this->requests);
+        $this->readUnavailable = true;
+
+        $returned = $this->sendNavigation(str_replace('{CHECKOUT_SESSION_ID}', $this->createdSessionId, $returnUrl));
+        $this->assertCount($providerRequestCount, $this->requests);
+        $location = $returned->headers()['Location'] ?? null;
+        $this->assertIsString($location);
+        $this->assertStringStartsWith('https://kirby-stripe-checkout.test/en/completed?', $location);
+
+        $this->setRequest($location);
+        $result = (new StripeCheckout($this->kirby))->checkoutResult();
+        $this->assertNotNull($result);
+        $this->assertSame($reason, $result->reason());
+        $this->assertSame(CheckoutStatus::Complete, $result->checkoutStatus());
+        $this->assertSame(PaymentStatus::Paid, $result->paymentStatus());
+        $this->assertNull($result->resumableCheckoutSource());
+    }
+
     public function testWebhookOnlyCompletionClearsTheExactCartOnItsNextReadWithoutAProviderRequest(): void
     {
         $body = $this->submission(CheckoutSource::Cart);
@@ -3121,7 +3151,8 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, $this->requests);
     }
 
-    public function testMismatchedReturnSessionPerformsNoProviderReadAndExposesNoOrderFacts(): void
+    #[DataProvider('mismatchedReturnOrderStates')]
+    public function testMismatchedReturnSessionPerformsNoProviderReadAndExposesNoOrderFacts(bool $alreadyPaid): void
     {
         $this->restart(options: ['settings' => ['successDestination' => '/completed']]);
         $body = $this->submission();
@@ -3129,11 +3160,16 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $parameters = $this->requests[0]['parameters'];
         $this->assertIsString($parameters['success_url']);
 
+        if ($alreadyPaid) {
+            $this->completeCheckout($body);
+        }
+
+        $providerRequestCount = count($this->requests);
         $returned = $this->sendNavigation(str_replace('{CHECKOUT_SESSION_ID}', 'cs_other', $parameters['success_url']));
         $location = $returned->headers()['Location'] ?? null;
         $this->assertIsString($location);
         $this->assertStringStartsWith('https://kirby-stripe-checkout.test/en/completed?', $location);
-        $this->assertCount(1, $this->requests);
+        $this->assertCount($providerRequestCount, $this->requests);
 
         $this->setRequest($location);
         $result = (new StripeCheckout($this->kirby))->checkoutResult();
@@ -3141,6 +3177,14 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(CheckoutResultReason::HostedSuccess, $result->reason());
         $this->assertFalse($result->isAvailable());
         $this->assertNull($result->order());
+        $this->assertNull($result->payment());
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function mismatchedReturnOrderStates(): iterable
+    {
+        yield 'open Order' => [false];
+        yield 'already paid Order' => [true];
     }
 
     public function testCompletedReturnWithoutBrowserBindingReconcilesWithoutClearingOrExposingAResult(): void

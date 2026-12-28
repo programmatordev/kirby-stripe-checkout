@@ -68,7 +68,11 @@ See [processing and acknowledgments](../docs/webhooks.md#processing-and-acknowle
 
 Stripe's [fulfillment guidance](https://docs.stripe.com/checkout/fulfillment?ui=full-page) calls for checking payment status, handling repeated notifications and using webhooks even when the customer never returns. Some payment methods settle after Checkout completes.
 
-The plugin keeps [Checkout and payment states](../docs/orders.md#separate-states) separate. A browser return can trigger a fresh Stripe lookup. The redirect itself proves nothing about payment.
+Stripe [recommends triggering fulfillment on the landing page](https://docs.stripe.com/checkout/fulfillment?ui=full-page#trigger-fulfillment-on-your-landing-page) in case the webhook is delayed. For [Embedded Checkout returns](https://docs.stripe.com/payments/checkout/custom-success-page?payment-ui=embedded-page), the Session status determines whether the customer can resume Checkout.
+
+The plugin keeps [Checkout and payment states](../docs/orders.md#separate-states) separate. The redirect itself proves nothing about payment. The browser return skips the Stripe lookup when the matching Order is already paid or requires no payment. Webhooks and manual sync can still refresh later details such as an invoice.
+
+Other browser returns use the same reconciliation loop as webhooks. If a concurrent Order update invalidates a Stripe read, the plugin reloads the Order and reads Stripe again. This lets a customer see current payment instructions, such as a Multibanco reference, which the saved Payment omits. The plugin limits retries to two per reconciliation and never polls for payment to settle.
 
 For example, a completed Checkout with a pending bank payment can clear the unchanged Cart. Wait for the confirmed payment outcome before shipping. A later asynchronous success or failure updates the same Order. For a completed zero-total Checkout, no payment is required.
 

@@ -40,12 +40,13 @@ final class CheckoutProviderReturnEndpoint
             $sessionId = OrderData::nonEmptyString($query->get(CheckoutUrlBuilder::SESSION_ID_QUERY_KEY));
             $runtimeFactory = new RuntimeFactory($this->kirby);
             $orderPageStore = $runtimeFactory->orderPageStore();
-            $orderData = $orderPageStore->orderData($pageUuid);
+            $storedOrder = $orderPageStore->readOrder($pageUuid);
 
-            if ($orderData === null) {
+            if ($storedOrder === null) {
                 return CheckoutResultResponse::redirect($fallbackUrl);
             }
 
+            $orderData = $storedOrder->data;
             $checkoutAttempt = OrderData::map($orderData['checkoutAttempt']);
 
             if (UiMode::from(OrderData::string($checkoutAttempt['uiMode'])) !== $this->uiMode) {
@@ -57,34 +58,36 @@ final class CheckoutProviderReturnEndpoint
             $canResumeCheckout = false;
             $paymentIntentId = null;
             $nextAction = null;
-            $savedSessionId = $orderData['stripeCheckoutSessionId'] ?? null;
 
-            // The query Session ID is untrusted. Read Stripe only after it exactly matches the Session persisted for this Order.
-            if ($savedSessionId === $sessionId) {
-                try {
-                    $reconciliation = $runtimeFactory->checkoutSessionReconciler()->reconcileResult($pageUuid, $sessionId);
-                    $page = $reconciliation->orderPageOrFail();
-                    $orderData = $orderPageStore->data($page);
-                    $checkoutStatus = CheckoutStatus::from(OrderData::string($orderData['checkoutStatus']));
-                    $paymentStatus = PaymentStatus::from(OrderData::string($orderData['paymentStatus']));
-                    $canResumeCheckout = $this->uiMode === UiMode::Embedded
-                        && $checkoutStatus === CheckoutStatus::Open
-                        && OrderData::date($orderData['checkoutExpiresAt']) > new DateTimeImmutable();
-                    $observedAction = $reconciliation->nextAction();
+            try {
+                $reconciliation = $runtimeFactory->checkoutSessionReconciler()->reconcileReturn($storedOrder, $sessionId);
+                $orderPage = $reconciliation->orderPageOrFail();
 
-                    // Keep return-time instructions only while the Checkout remains usable or completed with payment pending.
-                    // The result resolver also requires the same PaymentIntent before exposing them.
-                    if (
-                        $observedAction !== null
-                        && $checkoutStatus !== CheckoutStatus::Expired
-                        && in_array($paymentStatus, [PaymentStatus::Unpaid, PaymentStatus::Pending], true)
-                    ) {
-                        $paymentIntentId = $reconciliation->paymentIntentId();
-                        $nextAction = $observedAction;
-                    }
-                } catch (CheckoutSessionException|ConfigurationException|OrderDataException|OrderQueryException|OrderStorageException|ValueError) {
-                    // Browser navigation cannot establish provider facts. Preserve the saved safe destination and expose only an unavailable result.
+                // A webhook may have updated the Order even when this request made no changes.
+                // Reuse the validated data only for the original Page instance.
+                if ($orderPage !== $storedOrder->orderPage) {
+                    $orderData = $orderPageStore->data($orderPage);
                 }
+
+                $checkoutStatus = CheckoutStatus::from(OrderData::string($orderData['checkoutStatus']));
+                $paymentStatus = PaymentStatus::from(OrderData::string($orderData['paymentStatus']));
+                $canResumeCheckout = $this->uiMode === UiMode::Embedded
+                    && $checkoutStatus === CheckoutStatus::Open
+                    && OrderData::date($orderData['checkoutExpiresAt']) > new DateTimeImmutable();
+                $observedAction = $reconciliation->nextAction();
+
+                // Keep return-time instructions only while the Checkout remains usable or completed with payment pending.
+                // The result resolver also requires the same PaymentIntent before exposing them.
+                if (
+                    $observedAction !== null
+                    && $checkoutStatus !== CheckoutStatus::Expired
+                    && in_array($paymentStatus, [PaymentStatus::Unpaid, PaymentStatus::Pending], true)
+                ) {
+                    $paymentIntentId = $reconciliation->paymentIntentId();
+                    $nextAction = $observedAction;
+                }
+            } catch (CheckoutSessionException|ConfigurationException|OrderDataException|OrderQueryException|OrderStorageException|ValueError) {
+                // Browser navigation cannot establish provider facts. Preserve the saved safe destination and expose only an unavailable result.
             }
 
             $destinationUrl = $this->destination($checkoutAttempt, $checkoutStatus);

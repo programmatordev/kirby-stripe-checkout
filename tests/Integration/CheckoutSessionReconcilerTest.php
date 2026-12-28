@@ -674,6 +674,79 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $this->assertSame('processed', $this->entries('events')[0]['status']);
     }
 
+    public function testBrowserReturnDropsStaleInstructionsAfterConcurrentPayment(): void
+    {
+        $pageUuid = $this->order->pageUuid();
+        $this->reconciler($this->gateway($this->record()))->reconcile($pageUuid, 'cs_current');
+        $storedOrder = $this->store->readOrder($pageUuid);
+        $this->assertNotNull($storedOrder);
+
+        // The return has loaded the pending Order, but the webhook commits before the return can write.
+        $paid = $this->record('complete', 'paid', 'succeeded');
+        $this->reconciler($this->gateway($paid))->reconcile($pageUuid, 'cs_current', $this->event('checkout.session.async_payment_succeeded'));
+        $action = PaymentAction::fromArray([
+            'type' => 'multibanco_display_details',
+            'multibanco_display_details' => ['reference' => '123456789'],
+        ]);
+        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
+        $gateway->expects($this->exactly(2))->method('retrieveForReconciliation')->willReturn(
+            $this->record(intentStatus: 'requires_action', action: $action),
+            $paid,
+        );
+        $result = $this->reconciler($gateway)->reconcileReturn($storedOrder, 'cs_current');
+
+        $this->assertSame('paid', $this->data($result->orderPageOrFail())['paymentStatus']);
+        $this->assertNull($result->nextAction());
+        $this->assertSame(['session.created', 'payment.pending', 'payment.succeeded'], array_map(static fn(LifecycleEvent $event): string => $event->type()->value, $this->deliveries()));
+    }
+
+    public function testBrowserReturnRetrievesCurrentPaymentInstructionsAfterConcurrentCheckoutCompletion(): void
+    {
+        $pageUuid = $this->order->pageUuid();
+        $open = $this->record('open', 'unpaid', 'requires_payment_method', invoiceId: null);
+        $this->reconciler($this->gateway($open))->reconcile($pageUuid, 'cs_current');
+        $storedOrder = $this->store->readOrder($pageUuid);
+        $this->assertNotNull($storedOrder);
+
+        $action = PaymentAction::fromArray([
+            'type' => 'multibanco_display_details',
+            'multibanco_display_details' => ['reference' => '123456789'],
+        ]);
+        $pending = $this->record(intentStatus: 'requires_action', action: $action);
+        $this->reconciler($this->gateway($pending))->reconcile($pageUuid, 'cs_current', $this->event());
+        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
+        $gateway->expects($this->exactly(2))->method('retrieveForReconciliation')->willReturn($open, $pending);
+
+        $result = $this->reconciler($gateway)->reconcileReturn($storedOrder, 'cs_current');
+
+        $data = $this->data($result->orderPageOrFail());
+        $this->assertSame('complete', $data['checkoutStatus']);
+        $this->assertSame('pending', $data['paymentStatus']);
+        $this->assertSame('123456789', $result->nextAction()?->details()['reference']);
+        $this->assertSame('pi_current', $result->paymentIntentId());
+        $this->assertSame(['session.created', 'payment.pending', 'payment.requiresAction'], array_map(static fn(LifecycleEvent $event): string => $event->type()->value, $this->deliveries()));
+        $this->assertSame(1, $this->entries('events')[0]['attempts']);
+    }
+
+    public function testBrowserReturnPreservesTheCurrentPaymentIntentOnAnOpenSessionAfterAConflict(): void
+    {
+        $pageUuid = $this->order->pageUuid();
+        $open = $this->record('open', 'unpaid', 'requires_payment_method', invoiceId: null);
+        $withoutPaymentIntent = new CheckoutSessionReconciliationRecord($open->session, $open->lineItems, null, null);
+        $this->reconciler($this->gateway($withoutPaymentIntent))->reconcile($pageUuid, 'cs_current');
+        $storedOrder = $this->store->readOrder($pageUuid);
+        $this->assertNotNull($storedOrder);
+        $this->reconciler($this->gateway($open))->reconcile($pageUuid, 'cs_current');
+        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
+        $gateway->expects($this->exactly(2))->method('retrieveForReconciliation')->willReturn($withoutPaymentIntent, $open);
+
+        $result = $this->reconciler($gateway)->reconcileReturn($storedOrder, 'cs_current');
+
+        $data = $this->data($result->orderPageOrFail());
+        $this->assertSame('open', $data['checkoutStatus']);
+        $this->assertSame('pi_current', $data['stripePaymentIntentId']);
+    }
+
     public function testConcurrentProcessorCompletingTheSameEventSuppressesLateNotifications(): void
     {
         $event = $this->event();
@@ -1125,6 +1198,14 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $this->assertSame('0', $data['total']);
         $this->assertNull(Payment::fromArray(OrderData::map($data['payment']))->stripePaymentIntentId());
         $this->assertNull(Payment::fromArray(OrderData::map($data['payment']))->amount());
+
+        $storedOrder = $this->store->readOrder($freeOrder->pageUuid());
+        $this->assertNotNull($storedOrder);
+        $gateway = new FakeCheckoutSessionGateway();
+        $result = $this->reconciler($gateway)->reconcileReturn($storedOrder, 'cs_current');
+        $this->assertSame('no_payment_required', $this->data($result->orderPageOrFail())['paymentStatus']);
+        $this->assertSame([], $gateway->reconciliationRetrievals);
+
         $this->assertSame(ReconciliationOutcome::NoChange, $reconciler->syncOrder($freeOrder->pageUuid())->outcome());
         $this->assertSame($data, $this->data($this->store->order($freeOrder->pageUuid())));
     }
@@ -1163,7 +1244,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         );
     }
 
-    private function reconciler(FakeCheckoutSessionGateway $gateway): CheckoutSessionReconciler
+    private function reconciler(CheckoutSessionGatewayInterface $gateway): CheckoutSessionReconciler
     {
         return new CheckoutSessionReconciler($this->store, new CheckoutSessionRetriever($gateway), CredentialMode::Test);
     }

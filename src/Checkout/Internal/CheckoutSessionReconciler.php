@@ -12,6 +12,7 @@ use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
+use ProgrammatorDev\StripeCheckout\Kirby\StoredOrder;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\LifecycleNotification;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
@@ -23,12 +24,15 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSerializer;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RefundCollection;
 use ProgrammatorDev\StripeCheckout\Order\Internal\StripeEventLedger;
+use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionObservation;
 use Stripe\Event;
 
 /** @internal Owns complete provider reads, fresh-state commits and Event outcomes; never creates a Session. */
 final class CheckoutSessionReconciler
 {
+    private const MAX_RECONCILIATION_ATTEMPTS = 3;
+
     public function __construct(
         private readonly OrderPageStore $orders,
         private readonly CheckoutSessionRetriever $retriever,
@@ -57,9 +61,7 @@ final class CheckoutSessionReconciler
                 return ReconciliationResult::failed(CheckoutErrorCode::SESSION_MISSING);
             }
 
-            $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
-
-            if ($this->credentialMode === CredentialMode::Unknown || $checkoutAttempt['credentialMode'] !== $this->credentialMode->value) {
+            if ($this->matchesCredentialMode($data) === false) {
                 return ReconciliationResult::failed(CheckoutErrorCode::SESSION_INCOMPATIBLE);
             }
 
@@ -96,21 +98,23 @@ final class CheckoutSessionReconciler
     public function reconcileResult(string $pageUuid, string $sessionId, ?Event $event = null): ReconciliationResult
     {
         $data = $this->orders->orderData($pageUuid) ?? throw new OrderDataException();
-        $order = OrderSerializer::context($data);
-        $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
-        $baseline = $data;
         $observation = null;
 
-        if (
-            $this->credentialMode === CredentialMode::Unknown
-            || ($checkoutAttempt['credentialMode'] ?? null) !== $this->credentialMode->value
-            || isset($data['stripeCheckoutSessionId']) && $data['stripeCheckoutSessionId'] !== $sessionId
-        ) {
+        if ($this->matchesCredentialMode($data) === false) {
+            throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
+        }
+
+        if (isset($data['stripeCheckoutSessionId']) && $data['stripeCheckoutSessionId'] !== $sessionId) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
         try {
-            $trigger = $event === null ? null : ReconciliationEvent::fromStripe($event, $order, $sessionId, $this->credentialMode);
+            $trigger = $event === null ? null : ReconciliationEvent::fromStripe(
+                event: $event,
+                order: OrderSerializer::context($data),
+                sessionId: $sessionId,
+                mode: $this->credentialMode,
+            );
 
             if ($trigger?->type === Event::PAYMENT_INTENT_REQUIRES_ACTION) {
                 // Early action Events can precede the local Session association.
@@ -118,7 +122,7 @@ final class CheckoutSessionReconciler
                 $paymentIntentId = $data['stripePaymentIntentId'] ?? null;
 
                 if ($paymentIntentId === null) {
-                    $observation = $this->retrieve($baseline, $sessionId);
+                    $observation = $this->retrieve($data, $sessionId);
                     $paymentIntentId = $observation->payment()->stripePaymentIntentId();
                 }
 
@@ -134,8 +138,34 @@ final class CheckoutSessionReconciler
             pageUuid: $pageUuid,
             sessionId: $sessionId,
             trigger: $trigger,
-            baseline: $baseline,
+            baseline: $data,
             observation: $observation,
+        );
+    }
+
+    public function reconcileReturn(StoredOrder $storedOrder, string $sessionId): ReconciliationResult
+    {
+        $data = $storedOrder->data;
+
+        // The Session ID comes from the browser. Even a saved confirmation must belong to this exact Session.
+        if (($data['stripeCheckoutSessionId'] ?? null) !== $sessionId) {
+            throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
+        }
+
+        if ($this->matchesCredentialMode($data) === false) {
+            throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
+        }
+
+        // These payment outcomes require completed Checkout. Pending payments still need Stripe's current instructions.
+        if (in_array($data['paymentStatus'], [PaymentStatus::Paid->value, PaymentStatus::NoPaymentRequired->value], true)) {
+            return ReconciliationResult::committed(orderPage: $storedOrder->orderPage, updated: false, checkoutStatusChanged: false);
+        }
+
+        return $this->reconcileOrder(
+            pageUuid: OrderData::pageUuid($data['uuid']),
+            sessionId: $sessionId,
+            trigger: null,
+            baseline: $data,
         );
     }
 
@@ -252,6 +282,11 @@ final class CheckoutSessionReconciler
             if (StripeEventLedger::isComplete($entries, $trigger)) {
                 return ReconciliationResult::committed(orderPage: $page, updated: false, checkoutStatusChanged: false);
             }
+
+            // An observation retrieved early for Event correlation must keep its original baseline.
+            if ($observation === null) {
+                $baseline = $data;
+            }
         }
 
         try {
@@ -262,14 +297,13 @@ final class CheckoutSessionReconciler
                     ?? throw new CheckoutSessionException(CheckoutErrorCode::SESSION_UNAVAILABLE, retryable: true);
             }
 
-            // Do not hold a filesystem write lock across provider requests.
-            // If commerce facts changed during the read, re-fetch rather than commit an older graph over the newer order.
-            for ($read = 0; $read < 3; $read++) {
-                // The early correlation read is already complete; the same locked conflict check protects its original baseline.
-                if ($observation === null) {
+            // Read Stripe outside the Order lock. Only a conflicting commerce update repeats the read.
+            for ($attempt = 0; $attempt < self::MAX_RECONCILIATION_ATTEMPTS; $attempt++) {
+                if ($attempt > 0) {
                     $baseline = $this->orders->orderData($pageUuid) ?? throw new OrderDataException();
-                    $observation = $this->retrieve($baseline, $sessionId);
                 }
+
+                $observation ??= $this->retrieve($baseline, $sessionId);
 
                 if ($trigger?->type === Event::PAYMENT_INTENT_REQUIRES_ACTION && $trigger->resourceId !== $observation->payment()->stripePaymentIntentId()) {
                     throw new OrderDataException();
@@ -298,58 +332,17 @@ final class CheckoutSessionReconciler
                 }
 
                 try {
-                    // These callbacks run inside the store's lock, using its freshly loaded order rather than the read baseline.
-                    $reduceOrder = function (array $data) use ($baseline, $observation, $trigger, $refunds, $disputes): array {
-                        /** @var array<string, mixed> $data */
-                        return $this->reduceObservation(
-                            data: $data,
-                            baseline: $baseline,
-                            observation: $observation,
-                            trigger: $trigger,
-                            refunds: $refunds,
-                            disputes: $disputes,
-                        );
-                    };
-                    $updated = false;
-                    $checkoutStatusChanged = false;
-                    $selectNotifications = function (array $before, array $after) use ($observation, $trigger, &$updated, &$checkoutStatusChanged): array {
-                        /** @var array<string, mixed> $before */
-                        /** @var array<string, mixed> $after */
-                        $notifications = $this->notificationsForObservation(
-                            before: $before,
-                            after: $after,
-                            observation: $observation,
-                            trigger: $trigger,
-                        );
-
-                        // Housekeeping counts only status changes made by this write.
-                        // A webhook may have completed Checkout while we were reading Stripe.
-                        $checkoutStatusChanged = $before['checkoutStatus'] !== $after['checkoutStatus'];
-                        // Manual sync also reports changes to other details and action-only deliveries.
-                        $updated = $this->commerceHash($before) !== $this->commerceHash($after) || $notifications !== [];
-
-                        return $notifications;
-                    };
-
-                    $page = $this->orders->update(
-                        uuid: $pageUuid,
-                        reduce: $reduceOrder,
-                        notifications: $selectNotifications,
-                        triggerType: $trigger?->type,
-                        triggerId: $trigger?->id,
-                    );
-
-                    $nextAction = $observation->payment()->nextAction();
-
-                    return ReconciliationResult::committed(
-                        orderPage: $page,
-                        updated: $updated,
-                        checkoutStatusChanged: $checkoutStatusChanged,
-                        paymentIntentId: $nextAction === null ? null : $observation->payment()->stripePaymentIntentId(),
-                        nextAction: $nextAction,
+                    return $this->commitObservation(
+                        pageUuid: $pageUuid,
+                        baseline: $baseline,
+                        observation: $observation,
+                        trigger: $trigger,
+                        refunds: $refunds,
+                        disputes: $disputes,
                     );
                 } catch (ReconciliationConflictException) {
-                    // A new complete provider read follows the fresh local state; no mutation is replayed.
+                    // Reloading the Order alone can lose details such as a pending payment's Multibanco reference.
+                    // Discard the stale observation so the next pass retrieves current Stripe data.
                     $observation = null;
                 }
             }
@@ -365,6 +358,67 @@ final class CheckoutSessionReconciler
 
             throw $error;
         }
+    }
+
+    /** @param array<string, mixed> $baseline */
+    private function commitObservation(
+        string $pageUuid,
+        array $baseline,
+        CheckoutSessionObservation $observation,
+        ?ReconciliationEvent $trigger,
+        ?RefundCollection $refunds,
+        ?DisputeCollection $disputes,
+    ): ReconciliationResult {
+        // These callbacks run inside the store's lock, using its freshly loaded order rather than the read baseline.
+        $reduceOrder = function (array $data) use ($baseline, $observation, $trigger, $refunds, $disputes): array {
+            /** @var array<string, mixed> $data */
+            return $this->reduceObservation(
+                data: $data,
+                baseline: $baseline,
+                observation: $observation,
+                trigger: $trigger,
+                refunds: $refunds,
+                disputes: $disputes,
+            );
+        };
+        $updated = false;
+        $checkoutStatusChanged = false;
+        $selectNotifications = function (array $before, array $after) use ($observation, $trigger, &$updated, &$checkoutStatusChanged): array {
+            /** @var array<string, mixed> $before */
+            /** @var array<string, mixed> $after */
+            $notifications = $this->notificationsForObservation(
+                before: $before,
+                after: $after,
+                observation: $observation,
+                trigger: $trigger,
+            );
+
+            // Housekeeping counts only status changes made by this write.
+            // A webhook may have completed Checkout while we were reading Stripe.
+            $checkoutStatusChanged = $before['checkoutStatus'] !== $after['checkoutStatus'];
+            // Manual sync also reports changes to other details and action-only deliveries.
+            $updated = $this->commerceHash($before) !== $this->commerceHash($after) || $notifications !== [];
+
+            return $notifications;
+        };
+
+        $page = $this->orders->update(
+            uuid: $pageUuid,
+            reduce: $reduceOrder,
+            notifications: $selectNotifications,
+            triggerType: $trigger?->type,
+            triggerId: $trigger?->id,
+        );
+
+        $nextAction = $observation->payment()->nextAction();
+
+        return ReconciliationResult::committed(
+            orderPage: $page,
+            updated: $updated,
+            checkoutStatusChanged: $checkoutStatusChanged,
+            paymentIntentId: $nextAction === null ? null : $observation->payment()->stripePaymentIntentId(),
+            nextAction: $nextAction,
+        );
     }
 
     /**
@@ -449,6 +503,14 @@ final class CheckoutSessionReconciler
     }
 
     /** @param array<string, mixed> $data */
+    private function matchesCredentialMode(array $data): bool
+    {
+        $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
+
+        return $this->credentialMode !== CredentialMode::Unknown && $checkoutAttempt['credentialMode'] === $this->credentialMode->value;
+    }
+
+    /** @param array<string, mixed> $data */
     private function retrieve(array $data, string $sessionId): CheckoutSessionObservation
     {
         $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
@@ -466,7 +528,7 @@ final class CheckoutSessionReconciler
     /** @param array<string, mixed> $data */
     private function commerceHash(array $data): string
     {
-        // Concurrent ledger attempts do not invalidate provider facts; only a change to the order's commerce state requires re-fetching.
+        // Concurrent ledger attempts alone do not invalidate the provider observation.
         unset($data['events'], $data['lifecycleDeliveries']);
 
         return OrderSerializer::hash($data);
