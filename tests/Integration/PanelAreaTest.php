@@ -570,6 +570,24 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertSame('standard', $shippingOption['key'] ?? null);
     }
 
+    public function testSettingsRequireOnlyTheDestinationsForTheSelectedCheckoutMode(): void
+    {
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $fields = Fields::for($page)->fill(['uiMode' => 'hosted']);
+        $successDestination = $fields->field('successDestination');
+        $cancelDestination = $fields->field('cancelDestination');
+        $returnDestination = $fields->field('returnDestination');
+
+        $this->assertArrayHasKey('required', $successDestination->errors());
+        $this->assertArrayHasKey('required', $cancelDestination->errors());
+        $this->assertSame([], $returnDestination->errors());
+
+        $fields->fill(['uiMode' => 'embedded']);
+        $this->assertArrayHasKey('required', $successDestination->errors());
+        $this->assertSame([], $cancelDestination->errors());
+        $this->assertArrayHasKey('required', $returnDestination->errors());
+    }
+
     public function testSettingsBlueprintCannotBeReplacedByTheProject(): void
     {
         $this->environment->close();
@@ -596,9 +614,6 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertArrayHasKey('currency', $fields);
         $this->assertArrayHasKey('defaultRequiresShipping', $fields);
         $this->assertArrayHasKey('uiMode', $fields);
-        $this->assertArrayHasKey('successDestination', $fields);
-        $this->assertArrayHasKey('cancelDestination', $fields);
-        $this->assertArrayHasKey('returnDestination', $fields);
         $this->assertArrayHasKey('billingAddressCollection', $fields);
         $this->assertArrayHasKey('individualNameCollection', $fields);
         $this->assertArrayHasKey('businessNameCollection', $fields);
@@ -613,9 +628,6 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertArrayNotHasKey('projectField', $fields);
         $priceSource = $fields['priceSource'];
         $uiMode = $fields['uiMode'];
-        $successDestination = $fields['successDestination'];
-        $cancelDestination = $fields['cancelDestination'];
-        $returnDestination = $fields['returnDestination'];
         $billingAddressCollection = $fields['billingAddressCollection'];
         $individualNameCollection = $fields['individualNameCollection'];
         $businessNameCollection = $fields['businessNameCollection'];
@@ -631,9 +643,6 @@ final class PanelAreaTest extends KirbyTestCase
         $unpaidOrderRetentionDays = $fields['unpaidOrderRetentionDays'];
         $this->assertIsArray($priceSource);
         $this->assertIsArray($uiMode);
-        $this->assertIsArray($successDestination);
-        $this->assertIsArray($cancelDestination);
-        $this->assertIsArray($returnDestination);
         $this->assertIsArray($billingAddressCollection);
         $this->assertIsArray($individualNameCollection);
         $this->assertIsArray($businessNameCollection);
@@ -675,9 +684,6 @@ final class PanelAreaTest extends KirbyTestCase
             'inclusive' => ['*' => 'programmatordev.stripe-checkout.settings.taxBehavior.inclusive'],
             'exclusive' => ['*' => 'programmatordev.stripe-checkout.settings.taxBehavior.exclusive'],
         ], $taxBehavior['options']);
-        $this->assertSame(['uiMode' => 'hosted'], $successDestination['when']);
-        $this->assertSame(['uiMode' => 'hosted'], $cancelDestination['when']);
-        $this->assertSame(['uiMode' => 'embedded'], $returnDestination['when']);
         $this->assertSame(
             ['cleanupIncompleteOrders' => true],
             $incompleteOrderRetentionDays['when'],

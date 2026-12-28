@@ -62,7 +62,7 @@ The Settings tab currently contains:
 - country-based shipping zones with fixed whole-order options, and shipping tax defaults;
 - [order retention preferences](#order-retention), with separate controls for incomplete orders and completed orders with failed payment.
 
-The protected Page is created with `kirby` as its saved price source, so a fresh installation does not require an initial save for that deterministic default. The plugin does not guess a currency or whether products are physical. It can boot with those two fields empty so the Panel and diagnostics remain available, but the Settings tab asks the operator to select both values.
+The protected Page starts with `kirby` as its price source. The plugin can boot before you choose a currency, set the default shipping requirement or configure Checkout destinations. The Panel and Diagnostics remain available during setup.
 
 An explicit PHP value is treated as locked deployment configuration:
 
@@ -78,7 +78,6 @@ return [
             'uiMode' => 'hosted',
             'successDestination' => 'page://thanks-page-uuid',
             'cancelDestination' => '/cart',
-            'returnDestination' => '/checkout',
             'billingAddressCollection' => 'auto',
             'individualNameCollection' => 'optional',
             'businessNameCollection' => 'off',
@@ -112,9 +111,20 @@ return [
 ];
 ```
 
-The three destination fields accept a published Kirby Page reference or an HTTP(S) URL. Choosing a Page in the Panel is recommended because its URL is resolved for the language in which Checkout started. Root-relative and external HTTP(S) URLs are also supported. Unsafe or unresolved values are rejected when a Checkout request is prepared. Leaving a destination empty uses the initiating same-site URL, then the language-specific site URL as a fallback.
+The Settings tab marks two destinations as required for the selected Checkout mode. You can choose the same Page for both.
 
-The Panel shows success and cancellation destinations for hosted Checkout, and the return destination for embedded Checkout. Checkout Sessions use a fixed 24-hour lifetime. Retention-day fields are shown only when their corresponding cleanup option is enabled.
+| Checkout mode | After completion, including pending payments | If Checkout is incomplete |
+| --- | --- | --- |
+| Hosted | `successDestination` | `cancelDestination` when the customer leaves hosted Checkout |
+| Embedded | `successDestination` | `returnDestination` when the customer returns before completion |
+
+For Embedded Checkout, set `uiMode` to `embedded` and replace `cancelDestination` in the example with `returnDestination`.
+
+In the Panel, choose a published Kirby Page or enter an absolute HTTP(S) URL. Choosing a Page uses its URL in the language in which Checkout started. PHP configuration also accepts root-relative URLs such as `/cart`.
+
+Kirby allows partial saves on the draft Settings Page. If a destination is missing when a Checkout request is prepared, the plugin currently falls back to the initiating same-site URL or the language-specific site URL. Unsafe or unresolved values are rejected.
+
+Checkout Sessions use a fixed 24-hour lifetime. Retention-day fields are shown only when their corresponding cleanup option is enabled.
 
 Live Stripe credentials require HTTPS destinations, except for local hosts such as DDEV. Query strings are retained and fragments are removed. Destination values come only from trusted Settings or PHP configuration; they are never accepted from the Checkout form body.
 
