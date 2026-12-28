@@ -15,6 +15,7 @@ use Kirby\Filesystem\F;
 use Kirby\Http\Environment;
 use Kirby\Http\Request;
 use Kirby\Http\Response;
+use Kirby\Session\Session;
 use Kirby\Session\Sessions;
 use Kirby\Toolkit\A;
 use Kirby\Toolkit\Dom;
@@ -2646,6 +2647,23 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
     }
 
+    public function testEmbeddedOpenReturnStillRedirectsWhenTheBrowserSessionFailsAfterStripeRetrieval(): void
+    {
+        $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue?from=checkout']]);
+        $this->assertSame(201, $this->send($this->submission())->code());
+        $returnUrl = $this->requests[0]['parameters']['return_url'];
+        $this->assertIsString($returnUrl);
+
+        $returned = $this->withUnavailableSession(
+            fn() => $this->sendNavigation(str_replace('{CHECKOUT_SESSION_ID}', $this->createdSessionId, $returnUrl)),
+            afterStripeRead: true,
+        );
+
+        $this->assertSame(303, $returned->code());
+        $this->assertSame('https://kirby-stripe-checkout.test/en/continue?from=checkout', $returned->headers()['Location'] ?? null);
+        $this->assertSame(['post', 'get', 'get'], array_column($this->requests, 'method'));
+    }
+
     public function testEmbeddedReturnExposesNoOrderFactsIfTheOrderBecomesInvalidAfterRedirect(): void
     {
         $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
@@ -4046,13 +4064,19 @@ final class CheckoutRoutesTest extends KirbyTestCase
      * @param Closure(): T $operation
      * @return T
      */
-    private function withUnavailableSession(Closure $operation): mixed
+    private function withUnavailableSession(Closure $operation, bool $afterStripeRead = false): mixed
     {
         // Checkout already initialized the handler. Replacing the session store component now would leave it cached.
         $sessionsProperty = new ReflectionProperty(App::class, 'sessions');
         $sessions = $this->kirby->sessions();
         $unavailableSessions = $this->createStub(Sessions::class);
-        $unavailableSessions->method('get')->willThrowException(new RuntimeException('Session unavailable.'));
+        $unavailableSessions->method('get')->willReturnCallback(function (array $options = []) use ($sessions, $afterStripeRead): Session {
+            if ($afterStripeRead && !in_array('get', array_column($this->requests, 'method'), true)) {
+                return $sessions->get($options);
+            }
+
+            throw new RuntimeException('Session unavailable.');
+        });
         $sessionsProperty->setValue($this->kirby, $unavailableSessions);
 
         try {

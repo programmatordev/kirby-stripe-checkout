@@ -102,8 +102,13 @@ final class CheckoutProviderReturnEndpoint
             $checkoutResultResponse = $runtimeFactory->checkoutResultResponse($destinationUrl, $browserContext->languageCode());
 
             if ($canResumeCheckout && $checkoutResultResponse->isSameOrigin) {
-                $acceptedAttempt = $runtimeFactory->browserAttemptStore()->findAcceptedAttemptForOrder($pageUuid, $browserContext, new DateTimeImmutable());
-                $canResumeCheckout = $acceptedAttempt !== null;
+                try {
+                    $acceptedAttempt = $runtimeFactory->browserAttemptStore()->findAcceptedAttemptForOrder($pageUuid, $browserContext, new DateTimeImmutable());
+                    $canResumeCheckout = $acceptedAttempt !== null;
+                } catch (Throwable) {
+                    // The browser session can become unavailable between the initial lookup and Stripe's response.
+                    return CheckoutResultResponse::redirect($destinationUrl);
+                }
             }
 
             return $checkoutResultResponse->redirectWithResult(
