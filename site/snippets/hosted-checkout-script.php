@@ -7,7 +7,7 @@
         }
 
         // Development controls keep JSON and native form paths testable without disabling JavaScript.
-        if (event.submitter?.dataset.checkoutTransport !== 'json') {
+        if (event.submitter?.dataset.checkoutTransport === 'html') {
             return;
         }
 

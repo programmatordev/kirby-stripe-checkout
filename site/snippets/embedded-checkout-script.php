@@ -45,7 +45,8 @@
         checkoutForm.addEventListener('submit', initialize);
         checkoutForm.querySelector('fieldset').disabled = false;
 
-        if (checkoutForm.hasAttribute('data-embedded-checkout-resume')) {
+        // Opening the Cart checkout page starts a purchase. A verified return resumes one, even for Direct Checkout.
+        if (checkoutForm.dataset.embeddedCheckout === 'auto') {
             checkoutForm.requestSubmit();
         }
     })();

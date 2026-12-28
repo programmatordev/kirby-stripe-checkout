@@ -7,12 +7,12 @@ use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 /** @var Kirby\Cms\Site $site */
 /** @var Kirby\Template\Slots $slots */
 /** @var Kirby\Content\Field|string|null $title */
-/** @var ProgrammatorDev\StripeCheckout\Cart\Cart|null $cart */
+/** @var bool $showCartSidebar */
 
 $documentTitle = isset($title) ? $title . ' — Test store' : 'Test store';
 $languageCode = $kirby->languageCode() ?? 'en';
-// Product templates pass their existing view to avoid resolving every line twice.
-$cart ??= $site->stripeCheckout()->cart();
+$cart = $site->stripeCheckout()->cart();
+$showCartSidebar = $cart !== null && ($showCartSidebar ?? true);
 $settings = $site->stripeCheckout()->settings();
 ?>
 <!doctype html>
@@ -29,7 +29,11 @@ $settings = $site->stripeCheckout()->settings();
         <a class="brand" href="<?= esc($site->url(), 'attr') ?>">Test store<span>Kirby × Stripe Checkout</span></a>
         <nav aria-label="Store navigation">
             <a href="<?= esc($site->find('products')?->url(), 'attr') ?>">Products</a>
-            <?php if ($cart !== null): ?><a href="#cart" data-open-cart>Cart</a><?php endif ?>
+            <?php if ($showCartSidebar): ?>
+                <a href="#cart" data-open-cart>Cart</a>
+            <?php elseif ($cart !== null): ?>
+                <a href="<?= esc($site->find('cart')?->url(), 'attr') ?>">Edit cart</a>
+            <?php endif ?>
             <details class="test-menu">
                 <summary>Test pages</summary>
                 <div>
@@ -52,17 +56,14 @@ $settings = $site->stripeCheckout()->settings();
         <span><span class="status-dot" aria-hidden="true"></span> Development store (Stripe test mode)</span>
         <span><?= esc(ucfirst($settings->priceSource()->value)) ?> prices in <?= esc($settings->currency() ?? 'Currency not set') ?></span>
     </div>
-    <div class="store-layout <?= $cart === null ? 'without-cart' : '' ?>">
+    <div class="store-layout <?= $showCartSidebar ? '' : 'without-cart' ?>">
         <?php snippet('checkout-form-script') ?>
         <main id="content" tabindex="-1"><?= $slots->content() ?></main>
-        <?php if ($cart !== null): ?>
+        <?php if ($showCartSidebar): ?>
             <aside id="cart" class="cart-sidebar" aria-label="Shopping cart" data-cart-sidebar>
                 <?php snippet('cart', ['cart' => $cart, 'site' => $site]) ?>
                 <?php // Keep the live region outside the replaced fragment so announcements remain reliable.?>
-                <div class="cart-feedback">
-                    <p data-cart-feedback role="status" aria-live="polite" aria-atomic="true"></p>
-                    <button class="text-button" type="button" data-cart-refresh>Refresh cart</button>
-                </div>
+                <p class="cart-feedback" data-cart-feedback role="status" aria-live="polite" aria-atomic="true"></p>
             </aside>
             <?php snippet('cart-script') ?>
         <?php endif ?>
@@ -74,6 +75,8 @@ $settings = $site->stripeCheckout()->settings();
         <span>A small store for testing products, options and your cart.</span>
         <span><?= $settings->uiMode() === UiMode::Hosted ? 'Hosted Checkout is available from the cart and product pages.' : 'Embedded Checkout is available from its test and product pages.' ?></span>
     </footer>
-    <noscript><p class="notice">Cart controls need JavaScript in this development storefront.</p></noscript>
+    <?php if ($showCartSidebar): ?>
+        <noscript><p class="notice">Cart controls need JavaScript in this development storefront.</p></noscript>
+    <?php endif ?>
 </body>
 </html>

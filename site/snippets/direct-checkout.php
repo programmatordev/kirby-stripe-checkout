@@ -30,7 +30,7 @@ $embeddedCheckout = $checkoutBootstrap->uiMode() === UiMode::Embedded;
         action="<?= esc($checkoutBootstrap->actionUrl(), 'attr') ?>"
         method="post"
         <?php if ($embeddedCheckout): ?>
-            data-embedded-checkout="<?= esc($checkoutBootstrap->checkoutSource()->value, 'attr') ?>"
+            data-embedded-checkout
             data-publishable-key="<?= esc($checkoutBootstrap->publishableKey(), 'attr') ?>"
         <?php else: ?>
             data-hosted-checkout
@@ -84,17 +84,14 @@ $embeddedCheckout = $checkoutBootstrap->uiMode() === UiMode::Embedded;
                 <button type="submit" data-product-submit>Open Embedded Checkout</button>
             <?php else: ?>
                 <div class="checkout-actions">
-                    <button type="submit" data-checkout-transport="json" data-product-submit>Checkout with JavaScript</button>
+                    <button type="submit" data-product-submit>Checkout with JavaScript</button>
                     <button class="checkout-native" type="submit" data-checkout-transport="html" data-product-submit>Checkout without JavaScript</button>
                 </div>
             <?php endif ?>
         </fieldset>
     </form>
     <?php if ($embeddedCheckout): ?>
-        <div id="embedded-checkout" data-embedded-checkout-mount hidden></div>
-        <?php // https://docs.stripe.com/payments/accept-a-payment?payment-ui=checkout&ui=embedded-page#mount-checkout ?>
-        <script src="https://js.stripe.com/endive/stripe.js"></script>
-        <?php snippet('embedded-checkout-script') ?>
+        <?php snippet('embedded-checkout-mount') ?>
     <?php else: ?>
         <p class="checkout-note">Both options submit the same Direct purchase. The native form lets the server redirect directly to Stripe Checkout.</p>
     <?php endif ?>

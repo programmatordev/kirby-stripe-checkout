@@ -1,6 +1,7 @@
 <?php
 
 /** @var ProgrammatorDev\StripeCheckout\Checkout\CheckoutBootstrap $checkoutBootstrap */
+/** @var bool $showNativeCheckout */
 
 $checkoutError = $checkoutBootstrap->error();
 ?>
@@ -9,9 +10,13 @@ $checkoutError = $checkoutBootstrap->error();
     <fieldset <?= $checkoutBootstrap->canSubmit() ? '' : 'disabled' ?>>
         <?php snippet('stripe-checkout/submission-fields', ['checkoutBootstrap' => $checkoutBootstrap]) ?>
         <div class="checkout-actions">
-            <button class="cart-checkout" type="submit" data-checkout-transport="json">Checkout with JavaScript</button>
-            <button class="cart-checkout checkout-native" type="submit" data-checkout-transport="html">Checkout without JavaScript</button>
+            <button class="cart-checkout" type="submit">Checkout with JavaScript</button>
+            <?php if ($showNativeCheckout): ?>
+                <button class="cart-checkout checkout-native" type="submit" data-checkout-transport="html">Checkout without JavaScript</button>
+            <?php endif ?>
         </div>
     </fieldset>
-    <p class="checkout-note">Both options submit the same data. The native form lets the server redirect directly to Stripe Checkout.</p>
+    <?php if ($showNativeCheckout): ?>
+        <p class="checkout-note">Both options submit the same data. The native form lets the server redirect directly to Stripe Checkout.</p>
+    <?php endif ?>
 </form>

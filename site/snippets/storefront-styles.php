@@ -132,9 +132,7 @@
     .cart-note { margin-block: .5rem 1rem; color: var(--muted); font-size: .7rem; }
     .cart-checkout { width: 100%; }
     .cart-clear { text-align: center; margin-top: .5rem; }
-    .cart-feedback { padding: .65rem .5rem; display: flex; align-items: start; gap: .5rem; }
-    .cart-feedback p { font-size: .75rem; flex: 1; min-height: 1.5em; }
-    .cart-feedback button { padding: 0; min-height: 1.5rem; white-space: nowrap; }
+    .cart-feedback { padding: .65rem .5rem; font-size: .75rem; }
     .notice { padding: 1rem; border: 1px solid var(--border); background: var(--soft); border-radius: .5rem; font-size: .85rem; margin-block: 1rem; }
     .notice p { margin-top: .5rem; }
     .notice.error { color: var(--error); }

@@ -32,7 +32,9 @@ if ($checkoutResult?->reason() === CheckoutResultReason::HostedSuccess) {
     $checkoutResultMessage = 'The browser returned from Embedded Checkout. Review the current status below.';
 }
 
-if (($checkoutSource = $checkoutResult?->resumableCheckoutSource()) !== null) {
+$checkoutSource = $checkoutResult?->resumableCheckoutSource();
+
+if ($checkoutSource !== null) {
     if ($stripeCheckout->settings()->uiMode() !== UiMode::Embedded) {
         $embeddedResumeMessage = 'This Checkout cannot be resumed while the store uses hosted mode.';
     } else {
@@ -49,7 +51,10 @@ if (($checkoutSource = $checkoutResult?->resumableCheckoutSource()) !== null) {
     }
 }
 
-snippet('layout', ['title' => $page->title()], slots: true);
+snippet('layout', [
+    'title' => $page->title(),
+    'showCartSidebar' => $checkoutSource === null,
+], slots: true);
 ?>
 <?php slot('content') ?>
     <div class="page-heading">

@@ -194,7 +194,7 @@ If two submissions use the same attempt and one completes Checkout while the oth
 
 Embedded resume is intended for a customer who leaves Embedded Checkout for an external payment step and returns without completing Checkout. For example, a bank authorization may be cancelled or fail while the Stripe Checkout Session remains open. The return destination can then mount that same Session again so the customer can retry or choose another payment method without creating another Order or Session.
 
-On a page that already renders the original form, use the usual `checkout()` call with the same source and optional ID. If you want to mount Checkout automatically, do so only when that form's `$checkoutBootstrap->isResuming()` is true.
+On a page that already renders the original form, use the usual `checkout()` call with the same source and optional ID. To resume automatically without starting a new purchase on page load, check that form's `$checkoutBootstrap->isResuming()` first.
 
 A dedicated return page can get both the source and the optional ID from the result.
 

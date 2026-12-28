@@ -96,7 +96,7 @@ try {
     $directCheckoutBootstrap = null;
 }
 
-snippet('layout', ['title' => $name, 'cart' => $cart], slots: true);
+snippet('layout', ['title' => $name], slots: true);
 ?>
 <?php slot('content') ?>
     <a class="back-link" href="<?= esc($site->find('products')?->url(), 'attr') ?>">← All products</a>

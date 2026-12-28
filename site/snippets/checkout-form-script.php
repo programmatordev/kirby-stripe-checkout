@@ -50,8 +50,10 @@
         // A non-retryable error can still allow the shopper to correct the form.
         checkoutFieldset.disabled = canSubmit === false;
 
-        // An automatic Embedded resume starts with the form controls hidden.
-        checkoutFieldset.hidden = false;
+        // Automatic Embedded Checkout hides the retry button until a submission fails.
+        if (!checkoutFieldset.disabled) {
+            checkoutFieldset.hidden = false;
+        }
 
         // The server may have accepted a changed selection even if its new token never arrived.
         checkoutError.textContent = message ?? 'Could not confirm whether Checkout started. Review your order before continuing.';

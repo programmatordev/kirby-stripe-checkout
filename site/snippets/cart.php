@@ -17,13 +17,9 @@ $checkoutBootstrap = null;
 $embeddedCheckoutPage = null;
 $shippingQuote = $cart?->shippingQuote();
 $shippingCountryOptions = $cart?->shippingCountryOptions() ?? [];
-$needsCheckoutPage = false;
 
 if ($settings->uiMode() === UiMode::Embedded) {
     $embeddedCheckoutPage = $site->find('checkout-embedded');
-} elseif (isset($context)) {
-    // The Cart endpoint cannot bind a hosted form to the page where the shopper is browsing.
-    $needsCheckoutPage = $cart !== null && !$cart->isEmpty();
 } elseif ($cart !== null && (!$cart->isEmpty() || $site->kirby()->request()->url()->query()->isNotEmpty())) {
     // A Hosted redirect can carry an error even after completion cleared the Cart.
     try {
@@ -37,7 +33,6 @@ if ($settings->uiMode() === UiMode::Embedded) {
     class="cart-panel"
     data-cart-view
     data-cart-url="<?= esc($endpoint, 'attr') ?>"
-    <?php if ($cart !== null): ?>data-cart-revision="<?= esc($cart->revision(), 'attr') ?>"<?php endif ?>
     open
 >
     <summary>
@@ -45,12 +40,12 @@ if ($settings->uiMode() === UiMode::Embedded) {
         <span class="cart-count"><?= $cart?->totalQuantity() ?? '–' ?></span>
         <span class="cart-chevron" aria-hidden="true">⌄</span>
     </summary>
-    <div class="cart-content" data-cart-content>
+    <div class="cart-content">
         <?php if ($error !== null): ?>
-            <p class="notice error" role="alert" data-cart-operation-error><?= esc($error->message()) ?></p>
+            <p class="notice error" role="alert"><?= esc($error->message()) ?></p>
         <?php endif ?>
         <?php if ($cart === null): ?>
-            <p class="notice">The cart is unavailable. Refresh the cart or check the store configuration.</p>
+            <p class="notice">The cart is unavailable. Reload the page or check the store configuration.</p>
         <?php else: ?>
             <?php foreach ($cart->errors() as $cartError): ?>
                 <p class="notice error" role="alert"><?= esc($cartError->message()) ?></p>
@@ -65,7 +60,7 @@ if ($settings->uiMode() === UiMode::Embedded) {
                 </div>
             <?php endif ?>
             <?php foreach ($cart->items() as $item): ?>
-                <article class="cart-item" data-cart-item="<?= esc($item->id(), 'attr') ?>">
+                <article class="cart-item">
                     <div class="cart-item-heading">
                         <?php if ($image = $item->image()): ?>
                             <img src="<?= esc($image->crop(96, 96)->url(), 'attr') ?>" alt="" width="48" height="48">
@@ -166,12 +161,16 @@ if ($settings->uiMode() === UiMode::Embedded) {
                     <?php else: ?>
                         <a class="button cart-checkout" href="<?= esc($embeddedCheckoutPage->url(), 'attr') ?>">Open Embedded Checkout</a>
                     <?php endif ?>
-                <?php elseif ($needsCheckoutPage): ?>
-                    <p class="cart-note" data-cart-needs-checkout-page>Refresh the cart to make Checkout available.</p>
                 <?php elseif ($checkoutBootstrap === null): ?>
                     <p class="notice error" role="alert">Checkout is unavailable. Check the store configuration and Stripe credentials.</p>
                 <?php else: ?>
-                    <?php snippet('hosted-checkout', ['checkoutBootstrap' => $checkoutBootstrap]) ?>
+                    <?php
+                    // Only a full page render gives native form errors a storefront URL to return to.
+                    snippet('hosted-checkout', [
+                        'checkoutBootstrap' => $checkoutBootstrap,
+                        'showNativeCheckout' => !isset($context),
+                    ]);
+                    ?>
                 <?php endif ?>
                 <form class="cart-clear" action="<?= esc($endpoint, 'attr') ?>" method="post" data-cart-method="DELETE">
                     <fieldset>

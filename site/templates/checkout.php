@@ -25,7 +25,10 @@ if ($stripeCheckout->settings()->uiMode() !== UiMode::Embedded) {
     }
 }
 
-snippet('layout', ['title' => $page->title(), 'cart' => $cart], slots: true);
+snippet('layout', [
+    'title' => $page->title(),
+    'showCartSidebar' => false,
+], slots: true);
 ?>
 <?php slot('content') ?>
     <a class="back-link" href="<?= esc($site->find('products')?->url(), 'attr') ?>">← Continue shopping</a>
