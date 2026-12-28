@@ -12,6 +12,7 @@ use Kirby\Cms\Page;
 use Kirby\Http\Environment;
 use Kirby\Http\Request;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ProgrammatorDev\StripeCheckout\Cart\CartErrorCode;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\KirbySessionCartStore;
@@ -450,7 +451,7 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             $this->createSubmission();
             $this->fail('The issued revision must match.');
         } catch (CheckoutInputException $error) {
-            $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
+            $this->assertSame(CartErrorCode::REVISION_CONFLICT, $error->errorCode());
             $this->assertSame([], $this->resolved);
         }
     }

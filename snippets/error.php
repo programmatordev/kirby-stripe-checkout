@@ -9,7 +9,7 @@ use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= esc(site()->title()) ?></title>
+    <title><?= esc(site()->content()->get('title')->toString()) ?></title>
 </head>
 <body>
     <main>

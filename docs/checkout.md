@@ -15,7 +15,7 @@ $directCheckoutBootstrap = $site->stripeCheckout()->checkout(CheckoutSource::Dir
 
 The default source is `CheckoutSource::Cart`. Cart bootstrap requires an enabled cart; Direct works with the cart disabled. Bootstrap reads the current saved cart identity and revision without resolving its selections, including when the cart is empty. Purchase validation belongs to submission.
 
-Configure the store currency, Stripe secret key and webhook signing secret before issuing a bootstrap. Embedded mode additionally requires a publishable key. Missing configuration throws `ConfigurationException` before opening a browser session. Disabled Cart bootstrap throws `CheckoutInputException` with `CheckoutErrorCode::CART_DISABLED`.
+Configure the store currency, Stripe secret key and webhook signing secret before issuing a bootstrap. Embedded mode additionally requires a publishable key. If required configuration is missing, `checkout()` throws `ConfigurationException` without issuing a Checkout attempt or creating an Order. Disabled Cart bootstrap throws `CheckoutInputException` with `CheckoutErrorCode::CART_DISABLED`.
 
 Keep Kirby's content UUIDs enabled (the default). Cart and Direct Checkout use them to identify orders and signed-in customers. If `content.uuid` is `false`, `checkout()` throws a `ConfigurationException` for that option, even for guests. Diagnostics also reports the problem.
 
@@ -73,7 +73,9 @@ The action URL targets the plugin's fixed, language-aware POST endpoint. Route r
 
 ## Hosted form submission
 
-A normal form posts to `actionUrl()`. Successful creation responds with `303` directly to the validated Stripe Checkout URL. A safely attributable failure responds with `303` back to the initiating page; call `checkout()` there and display its safe error.
+A normal form posts to `actionUrl()`. Successful creation responds with `303` directly to the validated Stripe Checkout URL. When the plugin can safely redirect after a failure, it sends a `303` back to the initiating page. Call `checkout()` there to display the error.
+
+The browser follows the redirect with a new GET request, so the template cannot read the original POST values. For example, if a Direct Checkout form is missing a shipping country, `checkout()` keeps the attempt token, but the quantity and options return to the template's defaults unless your storefront preserves them. Submitting with JavaScript lets you display the error without reloading the form.
 
 For a Cart checkout, render the issued submission data directly. The optional `stripe-checkout/submission-fields` snippet renders only the hidden fields; the project retains the form, button, error presentation and JavaScript:
 
@@ -345,7 +347,7 @@ If a webhook has already confirmed completion, `checkout()` clears the matching 
 
 Known errors expose no raw callback/provider details. All endpoint responses are private/no-store and use `Referrer-Policy: no-referrer`, with no permissive CORS. Treat authorized URLs and client secrets as ephemeral private values; do not persist them in content, session state, analytics or logs.
 
-Hosted forms are supported only in hosted Checkout mode. Embedded Checkout remains JSON-only and rejects form/HTML submission with `406`. Both transports use the same safe error mapping; there are no separate plugin pending/error pages.
+Only Hosted Checkout supports HTML responses. Embedded Checkout returns `406` when the browser requests HTML. It accepts both form-encoded and JSON request bodies with `Accept: application/json`. Both modes use the same safe error mapping.
 
 ## Browser ownership and lifetime
 

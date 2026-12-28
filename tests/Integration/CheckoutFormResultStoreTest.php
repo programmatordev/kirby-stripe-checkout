@@ -103,7 +103,7 @@ final class CheckoutFormResultStoreTest extends KirbyTestCase
         );
         $error = $this->error();
         $response = $checkoutHtmlResponse->failure(
-            new CheckoutHttpFailure($error, 202),
+            new CheckoutHttpFailure(error: $error, httpStatus: 202, canSubmit: true),
             $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse),
         );
 

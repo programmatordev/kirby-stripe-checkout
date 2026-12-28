@@ -69,15 +69,18 @@ enum CheckoutRecoveryDecision: string
             return self::Stop;
         }
 
-        // By the time markOrderPersisted() detects a missing browser attempt, Kirby has already saved the Order.
-        // Allow a fresh attempt only for known preparation failures.
-        return match (true) {
-            $failure instanceof CheckoutInputException => match ($failure->errorCode()) {
+        if ($failure instanceof CheckoutInputException) {
+            // By the time markOrderPersisted() detects a missing browser attempt, Kirby has already saved the Order.
+            return match ($failure->errorCode()) {
                 CheckoutErrorCode::ATTEMPT_TOKEN_INVALID,
                 CheckoutErrorCode::ATTEMPT_CONFLICT,
                 CheckoutErrorCode::ATTEMPT_LIMIT_REACHED => self::Stop,
                 default => self::Fresh,
-            },
+            };
+        }
+
+        // Allow a fresh attempt only for known preparation failures.
+        return match (true) {
             $failure instanceof OrderDataException && $failure->errorCode() === OrderErrorCode::NUMBER_INVALID => self::Fresh,
             $failure instanceof InvalidSessionRequestException,
             $failure instanceof ConfigurationException,
