@@ -129,13 +129,9 @@ final readonly class BrowserAttempt
         ];
     }
 
-    public static function fromArray(AttemptToken $token, mixed $data): self
+    public static function fromArray(mixed $data, ?AttemptToken $token = null): self
     {
         if (is_array($data) === false) {
-            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
-        }
-
-        if (($data['pageUuid'] ?? null) !== OrderData::pageUuid($token->orderUuid())) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
@@ -207,7 +203,14 @@ final readonly class BrowserAttempt
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID, previous: $error);
         }
 
-        if ($acceptedInput !== null && hash_equals($token->value(), $acceptedInput->attemptToken()->value()) === false) {
+        // Embedded returns have no submitted token. Only the accepted input can supply it.
+        if ($token === null) {
+            $token = $acceptedInput?->attemptToken() ?? throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
+        } elseif ($acceptedInput !== null && hash_equals($token->value(), $acceptedInput->attemptToken()->value()) === false) {
+            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
+        }
+
+        if (($data['pageUuid'] ?? null) !== OrderData::pageUuid($token->orderUuid())) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 

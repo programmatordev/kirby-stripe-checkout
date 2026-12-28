@@ -11,6 +11,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptBinding;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttempt;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContext;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
@@ -125,6 +126,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
             $this->fail('A token alone cannot authorize a different browser.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID, $error->errorCode());
+            $this->assertNull($otherSession->data()->get(BrowserAttemptStore::KEY));
         } finally {
             $firstSession->destroy();
             $otherSession->destroy();
@@ -155,6 +157,44 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
             static fn(ProductRequest $item): string => $item->reference(),
             $resumedInput->directSelection()->items,
         ));
+    }
+
+    public function testMatchingOrderUuidCannotAuthorizeADifferentAttemptToken(): void
+    {
+        $session = $this->kirby->session();
+        $store = new BrowserAttemptStore($session);
+        $context = $this->context(uiMode: UiMode::Embedded);
+        $now = new DateTimeImmutable();
+        $attempt = $store->issue($context, 'https://shop.test/product', $now);
+        $acceptedInput = $this->acceptedInput($attempt);
+        $binding = AttemptBinding::direct(
+            items: $acceptedInput->directSelection()->items,
+            contextFingerprint: str_repeat('a', 64),
+            guestReference: $context->guestReference(),
+        );
+        $boundAttempt = $store->bindAttempt($acceptedInput, $context, $now, $binding);
+        $pageUuid = OrderData::pageUuid($attempt->token()->orderUuid());
+        $otherToken = AttemptToken::forOrder($attempt->token()->orderUuid());
+
+        $this->assertNull($store->findBoundContextForOrder(
+            pageUuid: $pageUuid,
+            tokenHash: $otherToken->hash(),
+            bindingFingerprint: $binding->fingerprint(),
+            userUuid: null,
+            guestReference: $context->guestReference(),
+            checkedAt: $now,
+        ));
+
+        // An Embedded return must also reject an accepted input stored under the wrong token hash.
+        $session->data()->set(BrowserAttemptStore::KEY, [
+            'schema' => 1,
+            'attempts' => [$otherToken->hash() => $boundAttempt->toArray()],
+        ]);
+        $this->assertNull($store->findAcceptedAttemptForOrder($pageUuid, $context, $now));
+
+        $this->expectException(CheckoutInputException::class);
+        $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
+        $store->loadByToken($otherToken, $context, $now);
     }
 
     #[DataProvider('changedContexts')]

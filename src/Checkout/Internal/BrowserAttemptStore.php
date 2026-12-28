@@ -100,7 +100,7 @@ final class BrowserAttemptStore
     {
         return SessionWriteLock::run($this->session, function () use ($token, $checkedAt): bool {
             $attempts = $this->current($checkedAt->getTimestamp());
-            return BrowserAttempt::fromArray($token, $attempts[$token->hash()] ?? null)->orderPersisted();
+            return BrowserAttempt::fromArray($attempts[$token->hash()] ?? null, $token)->orderPersisted();
         });
     }
 
@@ -109,7 +109,7 @@ final class BrowserAttemptStore
         SessionWriteLock::run($this->session, function () use ($token, $binding, $now): void {
             $attempts = $this->current($now->getTimestamp());
             $hash = $token->hash();
-            $attempt = BrowserAttempt::fromArray($token, $attempts[$hash] ?? null);
+            $attempt = BrowserAttempt::fromArray($attempts[$hash] ?? null, $token);
             $binding->assertMatches(AttemptBinding::fromBrowserAttempt($attempt));
 
             // Recording persistence must never restart the browser retention period.
@@ -178,31 +178,20 @@ final class BrowserAttemptStore
         }
 
         return SessionWriteLock::run($this->session, function () use ($pageUuid, $tokenHash, $bindingFingerprint, $userUuid, $guestReference, $checkedAt): ?BrowserAttemptContext {
-            foreach ($this->current($checkedAt->getTimestamp()) as $hash => $data) {
-                if (($data['pageUuid'] ?? null) !== $pageUuid) {
-                    continue;
-                }
+            $data = $this->current($checkedAt->getTimestamp())[$tokenHash] ?? null;
+            $storedBindingFingerprint = $data['bindingFingerprint'] ?? null;
 
-                $storedBindingFingerprint = $data['bindingFingerprint'] ?? null;
-
-                if (
-                    hash_equals($tokenHash, $hash) === false
-                    || is_string($storedBindingFingerprint) === false
-                    || hash_equals($bindingFingerprint, $storedBindingFingerprint) === false
-                ) {
-                    return null;
-                }
-
-                try {
-                    $context = BrowserAttempt::boundContextFromArray($pageUuid, $data);
-                } catch (Throwable) {
-                    return null;
-                }
-
-                return $context->matchesActor($userUuid, $guestReference) ? $context : null;
+            if (is_string($storedBindingFingerprint) === false || hash_equals($bindingFingerprint, $storedBindingFingerprint) === false) {
+                return null;
             }
 
-            return null;
+            try {
+                $context = BrowserAttempt::boundContextFromArray($pageUuid, $data);
+            } catch (Throwable) {
+                return null;
+            }
+
+            return $context->matchesActor($userUuid, $guestReference) ? $context : null;
         });
     }
 
@@ -224,8 +213,7 @@ final class BrowserAttemptStore
                 }
 
                 try {
-                    $acceptedInput = CheckoutSubmissionInput::fromSessionData($data['acceptedInput'] ?? null);
-                    $attempt = BrowserAttempt::fromArray($acceptedInput->attemptToken(), $data);
+                    $attempt = BrowserAttempt::fromArray($data);
                     $attempt->context()->assertMatches($context);
                 } catch (Throwable) {
                     return null;
@@ -270,7 +258,7 @@ final class BrowserAttemptStore
         AttemptToken $attemptToken,
         BrowserAttemptContext $browserAttemptContext,
     ): BrowserAttempt {
-        $browserAttempt = BrowserAttempt::fromArray($attemptToken, $attempts[$attemptToken->hash()] ?? null);
+        $browserAttempt = BrowserAttempt::fromArray($attempts[$attemptToken->hash()] ?? null, $attemptToken);
         $browserAttempt->context()->assertMatches($browserAttemptContext);
         return $browserAttempt;
     }
@@ -279,6 +267,11 @@ final class BrowserAttemptStore
     private function current(int $checkedAt): array
     {
         $payload = $this->session->data()->get(self::KEY);
+
+        if ($payload === null) {
+            return [];
+        }
+
         $attempts = [];
 
         if (is_array($payload) && ($payload['schema'] ?? null) === self::SCHEMA_VERSION && is_array($payload['attempts'] ?? null)) {
@@ -309,6 +302,11 @@ final class BrowserAttemptStore
 
                 /** @var array<string, mixed> $data */
                 $attempts[$hash] = $data;
+            }
+
+            // Pruning only drops entries. Equal counts mean every stored attempt is unchanged.
+            if (count($attempts) === count($payload['attempts'])) {
+                return $attempts;
             }
         }
 
