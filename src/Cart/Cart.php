@@ -38,6 +38,12 @@ final class Cart
         private readonly CartViewFactory $cartViewFactory,
     ) {}
 
+    /** @internal Checkout captures the Cart identity and revision without resolving its items. */
+    public function snapshot(): CartSnapshot
+    {
+        return $this->cartSnapshot;
+    }
+
     /** @param array<string, string> $options */
     public function add(string $reference, int $quantity = 1, array $options = []): self
     {
@@ -170,37 +176,47 @@ final class Cart
         );
 
         try {
-            $this->cartSnapshot = $operation($requestNormalizer);
-            $this->cartView = null;
+            $this->applySnapshot($operation($requestNormalizer));
 
             // Pass this write's resolver so the updated line reuses its accepted price and validation.
             $this->cartView($checkoutResolver);
         } catch (Throwable $error) {
             $currentCartSnapshot = $error instanceof CartMutationException ? $error->current() : null;
+            $cart = null;
 
-            // Return the current Cart on conflict while leaving the caller's stale view unchanged.
-            throw new CartException(
-                $this->cartViewFactory->error($error),
-                $currentCartSnapshot === null ? null : new self(
-                    cartSnapshot: $currentCartSnapshot,
-                    cartMutator: $this->cartMutator,
-                    cartViewFactory: $this->cartViewFactory,
-                ),
-            );
+            if ($currentCartSnapshot !== null) {
+                // Use the snapshot from the locked write without retrying the rejected change.
+                $this->applySnapshot($currentCartSnapshot);
+                $cart = $this;
+            }
+
+            throw new CartException($this->cartViewFactory->error($error), $cart);
         }
 
         return $this;
     }
 
+    private function applySnapshot(CartSnapshot $cartSnapshot): void
+    {
+        $this->cartSnapshot = $cartSnapshot;
+        $this->cartView = null;
+    }
+
     private function cartView(?CheckoutResolver $checkoutResolver = null): CartView
     {
-        if ($this->cartView !== null) {
+        if ($this->cartView !== null && $this->cartViewFactory->isCurrent($this->cartView)) {
             return $this->cartView;
         }
 
+        $this->cartView = null;
+        $revision = $this->revision();
         $cartView = $this->cartViewFactory->create($this->cartSnapshot, $checkoutResolver);
 
-        // Check again after calculation because a resolver may have changed the Cart and built a newer view.
+        // A nested write can build a newer view, but a revision conflict refreshes only the snapshot.
+        if ($this->revision() !== $revision) {
+            return $this->cartView();
+        }
+
         return $this->cartView ??= $cartView;
     }
 }

@@ -8,6 +8,7 @@ use ProgrammatorDev\StripeCheckout\StripeCheckout;
 return [
     'stripeCheckout' => function (): StripeCheckout {
         static $app = null;
+        static $request = null;
         static $instance = null;
 
         // Kirby binds Site methods to the active Site instance at call time.
@@ -15,13 +16,13 @@ return [
         $kirby = $this->kirby();
         /** @var App $kirby */
 
-        // Replace the facade when another App becomes active in the same PHP process.
-        if ($app !== $kirby || $instance === null) {
+        // Share the Cart and one-use Checkout results only within the same request.
+        if ($app !== $kirby || $request !== $kirby->request() || $instance === null) {
             $app = $kirby;
+            $request = $kirby->request();
             $instance = new StripeCheckout($kirby);
         }
 
-        // Independent template and snippet calls must share one-use browser results during this App lifecycle.
         /** @var StripeCheckout $instance */
         return $instance;
     },

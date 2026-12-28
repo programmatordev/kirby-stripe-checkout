@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
+use Closure;
 use DateTimeImmutable;
 use Kirby\Cms\App;
+use ProgrammatorDev\StripeCheckout\Cart\Cart;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutBootstrap;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -22,12 +24,13 @@ use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
  */
 final class CheckoutBootstrapFactory
 {
+    /** @param Closure(): ?Cart $currentCart */
     public function __construct(
         private readonly App $kirby,
         private readonly Configuration $configuration,
         private readonly SessionRequestContextFactory $requestContextFactory,
         private readonly CheckoutUrlBuilder $checkoutUrlBuilder,
-        private readonly CompletedCheckoutCartClearer $completedCheckoutCartClearer,
+        private readonly Closure $currentCart,
         private readonly BrowserAttemptStore $browserAttemptStore,
         private readonly CheckoutFormResultStore $formResultStore,
     ) {}
@@ -39,8 +42,11 @@ final class CheckoutBootstrapFactory
     ): CheckoutBootstrap {
         $this->requireReadyConfiguration();
 
-        if ($checkoutSource === CheckoutSource::Cart && $this->configuration->cartEnabled() === false) {
-            throw new CheckoutInputException(CheckoutErrorCode::CART_DISABLED);
+        // Bind exactly the selections displayed by this request, even if another tab has since edited the Cart.
+        $cartSnapshot = null;
+
+        if ($checkoutSource === CheckoutSource::Cart) {
+            $cartSnapshot = ($this->currentCart)()?->snapshot() ?? throw new CheckoutInputException(CheckoutErrorCode::CART_DISABLED);
         }
 
         $uiMode = $this->configuration->settings()->uiMode();
@@ -50,11 +56,6 @@ final class CheckoutBootstrapFactory
         $requestUrl = $request->method() === 'GET' ? $request->url() : null;
         $initiatingUrl = $this->requestContextFactory->initiatingUrl($languageCode, $requestUrl?->toString());
         $now = new DateTimeImmutable();
-        // Apply locally reconciled completion before issuing an action that could bind the stale Cart.
-        // Capture saved input without invoking product or shipping resolvers just to render a form.
-        $cartSnapshot = $checkoutSource === CheckoutSource::Cart
-            ? $this->completedCheckoutCartClearer->clearIfCheckoutCompleted($now)
-            : null;
         $csrf = (string) $this->kirby->csrf();
         $browserAttemptContext = BrowserAttemptContext::capture(
             checkoutSource: $checkoutSource,

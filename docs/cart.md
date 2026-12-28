@@ -39,7 +39,7 @@ $cart->add($page->id(), quantity: 1, options: [
 
 Adding the same product and options again increases the existing quantity. Different options create separate lines. `update()` and `remove()` therefore take a **cart item ID**, not a product reference. Quantities must be positive integers; use `remove()` instead of setting zero. A cart supports up to 100 different lines.
 
-Each successful mutation refreshes the same Cart object and returns it. Existing CartItem objects remain immutable. Call `$site->stripeCheckout()->cart()` again to read changes made elsewhere.
+Templates, snippets and the Cart renderer share one Cart for the current request. Each successful mutation updates that Cart and returns it. Existing CartItem objects remain immutable. Changes from another browser tab appear on the next request.
 
 ## Set the shipping country
 
@@ -173,7 +173,9 @@ The cart saves product references, quantities and selected option IDs. Prices an
 
 For a cart badge, use `$cart->totalQuantity()`. It reads the saved selections without looking up products, fetching prices or calculating shipping. The same applies to `count()`, `isEmpty()`, `revision()` and `shippingCountry()`. Counts include unavailable items.
 
-On a fresh Cart, the first call to a method such as `items()`, `subtotal()` or `errors()` resolves the current products, prices and shipping quote together. Further reads on the same Cart reuse those results until a successful change updates them. For Stripe-priced products, the plugin retrieves and validates the Stripe Price directly and reuses it within that operation.
+On a fresh Cart, the first call to a method such as `items()`, `subtotal()` or `errors()` resolves the current products, prices and shipping quote together. Further reads reuse those results until a successful Cart change or a change of user or site language. Calling `cart()` again in the same request does not refresh the catalogue.
+
+Checkout resolves the purchase again on a fresh submission. For Stripe-priced products, the plugin retrieves and validates the Stripe Price directly and reuses it within each operation.
 
 An item that becomes unavailable stays visible with `hasErrors()` and `errors()`, and can still be removed. Each CartError has a stable `code()`, translated `message()`, and optional `itemId()`. Cart-level `errors()` includes line errors too. Messages can be customized using [translation overrides](translations.md). `hasErrors()` does not guarantee whether a later Checkout attempt will succeed.
 
@@ -197,14 +199,14 @@ try {
     $cart->update($itemId, $quantity, revision: $submittedRevision);
 } catch (CartException $error) {
     echo esc($error->error()->message());
-
-    if ($error->errorCode() === 'cart.revision_conflict') {
-        $cart = $error->cart(); // Fresh cart for redisplay; do not blindly retry.
-    }
 }
 ```
 
-Rejected input does not change stored selections. A conflict leaves the original Cart object unchanged and exposes the newer Cart through the exception. Error objects never include raw Stripe or custom-resolver exception messages. Misconfigured structural options may throw the existing ConfigurationException before a Cart can be created; use the Panel diagnostics to correct them.
+On `cart.revision_conflict`, the plugin rejects the change and refreshes `$cart` in place with the stored selections. `$error->cart()` returns that same object. Redisplay the Cart and let the shopper review it before making another change. A call without an explicit revision now uses the refreshed revision, so automatically retrying could overwrite the shopper's changes.
+
+The original submitted revision and any Checkout form issued for it remain stale. Call `checkout()` again when rendering the refreshed Cart.
+
+Error objects never include raw Stripe or custom-resolver exception messages. Misconfigured structural options may throw the existing ConfigurationException before a Cart can be created. Use the Panel diagnostics to correct them.
 
 ## Session behavior and disabling
 
@@ -212,7 +214,7 @@ Login, logout, and signing in as another user preserve the same browser's cart. 
 
 Two forms can show the same Cart revision and still start separate purchases. If a Checkout response is lost, retry with the [original submission data](checkout.md#browser-ownership-and-lifetime). Submitting a newly issued form can create another Order while the first Stripe Session is still payable.
 
-When a webhook completes an accepted Cart checkout before the browser follows its return URL, the next Cart read, mutation, Cart Checkout bootstrap or fresh Cart submission [checks for completion](checkout.md#browser-returns) locally. The plugin clears the Cart only if its UUID, revision, browser and actor still match.
+The first Cart access in each request [checks for webhook completion](checkout.md#browser-returns) locally, including when `checkout()` runs first. A fresh Cart submission also checks for completion. The plugin clears the Cart only if its UUID, revision, browser and actor still match.
 
 Kirby's normal session lifetime controls expiry. The plugin does not request a long session, add its own cookie, or need cron. Unrelated plugin operations do not create a cart session. If stored cart data is malformed, only the cart is reset and a safe `cart.session_reset` diagnostic is written to PHP's error log.
 

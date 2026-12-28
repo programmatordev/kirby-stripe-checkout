@@ -116,7 +116,9 @@ final class CartApiTest extends KirbyTestCase
         $calls->products = 0;
         $calls->shipping = 0;
 
-        $cart = $this->cart();
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $cart = $stripeCheckout->cart();
+        $this->assertNotNull($cart);
         $this->assertSame($originalCart->revision(), $cart->revision());
         $this->assertSame('PT', $cart->shippingCountry());
         $this->assertFalse($cart->isEmpty());
@@ -127,7 +129,7 @@ final class CartApiTest extends KirbyTestCase
 
         $this->assertSame('30.00', (string) $cart->subtotal()?->getAmount());
         $this->assertCount(2, $cart->items());
-        $this->assertSame(ShippingQuoteStatus::Available, $cart->shippingQuote()?->status());
+        $this->assertSame(ShippingQuoteStatus::Available, $stripeCheckout->cart()?->shippingQuote()?->status());
         $this->assertSame(2, $calls->products);
         $this->assertSame(1, $calls->shipping);
     }
@@ -152,6 +154,39 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame('0.00', (string) $cart->subtotal()?->getAmount());
         $this->assertTrue($cart->isEmpty());
         $this->assertSame([], $cart->items());
+    }
+
+    public function testFirstItemReadUsesTheRefreshedCartAfterAConflictInTheProductResolver(): void
+    {
+        $state = new class {
+            public ?Cart $cart = null;
+            public ?string $errorCode = null;
+        };
+        $this->restart(['programmatordev.stripe-checkout' => [
+            'products' => ['resolver' => static function (string $reference) use ($state): Product {
+                // Attempt the stale write only once. Resolving the refreshed Cart looks up the shirt again.
+                if ($state->cart !== null && $state->errorCode === null) {
+                    try {
+                        $state->cart->clear();
+                    } catch (CartException $error) {
+                        $state->errorCode = $error->errorCode();
+                    }
+                }
+
+                return new Product($reference, 'Shirt', false, new Price(Money::of('10', 'EUR')));
+            }],
+        ]]);
+        $otherTab = $this->cart()->add('shirt');
+        $cart = $this->cart();
+        $otherTab->add('shirt');
+        $state->cart = $cart;
+
+        $items = $cart->items();
+
+        $this->assertSame('cart.revision_conflict', $state->errorCode);
+        $this->assertSame($otherTab->revision(), $cart->revision());
+        $this->assertSame(2, $items[0]->quantity());
+        $this->assertSame('20.00', (string) $cart->subtotal()?->getAmount());
     }
 
     public function testCartPreservesAnItemAddedWhileResolvingTheUpdatedCart(): void
@@ -669,26 +704,26 @@ final class CartApiTest extends KirbyTestCase
         yield 'untyped amount' => ['8.00'];
     }
 
-    public function testStaleObjectsAndSubmittedRevisionsCannotOverwriteNewerSelections(): void
+    public function testConflictRefreshesTheSameCartAndStillRejectsTheSubmittedRevision(): void
     {
         $page = $this->product();
         $cart = $this->cart()->add($page->id());
-        $otherTab = $this->cart();
-        $this->assertSame('16.00', (string) $otherTab->subtotal()?->getAmount());
+        $this->assertSame('16.00', (string) $cart->subtotal()?->getAmount());
         $submittedRevision = $cart->revision();
-        $cart->add($page->id());
+        $otherTab = $this->cart()->add($page->id());
 
         try {
-            $otherTab->clear();
+            $cart->clear();
             $this->fail('Expected a revision conflict.');
         } catch (CartException $error) {
             $this->assertSame('cart.revision_conflict', $error->errorCode());
-            $this->assertSame(2, $error->cart()?->totalQuantity());
+            $this->assertSame($cart, $error->cart());
             $this->assertNull($error->getPrevious());
         }
 
-        $this->assertSame($submittedRevision, $otherTab->revision());
-        $this->assertSame('16.00', (string) $otherTab->subtotal()?->getAmount());
+        $this->assertSame($otherTab->revision(), $cart->revision());
+        $this->assertSame(2, $cart->totalQuantity());
+        $this->assertSame('32.00', (string) $cart->subtotal()?->getAmount());
 
         try {
             $cart->remove($cart->items()[0]->id(), $submittedRevision);
@@ -698,6 +733,8 @@ final class CartApiTest extends KirbyTestCase
         }
 
         $this->assertSame(2, $this->cart()->totalQuantity());
+        $cart->clear();
+        $this->assertTrue($this->cart()->isEmpty());
     }
 
     public function testAddingAnItemCannotOverwriteACartChangeMadeByItsProductResolver(): void
@@ -713,15 +750,17 @@ final class CartApiTest extends KirbyTestCase
             }],
         ]]);
 
+        $cart = $this->cart();
+
         try {
-            $this->cart()->add('shirt');
+            $cart->add('shirt');
             $this->fail('Expected a revision conflict.');
         } catch (CartException $error) {
             $this->assertSame('cart.revision_conflict', $error->errorCode());
-            $this->assertSame($giftRevision, $error->cart()?->revision());
+            $this->assertSame($cart, $error->cart());
         }
 
-        $cart = $this->cart();
+        $this->assertSame($giftRevision, $this->cart()->revision());
         $this->assertSame($giftRevision, $cart->revision());
         $this->assertCount(1, $cart->items());
         $this->assertSame('gift', $cart->items()[0]->request()->reference());
@@ -883,9 +922,10 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame('en:kirby', $cart->items()[0]->product()?->name());
         $revision = $cart->revision();
         $this->kirby->setCurrentLanguage('pt');
+        $this->assertSame('pt:kirby', $cart->items()[0]->product()->name());
         $this->kirby->impersonate(null);
-        $this->assertSame('pt:guest', $this->cart()->items()[0]->product()?->name());
-        $this->assertSame($revision, $this->cart()->revision());
+        $this->assertSame('pt:guest', $cart->items()[0]->product()->name());
+        $this->assertSame($revision, $cart->revision());
         // Reusing the same Cart must refresh the injected resolver too, not just a newly obtained Cart after a language or authentication change.
         $cart->update($cart->items()[0]->id(), 2);
         $this->assertSame('pt:guest', $cart->items()[0]->product()->name());

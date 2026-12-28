@@ -355,6 +355,8 @@ Most Kirby stores do not need a custom resolver. If products are normal Kirby pa
 
 Use a custom resolver for an external catalogue or a project-specific lookup such as an ERP SKU. Supply a `ProductResolverInterface` implementation or a closure. Both take a reference and a `ProductResolutionContext` and return a complete catalogue `Product`.
 
+Keep the resolver free of side effects. A single Cart read can look up the same product more than once, for example when a [revision conflict](cart.md#revisions-and-rejected-changes) refreshes the Cart. If you want to add a gift, do it in your Cart action.
+
 This example sells one Kirby-priced product in euros. The resolver accepts the Page ID used by `toProduct()` and the canonical reference used for subsequent Cart and Checkout lookups.
 
 ```php

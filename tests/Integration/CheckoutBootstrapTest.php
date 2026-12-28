@@ -41,7 +41,8 @@ final class CheckoutBootstrapTest extends KirbyTestCase
         $cart = new CartSnapshot('cart', 'revision', [new CartEntry('item', new ProductRequest('shirt', 2))], 1, 1);
         $store = new KirbySessionCartStore($session, static fn(): string => 'cart');
         $store->mutate(static fn(CartSnapshot $current): CartSnapshot => $cart);
-        $bootstrap = (new StripeCheckout($this->kirby))->checkout();
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $bootstrap = $stripeCheckout->checkout();
         $submissionData = $bootstrap->submissionData();
         $this->assertSame(UiMode::Hosted, $bootstrap->uiMode());
         $this->assertSame(CheckoutSource::Cart, $bootstrap->checkoutSource());
@@ -64,9 +65,9 @@ final class CheckoutBootstrapTest extends KirbyTestCase
         $this->assertSame('https://kirby-stripe-checkout.test/shop?category=shirts', $attempt->initiatingUrl());
         $this->assertSame(900, $session->duration());
         $this->assertSame(300, $session->timeout());
-        $this->assertCount(0, (new StripeCheckout($this->kirby))->orders());
+        $this->assertCount(0, $stripeCheckout->orders());
         $this->assertStringNotContainsString($submissionData['attemptToken'], json_encode($session->data()->get(BrowserAttemptStore::KEY), JSON_THROW_ON_ERROR));
-        $second = (new StripeCheckout($this->kirby))->checkout();
+        $second = $stripeCheckout->checkout();
         $this->assertNotSame($submissionData['attemptToken'], $second->submissionData()['attemptToken']);
         $this->assertSame('revision', $second->submissionData()['revision'] ?? null);
     }

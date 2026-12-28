@@ -46,8 +46,17 @@ final class CartViewFactory
         return ($this->checkoutResolverFactory)();
     }
 
+    public function isCurrent(CartView $cartView): bool
+    {
+        // A login or language switch can change prices and labels without changing the saved Cart revision.
+        return $cartView->userId === $this->kirby->user()?->id()
+            && $cartView->languageCode === $this->kirby->languageCode();
+    }
+
     public function create(CartSnapshot $cartSnapshot, ?CheckoutResolver $checkoutResolver = null): CartView
     {
+        $userId = $this->kirby->user()?->id();
+        $languageCode = $this->kirby->languageCode();
         $currency = null;
         $subtotal = null;
         $shippingQuote = null;
@@ -136,6 +145,8 @@ final class CartViewFactory
 
         // Keep readable lines, but never present their partial sum as the whole cart.
         return new CartView(
+            userId: $userId,
+            languageCode: $languageCode,
             items: $items,
             currency: $currency,
             subtotal: $resolvedSubtotal,

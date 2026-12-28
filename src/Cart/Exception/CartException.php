@@ -8,7 +8,7 @@ use ProgrammatorDev\StripeCheckout\Cart\Cart;
 use ProgrammatorDev\StripeCheckout\Cart\CartError;
 use RuntimeException;
 
-/** Rejected operation; conflicts include a fresh, safe Cart for recovery. */
+/** A revision conflict exposes the same Cart refreshed with the stored selections. */
 final class CartException extends RuntimeException
 {
     /** @internal Raw exceptions are deliberately not chained into the public response. */

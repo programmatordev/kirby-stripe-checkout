@@ -23,10 +23,12 @@ use ProgrammatorDev\StripeCheckout\Product\Product;
 use Throwable;
 
 /**
- * Provides the immutable, Site-scoped entry point for plugin developers.
+ * Shares the current Cart and browser return result across templates and snippets in one request.
  */
 final class StripeCheckout
 {
+    private ?Cart $cart = null;
+
     private ?CheckoutResultResolver $checkoutResultResolver = null;
 
     /**
@@ -46,7 +48,7 @@ final class StripeCheckout
 
     public function cart(): ?Cart
     {
-        return (new RuntimeFactory($this->kirby))->cart();
+        return $this->cart ??= (new RuntimeFactory($this->kirby))->cart();
     }
 
     /** @return array<string, string> */
@@ -66,7 +68,8 @@ final class StripeCheckout
             ? $checkoutResult->order()?->uuid()?->toString()
             : null;
 
-        return (new RuntimeFactory($this->kirby))->checkoutBootstrapFactory()->create(
+        // Loading the Cart can clear completed selections. Defer it until configuration passes and only for Cart forms.
+        return (new RuntimeFactory($this->kirby))->checkoutBootstrapFactory($this->cart(...))->create(
             checkoutSource: $checkoutSource,
             formId: $formId,
             resumablePageUuid: $resumablePageUuid,

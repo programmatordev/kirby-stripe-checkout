@@ -21,6 +21,7 @@ use Kirby\Toolkit\A;
 use Kirby\Toolkit\Dom;
 use PHPUnit\Framework\Attributes\BackupGlobals;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\KirbySessionCartStore;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutBootstrap;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
@@ -437,6 +438,68 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertNotNull($this->requests[0]['idempotencyKey']);
         $this->assertNotNull($this->requests[1]['idempotencyKey']);
         $this->assertNotSame($this->requests[0]['idempotencyKey'], $this->requests[1]['idempotencyKey']);
+    }
+
+    #[DataProvider('cartRenderOrders')]
+    public function testCheckoutUsesTheDisplayedCartRevisionWhenAnotherRequestChangesTheQuantity(bool $cartFirst): void
+    {
+        // A separate request shares the browser session, but not the page being rendered.
+        $otherCart = (new StripeCheckout($this->kirby))->cart();
+        $this->assertNotNull($otherCart);
+        $otherCart->add('product');
+        $revision = $otherCart->revision();
+        /** @phpstan-ignore-next-line method.notFound */
+        $stripeCheckout = $this->kirby->site()->stripeCheckout();
+        $this->assertInstanceOf(StripeCheckout::class, $stripeCheckout);
+
+        if ($cartFirst) {
+            $cart = $stripeCheckout->cart();
+            $otherCart->add('product');
+            $submissionData = $stripeCheckout->checkout()->submissionData();
+        } else {
+            $submissionData = $stripeCheckout->checkout()->submissionData();
+            $otherCart->add('product');
+            $cart = $stripeCheckout->cart();
+        }
+
+        $this->assertSame(1, $cart?->totalQuantity());
+        $this->assertSame($revision, $submissionData['revision'] ?? null);
+        $this->assertSame(2, $otherCart->totalQuantity());
+        $this->assertError($this->sendForm($submissionData, 'application/json'), 409, 'checkout.attempt_conflict', false);
+        $this->assertCount(0, $this->requests);
+        $this->assertCount(0, $stripeCheckout->orders());
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function cartRenderOrders(): iterable
+    {
+        yield 'Cart first' => [true];
+        yield 'Checkout first' => [false];
+    }
+
+    public function testCheckoutUsesTheRefreshedRevisionAfterACartConflict(): void
+    {
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $cart = $stripeCheckout->cart();
+        $this->assertNotNull($cart);
+        $cart->add('product');
+        $originalSubmissionData = $stripeCheckout->checkout()->submissionData();
+        (new StripeCheckout($this->kirby))->cart()?->add('product');
+
+        try {
+            $cart->clear();
+            $this->fail('Expected a revision conflict.');
+        } catch (CartException $error) {
+            $this->assertSame('cart.revision_conflict', $error->errorCode());
+        }
+
+        $this->assertSame($cart, $stripeCheckout->cart());
+        $this->assertSame(2, $cart->totalQuantity());
+        $submissionData = $stripeCheckout->checkout()->submissionData();
+        $this->assertSame($cart->revision(), $submissionData['revision'] ?? null);
+        $this->assertError($this->sendForm($originalSubmissionData, 'application/json'), 409, 'checkout.attempt_conflict', false);
+        $this->assertCount(0, $this->requests);
+        $this->assertSame(201, $this->sendForm($submissionData, 'application/json')->code());
     }
 
     public function testChangedCartRevisionCreatesAnIndependentOrderAndSession(): void
@@ -3964,10 +4027,10 @@ final class CheckoutRoutesTest extends KirbyTestCase
     {
         // One attempt is already bound. Fill the remaining slots without creating another 99 Orders or Stripe Sessions.
         $runtimeFactory = new RuntimeFactory($this->kirby);
-        $checkoutBootstrapFactory = $runtimeFactory->checkoutBootstrapFactory();
+        $stripeCheckout = new StripeCheckout($this->kirby);
 
         for ($index = 1; $index < 100; $index++) {
-            $submissionData = $checkoutBootstrapFactory->create(CheckoutSource::Direct)->submissionData();
+            $submissionData = $stripeCheckout->checkout(CheckoutSource::Direct)->submissionData();
             $this->resolveDirectSubmission(
                 runtimeFactory: $runtimeFactory,
                 attemptToken: new AttemptToken($submissionData['attemptToken']),

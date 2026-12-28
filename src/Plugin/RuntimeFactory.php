@@ -129,24 +129,16 @@ final class RuntimeFactory
         );
     }
 
-    public function checkoutBootstrapFactory(): CheckoutBootstrapFactory
+    /** @param Closure(): ?Cart $currentCart */
+    public function checkoutBootstrapFactory(Closure $currentCart): CheckoutBootstrapFactory
     {
-        $configuration = $this->checkoutConfiguration();
-        $session = $this->kirby->session();
-        $cartStore = new KirbySessionCartStore($session, Uuid::generate(...));
-        $browserAttemptStore = new BrowserAttemptStore($session);
-
         return new CheckoutBootstrapFactory(
             kirby: $this->kirby,
-            configuration: $configuration,
+            configuration: $this->checkoutConfiguration(),
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
-            completedCheckoutCartClearer: $this->createCompletedCheckoutCartClearer(
-                $cartStore,
-                new CartMutator($cartStore, Uuid::generate(...)),
-                $browserAttemptStore,
-            ),
-            browserAttemptStore: $browserAttemptStore,
+            currentCart: $currentCart,
+            browserAttemptStore: $this->browserAttemptStore(),
             formResultStore: $this->checkoutFormResultStore(),
         );
     }

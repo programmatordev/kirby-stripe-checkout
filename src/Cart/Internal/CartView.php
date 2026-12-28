@@ -19,6 +19,8 @@ final readonly class CartView
      * @param list<CartError> $errors
      */
     public function __construct(
+        public ?string $userId,
+        public ?string $languageCode,
         public array $items,
         public ?Currency $currency,
         public ?Money $subtotal,

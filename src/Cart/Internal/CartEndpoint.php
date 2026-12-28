@@ -22,6 +22,7 @@ use ProgrammatorDev\StripeCheckout\Exception\InternalErrorCode;
 use ProgrammatorDev\StripeCheckout\Http\ResponseNegotiator;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
+use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use Throwable;
 
 /** @internal HTTP adaptation only; every mutation uses the supported PHP Cart API. */
@@ -55,34 +56,38 @@ final class CartEndpoint
                 return new Response('', code: 406, headers: self::HEADERS);
             }
 
+            /** @var StripeCheckout $stripeCheckout */
+            /** @phpstan-ignore-next-line method.notFound */
+            $stripeCheckout = $this->kirby->site()->stripeCheckout();
+
             // Validate each write before loading the Cart, since a read can clear a completed Checkout's selections.
             switch ($operation) {
                 case CartOperation::Read:
-                    $cart = $runtimeFactory->cart();
+                    $cart = $stripeCheckout->cart();
                     break;
                 case CartOperation::AddItem:
                     $productRequest = CartRequestParser::addItem($this->kirby);
-                    $cart = $runtimeFactory->cart();
+                    $cart = $stripeCheckout->cart();
                     $cart?->add($productRequest->reference(), $productRequest->quantity(), $productRequest->selectedOptions());
                     break;
                 case CartOperation::UpdateItem:
                     $itemUpdate = CartRequestParser::updateItem($this->kirby);
-                    $cart = $runtimeFactory->cart();
+                    $cart = $stripeCheckout->cart();
                     $cart?->update($this->itemId($itemId), $itemUpdate->quantity(), $itemUpdate->revision());
                     break;
                 case CartOperation::UpdateShippingCountry:
                     $shippingCountryUpdate = CartRequestParser::updateShippingCountry($this->kirby);
-                    $cart = $runtimeFactory->cart();
+                    $cart = $stripeCheckout->cart();
                     $cart?->updateShippingCountry($shippingCountryUpdate->shippingCountry(), $shippingCountryUpdate->revision());
                     break;
                 case CartOperation::RemoveItem:
                     $revision = CartRequestParser::removeItem($this->kirby);
-                    $cart = $runtimeFactory->cart();
+                    $cart = $stripeCheckout->cart();
                     $cart?->remove($this->itemId($itemId), $revision);
                     break;
                 case CartOperation::Clear:
                     $revision = CartRequestParser::clear($this->kirby);
-                    $cart = $runtimeFactory->cart();
+                    $cart = $stripeCheckout->cart();
                     $cart?->clear($revision);
                     break;
                 default:
@@ -94,8 +99,6 @@ final class CartEndpoint
             }
         } catch (CartException $failure) {
             $error = $this->httpError($failure->error());
-            // Conflicts supply newer state; other rejections retain the cart already read instead of replacing its controls with "unavailable".
-            $cart = $failure->cart() ?? $cart;
         } catch (CheckoutInputException $failure) {
             // Only our strict transport mapper can reach this catch directly.
             $error = $runtimeFactory->cartViewFactory()->translatedError($failure->errorCode());

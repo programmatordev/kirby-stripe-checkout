@@ -13,7 +13,9 @@ $checkoutBootstrap = $site->stripeCheckout()->checkout();
 $directCheckoutBootstrap = $site->stripeCheckout()->checkout(CheckoutSource::Direct);
 ```
 
-The default source is `CheckoutSource::Cart`. Cart bootstrap requires an enabled cart; Direct works with the cart disabled. Bootstrap reads the current saved cart identity and revision without resolving its selections, including when the cart is empty. Purchase validation belongs to submission.
+The default source is `CheckoutSource::Cart`. Cart bootstrap requires an enabled Cart. Direct works with the Cart disabled.
+
+Within a request, `cart()` and `checkout()` use the same Cart identity and revision in either call order, even for an empty Cart. If another tab changes the Cart while the page renders, submission rejects the stale revision. After changing the Cart in your own code, call `checkout()` again to prepare a form for the updated selections.
 
 Configure the store currency, Stripe secret key and webhook signing secret before issuing a bootstrap. Embedded mode additionally requires a publishable key. If required configuration is missing, `checkout()` throws `ConfigurationException` without issuing a Checkout attempt or creating an Order. Disabled Cart bootstrap throws `CheckoutInputException` with `CheckoutErrorCode::CART_DISABLED`.
 
@@ -180,7 +182,7 @@ Every browser result reference is bound to its native session and exact destinat
 
 An authoritative complete return clears only the unchanged Cart from the initiating browser. A changed Cart, Direct Checkout, missing browser binding, open or expired Session or unavailable result leaves the Cart intact. The plugin can still reconcile an Order without a browser binding, but that request cannot expose an Order result or clear browser state. External destinations receive no result reference. A matching local Cart may still be cleared after authoritative completion.
 
-If a webhook completes Checkout and the browser never follows the return URL, the next Cart read, Cart mutation, Cart Checkout bootstrap or fresh Cart submission checks the retained accepted attempt against the local Order. The plugin clears only the unchanged Cart for the same browser and actor. Direct Checkout never clears the Cart.
+If a webhook completes Checkout and the browser never follows the return URL, the first Cart access in each request and each fresh Cart submission check the retained accepted attempt against the local Order. The plugin clears only the unchanged Cart for the same browser and actor. Direct Checkout never clears the Cart.
 
 For example, the customer opens two Cart forms and completes Checkout in the first tab. If submitting the second form triggers the deferred clear, the plugin rejects the submission with `checkout.attempt_closed` without creating another Order or calling Stripe. JSON returns HTTP 409 with `canSubmit: false` for that form. Hosted forms redirect back with the error, and the shopper can start a new Cart.
 
@@ -347,7 +349,7 @@ When resuming the same selection, a temporary failure to retrieve the Session re
 
 For Hosted forms, render the submission data returned by `checkout()` after the redirect. A definitive creation failure or confirmed Session expiry gives the shopper a fresh attempt if the browser has [room for one](#browser-ownership-and-lifetime). After a completed Session, failed lookup, mismatched Session or elapsed creation retry window, the form keeps the original token while the browser context and any Cart revision still match. For example, once the store restores access to Stripe after a failed lookup, submitting the unchanged form retrieves the original Session.
 
-If a webhook has already confirmed completion, `checkout()` clears the matching Cart and issues a fresh token for the empty Cart. An edited Cart keeps its contents and receives a token for its current revision.
+If a webhook has confirmed completion before the request first loads the Cart, the plugin clears the matching Cart and `checkout()` issues a fresh token for the empty Cart. An edited Cart keeps its contents and receives a token for its current revision.
 
 Known errors expose no raw callback/provider details. All endpoint responses are private/no-store and use `Referrer-Policy: no-referrer`, with no permissive CORS. Treat authorized URLs and client secrets as ephemeral private values; do not persist them in content, session state, analytics or logs.
 

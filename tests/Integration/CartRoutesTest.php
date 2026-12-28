@@ -605,7 +605,9 @@ final class CartRoutesTest extends KirbyTestCase
     public function testHtmlNegotiationAndContextUseTheSameResult(): void
     {
         $calls = [];
-        $this->restart(['cart' => ['renderer' => static function (?Cart $cart, CartRenderContext $context) use (&$calls): string {
+        $renderedCart = null;
+        $this->restart(['cart' => ['renderer' => static function (?Cart $cart, CartRenderContext $context) use (&$calls, &$renderedCart): string {
+            $renderedCart = $cart;
             $calls[] = $context;
             return '<div data-revision="' . $cart?->revision() . '">' . ($cart?->totalQuantity() ?? 'unavailable') . '</div>';
         }]]);
@@ -620,10 +622,14 @@ final class CartRoutesTest extends KirbyTestCase
         $this->assertSame(CartOperation::AddItem, $calls[0]->operation());
         $this->assertSame(200, $calls[0]->httpStatus());
         $this->assertNull($calls[0]->error());
+        /** @phpstan-ignore-next-line method.notFound */
+        $this->assertSame($renderedCart, $this->kirby->site()->stripeCheckout()->cart());
         $response = $this->send('DELETE', '', ['revision' => 'stale'], ['Accept' => 'text/html']);
         $this->assertSame(409, $response->code());
         $this->assertSame('cart.revision_conflict', $calls[1]->error()?->code());
         $this->assertStringContainsString('>1</div>', $response->body());
+        /** @phpstan-ignore-next-line method.notFound */
+        $this->assertSame($renderedCart, $this->kirby->site()->stripeCheckout()->cart());
     }
 
     public function testMissingRendererRejectsBeforeMutation(): void
