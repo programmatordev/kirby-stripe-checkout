@@ -9,8 +9,6 @@ use Closure;
 use DateInterval;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\DataProvider;
-use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
-use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSessionPresentation;
@@ -19,12 +17,14 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutSessionException;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\InvalidSessionRequestException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptBinding;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutContextFingerprint;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutPreparationFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionCreator;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmission;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutUrlBuilder;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\InitiatingShippingSnapshot;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\NewPurchase;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestContextFactory;
@@ -61,6 +61,7 @@ use ProgrammatorDev\StripeCheckout\Stripe\Checkout\Exception\CheckoutSessionGate
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\StripeApiCheckoutSessionGateway;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Stripe\StripeApiClientFactory;
+use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutSubmissionFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\InitiatingShippingSnapshotFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
@@ -72,7 +73,7 @@ use Stripe\Util\ApiVersion;
 
 final class CheckoutSessionCreatorTest extends KirbyTestCase
 {
-    private const ORDER_UUID = 'checkoutorder001';
+    private const ORDER_UUID = CheckoutSubmissionFactory::ORDER_UUID;
 
     private const SECOND_ORDER_UUID = 'checkoutorder002';
 
@@ -120,15 +121,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $request = $this->request(checkoutContext: $checkoutContext, configuration: $configuration, now: $now);
         $sessionRecord = $this->sessionRecord(order: $order, request: $request, now: $now);
         $gateway = new FakeCheckoutSessionGateway([$sessionRecord]);
-        $presentation = $this->creator($configuration, $gateway)->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: $requiresShipping ? InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext) : null,
-            binding: $this->binding(checkoutSource: $checkoutSource),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-            initiatingUrl: 'https://kirby-stripe-checkout.test/product',
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $presentation = $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
 
         $this->assertPresentation($presentation, $uiMode, reused: false);
         $this->assertCount(1, $gateway->requests);
@@ -156,14 +150,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $sessionRecord = $this->sessionRecord(order: $order, request: $request, now: $now);
         $gateway = new FakeCheckoutSessionGateway([$sessionRecord]);
 
-        $this->creator($configuration, $gateway)->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
 
         $store = new OrderPageStore($this->kirby);
         $data = $store->data($store->order($order->pageUuid()) ?? $this->fail('Order was not persisted.'));
@@ -171,7 +159,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertSame(['stripe-checkout/session/' . self::ORDER_UUID], $gateway->idempotencyKeys);
         $this->assertSame($gateway->requests[0]->parameters(), $checkoutAttempt['sessionRequest']);
         $this->assertSame($request->fingerprint(), $checkoutAttempt['requestFingerprint']);
-        $this->assertSame($this->binding()->fingerprint(), $checkoutAttempt['bindingFingerprint']);
+        $this->assertSame($checkoutSubmission->attempt()->bindingFingerprint(), $checkoutAttempt['bindingFingerprint']);
         $this->assertSame(ApiVersion::CURRENT, $checkoutAttempt['stripeApiVersion']);
         $this->assertSame('test', $checkoutAttempt['credentialMode']);
         $this->assertSame(
@@ -250,15 +238,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             (new StripeApiClientFactory())->create($configuration->stripe()),
         );
         $creator = $this->creator($configuration, $gateway);
-        $token = $this->token();
-        $presentation = $creator->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $token,
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $presentation = $creator->submit($checkoutSubmission, $now);
         $this->assertPresentation($presentation, UiMode::Hosted, reused: false);
         $store = new OrderPageStore($this->kirby);
         $page = $store->order($order->pageUuid()) ?? $this->fail('Order was not persisted.');
@@ -267,14 +248,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertSame('cs_test_expanded_shipping', $data['stripeCheckoutSessionId']);
         $this->assertSame(['shr_standard'], $data['stripeShippingRateIds']);
 
-        $resumed = $creator->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $token,
-            guestReference: 'guest-browser',
-            now: $now->add(new DateInterval('PT1M')),
-        );
+        $resumed = $creator->submit($checkoutSubmission, $now->add(new DateInterval('PT1M')));
         $this->assertPresentation($resumed, UiMode::Hosted, reused: true);
     }
 
@@ -293,15 +267,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             overrides: ['shippingOptions' => $shippingOptions],
         );
 
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+
         try {
-            $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->submit($checkoutSubmission, $now);
             $this->fail('Expected invalid Session shipping options to be rejected.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_incompatible', $error->errorCode());
@@ -351,15 +320,15 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             ]],
         );
 
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout(
+            kirby: $this->kirby,
+            checkoutContext: $checkoutContext,
+            now: $now,
+            initiatingShippingSnapshot: $snapshot,
+        );
+
         try {
-            $this->creator($configuration, new FakeCheckoutSessionGateway([$duplicateRecord]))->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: $snapshot,
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, new FakeCheckoutSessionGateway([$duplicateRecord]))->submit($checkoutSubmission, $now);
             $this->fail('Expected duplicate Session Shipping Rates to be rejected.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_incompatible', $error->errorCode());
@@ -402,26 +371,17 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             retrievalResults: [$createdRecord->id => $retrievedRecord],
         );
         $creator = $this->creator($configuration, $gateway);
-        $token = $this->token(orderUuid: self::SECOND_ORDER_UUID, nonceByte: 'b');
-        $binding = $this->binding();
-        $creator->create(
+        $otherSubmission = CheckoutSubmissionFactory::fromCheckout(
+            kirby: $this->kirby,
             checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: $otherSnapshot,
-            binding: $binding,
-            token: $token,
-            guestReference: 'guest-browser',
             now: $now,
+            orderUuid: self::SECOND_ORDER_UUID,
+            initiatingShippingSnapshot: $otherSnapshot,
         );
+        $creator->submit($otherSubmission, $now);
 
         try {
-            $creator->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: $otherSnapshot,
-                binding: $binding,
-                token: $token,
-                guestReference: 'guest-browser',
-                now: $now->add(new DateInterval('PT1M')),
-            );
+            $creator->submit($otherSubmission, $now->add(new DateInterval('PT1M')));
             $this->fail('Expected reordered Session Shipping Rates to be rejected.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_incompatible', $error->errorCode());
@@ -437,14 +397,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $request = $this->request(checkoutContext: $checkoutContext, configuration: $configuration, now: $now);
         $sessionRecord = $this->sessionRecord(order: $order, request: $request, now: $now);
         $store = new OrderPageStore($this->kirby);
-        $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->submit($checkoutSubmission, $now);
 
         $this->expectException(OrderDataException::class);
         $store->update($order->pageUuid(), static function (array $data): array {
@@ -469,30 +423,15 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             results: [$sessionRecord],
             retrievalResults: [$sessionRecord->id => $sessionRecord],
         );
-        $token = $this->token();
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
         $creator = $this->creator($configuration, $gateway);
-        $first = $creator->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(checkoutSource: $checkoutSource),
-            token: $token,
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $first = $creator->submit($checkoutSubmission, $now);
         $this->requestFilter = static fn(): never => throw new RuntimeException('Reuse must not customize the request.');
         $second = $this->creator(
             configuration: $configuration,
             gateway: $gateway,
             numberFormatter: static fn(): never => throw new RuntimeException('Reuse must not format an order number.'),
-        )->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(checkoutSource: $checkoutSource),
-            token: $token,
-            guestReference: 'guest-browser',
-            now: $now->add(new DateInterval('PT1M')),
-            initiatingUrl: 'https://kirby-stripe-checkout.test/changed',
-        );
+        )->submit($checkoutSubmission, $now->add(new DateInterval('PT1M')));
 
         $this->assertPresentation($first, $uiMode, reused: false);
         $this->assertPresentation($second, $uiMode, reused: true);
@@ -502,7 +441,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertCount(1, $gateway->requests);
         $this->assertSame([$sessionRecord->id], $gateway->retrievals);
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
-        $this->assertSame(OrderData::pageUuid($token->orderUuid()), $first->orderPageUuid());
+        $this->assertSame($order->pageUuid(), $first->orderPageUuid());
     }
 
     public function testAChangedNonceCannotReuseTheOrderUuid(): void
@@ -518,26 +457,12 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             retrievalResults: [$sessionRecord->id => $sessionRecord],
         );
         $creator = $this->creator($configuration, $gateway);
-        $token = $this->token();
-        $creator->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $token,
-            guestReference: 'guest-browser',
-            now: $now,
-        );
-        $changedToken = $this->token(nonceByte: 'b');
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $creator->submit($checkoutSubmission, $now);
+        $otherSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
 
         try {
-            $creator->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $changedToken,
-                guestReference: 'guest-browser',
-                now: $now->add(new DateInterval('PT1M')),
-            );
+            $creator->submit($otherSubmission, $now->add(new DateInterval('PT1M')));
             $this->fail('Expected another nonce for the same Order UUID to conflict.');
         } catch (CheckoutInputException $error) {
             $this->assertSame('checkout.attempt_conflict', $error->errorCode());
@@ -553,16 +478,21 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $configuration = $this->configure(UiMode::Hosted);
         $checkoutContext = $this->checkoutContext();
         $gateway = new FakeCheckoutSessionGateway();
+        $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+
+        $incompatibleSubmission = new CheckoutSubmission($checkoutSubmission->attempt(), new NewPurchase(
+            checkoutContext: $checkoutContext,
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
+            binding: AttemptBinding::direct(
+                items: [$checkoutContext->items()[0]->productRequest()],
+                contextFingerprint: CheckoutContextFingerprint::fromCheckout($checkoutContext),
+                guestReference: 'another-browser',
+            ),
+        ));
 
         try {
-            $this->creator($configuration, $gateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'another-browser',
-                now: new DateTimeImmutable('2026-09-11T12:00:00Z'),
-            );
+            $this->creator($configuration, $gateway)->submit($incompatibleSubmission, $now);
             $this->fail('Expected an incompatible actor to conflict.');
         } catch (CheckoutInputException $error) {
             $this->assertSame('checkout.attempt_conflict', $error->errorCode());
@@ -583,16 +513,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             new CheckoutSessionFailure(CheckoutSessionFailureType::Uncertain, true),
             new RuntimeException('PRIVATE_CREATION_ERROR'),
         );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $createdAt);
 
         try {
-            $this->creator($configuration, $gateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $createdAt,
-            );
+            $this->creator($configuration, $gateway)->submit($checkoutSubmission, $createdAt);
             $this->fail('Expected uncertain creation.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_uncertain', $error->errorCode());
@@ -627,28 +551,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
         $configuration = $this->configure(UiMode::Hosted);
-        $this->kirby->impersonate('kirby');
-        $productPage = $this->kirby->site()->createChild([
-            'slug' => 'shirt',
-            'template' => 'default',
-            'content' => [
-                'title' => 'Shirt',
-                'price' => '20.00',
-                'requiresShipping' => 'yes',
-            ],
-        ])->changeStatus('unlisted');
-        $this->kirby->impersonate(null);
-        $this->kirby->extend(['hooks' => [
-            'programmatordev.stripe-checkout.purchase.price' => fn(): Money => Money::of('16.00', 'EUR'),
-        ]]);
-        $checkoutContext = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
-            new ProductRequest(self::uuidString($productPage), 2),
-        ]));
-        $binding = AttemptBinding::direct(
-            items: [$checkoutContext->items()[0]->productRequest()],
-            contextFingerprint: hash('sha256', 'checkout-context'),
-            guestReference: 'guest-browser',
-        );
+        $checkoutContext = $this->checkoutContext();
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
         $order = $this->order($checkoutContext);
         $failure = new CheckoutSessionFailure(
             type: CheckoutSessionFailureType::Uncertain,
@@ -664,25 +568,13 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         );
 
         try {
-            $this->creator($configuration, $firstGateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $binding,
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, $firstGateway)->submit($checkoutSubmission, $now);
             $this->fail('Expected an uncertain provider result.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_uncertain', $error->errorCode());
             $this->assertTrue($error->isRetryable());
         }
 
-        // Replay starts from an already accepted checkout. Neither the order read nor the saved request needs live products.
-        $this->kirby->impersonate('kirby', fn() => $productPage->delete());
-        $this->kirby->extend(['hooks' => [
-            'programmatordev.stripe-checkout.purchase.validate' => fn(): never => throw new RuntimeException('Unexpected purchase check.'),
-        ]]);
         $store = new OrderPageStore($this->kirby);
         $page = $store->order($order->pageUuid()) ?? $this->fail('Attempt was not persisted.');
         $data = $store->data($page);
@@ -690,10 +582,6 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertSame(CheckoutStatus::CreationUncertain->value, $data['checkoutStatus']);
         $this->assertSame('provider_uncertain', OrderData::map($checkoutAttempt['providerFailure'])['type']);
         $this->assertSame('2026-09-12T11:00:00Z', $checkoutAttempt['retryUntil']);
-        $lineItems = OrderData::list($firstGateway->requests[0]->parameters()['line_items']);
-        $lineItem = OrderData::map($lineItems[0]);
-        $priceData = OrderData::map($lineItem['price_data']);
-        $this->assertSame(1600, $priceData['unit_amount']);
         $this->assertSame($firstGateway->requests[0]->parameters(), $checkoutAttempt['sessionRequest']);
         $this->assertSame($firstGateway->idempotencyKeys[0], $checkoutAttempt['idempotencyKey']);
 
@@ -701,14 +589,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $sessionRecord = $this->sessionRecord(order: $order, request: $request, now: $now);
         $retryGateway = new FakeCheckoutSessionGateway([$sessionRecord]);
         $this->requestFilter = static fn(): never => throw new RuntimeException('An existing request must not be rebuilt.');
-        $presentation = $this->creator($configuration, $retryGateway)->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $binding,
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now->add(new DateInterval('PT1M')),
-        );
+        $presentation = $this->creator($configuration, $retryGateway)->submit($checkoutSubmission, $now->add(new DateInterval('PT1M')));
 
         $this->assertTrue($presentation->isReused());
         $this->assertSame(1, $this->requestCalls);
@@ -737,15 +618,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             error: new RuntimeException('private'),
         );
 
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+
         try {
-            $this->creator($configuration, $rejectedGateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, $rejectedGateway)->submit($checkoutSubmission, $now);
             $this->fail('Expected a rejected provider result.');
         } catch (CheckoutSessionException $error) {
             $this->assertFalse($error->isRetryable());
@@ -772,15 +648,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             overrides: $overrides,
         );
 
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+
         try {
-            $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->submit($checkoutSubmission, $now);
             $this->fail('Expected an incompatible provider result.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_incompatible', $error->errorCode());
@@ -814,16 +685,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             failure: new CheckoutSessionFailure(type: $failureType, retryable: true),
             error: new RuntimeException('private'),
         );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
 
         try {
-            $this->creator($configuration, $gateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
             $this->fail('Expected the initial provider failure.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame($errorCode, $error->errorCode());
@@ -836,14 +701,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $retryGateway = new FakeCheckoutSessionGateway();
 
         try {
-            $this->creator($configuration, $retryGateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now->add(new DateInterval('PT23H')),
-            );
+            $this->creator($configuration, $retryGateway)->submit($checkoutSubmission, $now->add(new DateInterval('PT23H')));
             $this->fail('Expected the retry deadline to prevent another mutation.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.attempt_retry_expired', $error->errorCode());
@@ -881,30 +739,32 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $order = $this->order($checkoutContext);
         $request = $this->request(checkoutContext: $checkoutContext, configuration: $configuration, now: $now);
         $sessionRecord = $this->sessionRecord(order: $order, request: $request, now: $now);
-        $gateway = new FakeCheckoutSessionGateway(
-            results: [$sessionRecord],
-            retrievalResults: [$sessionRecord->id => $sessionRecord],
-        );
+        $gateway = new FakeCheckoutSessionGateway([$sessionRecord]);
         $creator = $this->creator($configuration, $gateway);
-        $creator->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $creator->submit($checkoutSubmission, $now);
 
+        // Keep the context fingerprint fixed to isolate the change in selected options.
         $changedCheckoutContext = $this->checkoutContext(selectedOption: 'changed');
-        $this->expectException(CheckoutInputException::class);
-        $creator->create(
+        $changedSubmission = new CheckoutSubmission($checkoutSubmission->attempt(), new NewPurchase(
             checkoutContext: $changedCheckoutContext,
             initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($changedCheckoutContext),
-            binding: $this->binding(selectedOption: 'changed'),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+            binding: AttemptBinding::direct(
+                items: [$changedCheckoutContext->items()[0]->productRequest()],
+                contextFingerprint: CheckoutContextFingerprint::fromCheckout($checkoutContext),
+                guestReference: $checkoutSubmission->attempt()->context()->guestReference(),
+            ),
+        ));
+
+        try {
+            $creator->submit($changedSubmission, $now);
+            $this->fail('Expected changed options to conflict with the original attempt.');
+        } catch (CheckoutInputException $error) {
+            $this->assertSame('checkout.attempt_conflict', $error->errorCode());
+        }
+
+        $this->assertCount(1, $gateway->requests);
+        $this->assertSame([], $gateway->retrievals);
     }
 
     public function testChangedStripeCredentialModeCannotReuseAnExistingAttempt(): void
@@ -916,27 +776,23 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $request = $this->request(checkoutContext: $checkoutContext, configuration: $configuration, now: $now);
         $sessionRecord = $this->sessionRecord(order: $order, request: $request, now: $now);
         $creator = $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]));
-        $creator->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $creator->submit($checkoutSubmission, $now);
 
-        $this->expectException(CheckoutInputException::class);
-        $this->creator(
-            configuration: $this->configure(UiMode::Hosted, secretKey: 'sk_live_checkout'),
-            gateway: new FakeCheckoutSessionGateway(),
-        )->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $retryGateway = new FakeCheckoutSessionGateway();
+
+        try {
+            $this->creator(
+                configuration: $this->configure(UiMode::Hosted, secretKey: 'sk_live_checkout'),
+                gateway: $retryGateway,
+            )->submit($checkoutSubmission, $now);
+            $this->fail('Expected live credentials to conflict with the test mode attempt.');
+        } catch (CheckoutInputException $error) {
+            $this->assertSame('checkout.attempt_conflict', $error->errorCode());
+        }
+
+        $this->assertSame([], $retryGateway->requests);
+        $this->assertSame([], $retryGateway->retrievals);
     }
 
     public function testChangedStripeCredentialCannotReuseAnExistingAttemptInTheSameMode(): void
@@ -944,9 +800,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
         $configuration = $this->configure(UiMode::Hosted, secretKey: 'sk_test_first');
         $checkoutContext = $this->checkoutContext();
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
         $this->persistUncertainAttempt(
             configuration: $configuration,
-            checkoutContext: $checkoutContext,
+            checkoutSubmission: $checkoutSubmission,
             now: $now,
             retryable: true,
         );
@@ -957,14 +814,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             $this->creator(
                 configuration: $this->configure(UiMode::Hosted, secretKey: 'sk_test_second'),
                 gateway: $retryGateway,
-            )->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            )->submit($checkoutSubmission, $now);
             $this->fail('Expected another Stripe credential to conflict with the attempt.');
         } catch (CheckoutInputException $error) {
             $this->assertSame('checkout.attempt_conflict', $error->errorCode());
@@ -988,14 +838,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             overrides: ['liveMode' => true],
         );
 
-        $presentation = $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $creator = $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]));
+        $presentation = $creator->submit($checkoutSubmission, $now);
 
         $this->assertFalse($presentation->isReused());
     }
@@ -1028,14 +873,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             });
         };
 
-        $presentation = $this->creator($configuration, $gateway)->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $presentation = $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
 
         $this->assertSame($order->pageUuid(), $presentation->orderPageUuid());
         $this->assertSame(CheckoutStatus::Open->value, $store->data($store->order($order->pageUuid()) ?? $this->fail('Order missing.'))['checkoutStatus']);
@@ -1070,14 +909,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             });
         };
 
-        $presentation = $this->creator($configuration, $gateway)->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $presentation = $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
 
         $this->assertTrue($presentation->isReused());
         $this->assertSame([$sessionRecord->id], $gateway->retrievals);
@@ -1093,7 +926,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $checkoutContext = $this->checkoutContext();
         // A later submission won the creation lock while the earlier one was still preparing the purchase.
         $createdAt = $acceptedAt->modify('+1 second');
-        $this->persistUncertainAttempt($configuration, $checkoutContext, $createdAt, retryable: true);
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $acceptedAt);
+        $this->persistUncertainAttempt($configuration, $checkoutSubmission, $createdAt, retryable: true);
 
         $checkoutSessionGateway = new FakeCheckoutSessionGateway();
         $checkoutSessionGateway->creationFailure = new CheckoutSessionGatewayException(
@@ -1103,14 +937,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $beforeReplay = new DateTimeImmutable();
 
         try {
-            $this->creator($configuration, $checkoutSessionGateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $acceptedAt,
-            );
+            $this->creator($configuration, $checkoutSessionGateway)->submit($checkoutSubmission, $acceptedAt);
             $this->fail('Expected the replay to be rejected.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_uncertain', $error->errorCode());
@@ -1131,20 +958,15 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $createdAt = $acceptedAt->modify('+1 second');
         $configuration = $this->configure(UiMode::Embedded);
         $checkoutContext = $this->checkoutContext(uiMode: UiMode::Embedded);
-        $this->persistUncertainAttempt($configuration, $checkoutContext, $createdAt, retryable: true);
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $acceptedAt);
+        $this->persistUncertainAttempt($configuration, $checkoutSubmission, $createdAt, retryable: true);
 
         $orderCreationContext = $this->order($checkoutContext);
         $sessionRequest = $this->request(checkoutContext: $checkoutContext, configuration: $configuration, now: $createdAt);
         $checkoutSessionRecord = $this->sessionRecord(order: $orderCreationContext, request: $sessionRequest, now: $createdAt);
         $beforeReplay = new DateTimeImmutable();
-        $checkoutSessionPresentation = $this->creator($configuration, new FakeCheckoutSessionGateway([$checkoutSessionRecord]))->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $acceptedAt,
-        );
+        $creator = $this->creator($configuration, new FakeCheckoutSessionGateway([$checkoutSessionRecord]));
+        $checkoutSessionPresentation = $creator->submit($checkoutSubmission, $acceptedAt);
 
         $this->assertTrue($checkoutSessionPresentation->isReused());
         $orderPageStore = new OrderPageStore($this->kirby);
@@ -1163,19 +985,13 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             failure: new CheckoutSessionFailure(CheckoutSessionFailureType::Uncertain, true),
             error: new RuntimeException('Timeout'),
         );
-        $gateway->beforeCreate = function () use ($configuration, $checkoutContext, $now): void {
-            $this->persistUncertainAttempt($configuration, $checkoutContext, $now, retryable: false);
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $gateway->beforeCreate = function () use ($configuration, $checkoutSubmission, $now): void {
+            $this->persistUncertainAttempt($configuration, $checkoutSubmission, $now, retryable: false);
         };
 
         try {
-            $this->creator($configuration, $gateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
             $this->fail('Expected the uncertain attempt to wait for reconciliation.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_uncertain', $error->errorCode());
@@ -1193,9 +1009,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
         $configuration = $this->configure(UiMode::Hosted);
         $checkoutContext = $this->checkoutContext();
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
         $this->persistUncertainAttempt(
             configuration: $configuration,
-            checkoutContext: $checkoutContext,
+            checkoutSubmission: $checkoutSubmission,
             now: $now,
             retryable: false,
         );
@@ -1203,14 +1020,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $retryGateway = new FakeCheckoutSessionGateway();
 
         try {
-            $this->creator($configuration, $retryGateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now->add(new DateInterval('PT1M')),
-            );
+            $this->creator($configuration, $retryGateway)->submit($checkoutSubmission, $now->add(new DateInterval('PT1M')));
             $this->fail('Expected the uncertain attempt to wait for reconciliation.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_uncertain', $error->errorCode());
@@ -1242,15 +1052,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             });
         };
 
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+
         try {
-            $this->creator($configuration, $gateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
             $this->fail('Expected the terminal observation to close the attempt.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.attempt_closed', $error->errorCode());
@@ -1288,14 +1093,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             overrides: ['metadata' => $reorderedMetadata],
         );
 
-        $presentation = $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]))->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $creator = $this->creator($configuration, new FakeCheckoutSessionGateway([$sessionRecord]));
+        $presentation = $creator->submit($checkoutSubmission, $now);
 
         $this->assertFalse($presentation->isReused());
     }
@@ -1310,14 +1110,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $sessionRecord = $this->sessionRecord(order: $order, request: $request, now: $now);
         $gateway = new FakeCheckoutSessionGateway([$sessionRecord]);
         $creator = $this->creator($configuration, $gateway);
-        $creator->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $creator->submit($checkoutSubmission, $now);
         $gateway->retrievalFailure = new CheckoutSessionGatewayException(
             failure: new CheckoutSessionFailure(
                 type: CheckoutSessionFailureType::Rejected,
@@ -1327,14 +1121,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         );
 
         try {
-            $creator->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $creator->submit($checkoutSubmission, $now);
             $this->fail('Expected retrieval to fail.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_rejected', $error->errorCode());
@@ -1364,15 +1151,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             });
         };
 
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+
         try {
-            $this->creator($configuration, $gateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
             $this->fail('Expected the conflicting Session identity to be rejected.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_incompatible', $error->errorCode());
@@ -1402,15 +1184,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             unlink($page->root() . '/stripe-checkout-order.txt');
         };
 
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+
         try {
-            $this->creator($configuration, $gateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
             $this->fail('Expected local Session attachment to fail.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_attachment_failed', $error->errorCode());
@@ -1431,16 +1208,11 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             return $parameters;
         };
         $creator = $this->creator($configuration, $gateway);
+        $now = new DateTimeImmutable('2026-09-11T12:00:00Z');
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
 
         try {
-            $creator->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: new DateTimeImmutable('2026-09-11T12:00:00Z'),
-            );
+            $creator->submit($checkoutSubmission, $now);
             $this->fail('Expected request validation to fail.');
         } catch (InvalidSessionRequestException $error) {
             $this->assertSame('session_request.invariant_violation', $error->errorCode());
@@ -1464,22 +1236,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             $this->sessionRecord(order: $secondOrder, request: $secondRequest, now: $now),
         ]);
         $creator = $this->creator($configuration, $gateway);
-        $first = $creator->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
-        $second = $creator->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(orderUuid: self::SECOND_ORDER_UUID, nonceByte: 'b'),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $first = $creator->submit($checkoutSubmission, $now);
+        $secondSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now, self::SECOND_ORDER_UUID);
+        $second = $creator->submit($secondSubmission, $now);
 
         $this->assertNotSame($first->orderPageUuid(), $second->orderPageUuid());
         $this->assertCount(2, $gateway->requests);
@@ -1497,14 +1257,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $gateway = new FakeCheckoutSessionGateway([
             $this->sessionRecord(order: $order, request: $request, now: $now),
         ]);
-        $this->creator($configuration, $gateway)->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
         $changedCheckoutContext = new CheckoutContext(
             items: $change === 'currency' ? [ProductFixture::lineItem(new Product(
                 reference: 'page://product',
@@ -1522,23 +1276,21 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             ? AttemptBinding::direct(
                 items: [new ProductRequest('page://product', 2, ['size' => 'large'])],
                 contextFingerprint: hash('sha256', 'changed commerce facts'),
-                guestReference: 'guest-browser',
+                guestReference: $checkoutSubmission->attempt()->context()->guestReference(),
             )
-            : $this->binding();
+            : AttemptBinding::fromBrowserAttempt($checkoutSubmission->attempt());
+        $changedSubmission = new CheckoutSubmission($checkoutSubmission->attempt(), new NewPurchase(
+            checkoutContext: $changedCheckoutContext,
+            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($changedCheckoutContext),
+            binding: $binding,
+        ));
 
         try {
             $this->creator(
                 configuration: $configuration,
                 gateway: $gateway,
                 stripeApiVersion: $change === 'apiVersion' ? 'changed-api-version' : ApiVersion::CURRENT,
-            )->create(
-                checkoutContext: $changedCheckoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($changedCheckoutContext),
-                binding: $binding,
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            )->submit($changedSubmission, $now);
             $this->fail('Changed context must not reuse the attempt.');
         } catch (CheckoutInputException $error) {
             $this->assertSame('checkout.attempt_conflict', $error->errorCode());
@@ -1567,36 +1319,22 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $configuration = $this->configure(UiMode::Hosted);
         $checkoutContext = $this->checkoutContext();
         $order = $this->order($checkoutContext);
-        $initiatingShippingSnapshot = InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext);
-        $binding = $this->binding();
-        $token = $this->token();
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
         $request = $this->request(checkoutContext: $checkoutContext, configuration: $configuration, now: $now);
         $sessionRecord = $this->sessionRecord(order: $order, request: $request, now: $now);
         $winnerGateway = new FakeCheckoutSessionGateway([$sessionRecord]);
         $winner = $this->creator($configuration, $winnerGateway);
         $loserGateway = new FakeCheckoutSessionGateway(retrievalResults: [$sessionRecord->id => $sessionRecord]);
-        $winnerToken = $sameToken ? $token : $this->token(nonceByte: 'b');
+        $winningSubmission = $sameToken
+            ? $checkoutSubmission
+            : CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
         $loser = $this->creator($configuration, $loserGateway);
 
         // Both submissions have prepared shipping before the first one wins the Order lock.
-        $winner->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: $initiatingShippingSnapshot,
-            binding: $binding,
-            token: $winnerToken,
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $winner->submit($winningSubmission, $now);
 
         try {
-            $presentation = $loser->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: $initiatingShippingSnapshot,
-                binding: $binding,
-                token: $token,
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $presentation = $loser->submit($checkoutSubmission, $now);
             $this->assertTrue($sameToken, 'A different nonce must not adopt the concurrent order.');
             $this->assertTrue($presentation->isReused());
         } catch (CheckoutInputException $error) {
@@ -1657,14 +1395,8 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             },
         ]]);
 
-        $this->creator($configuration, $gateway)->create(
-            checkoutContext: $checkoutContext,
-            initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-            binding: $this->binding(),
-            token: $this->token(),
-            guestReference: 'guest-browser',
-            now: $now,
-        );
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+        $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
 
         $this->assertSame([
             'order.created' => true,
@@ -1719,7 +1451,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
     private function persistUncertainAttempt(
         Configuration $configuration,
-        CheckoutContext $checkoutContext,
+        CheckoutSubmission $checkoutSubmission,
         DateTimeImmutable $now,
         bool $retryable,
     ): void {
@@ -1735,14 +1467,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         );
 
         try {
-            $this->creator($configuration, $gateway)->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
-                binding: $this->binding(),
-                token: $this->token(),
-                guestReference: 'guest-browser',
-                now: $now,
-            );
+            $this->creator($configuration, $gateway)->submit($checkoutSubmission, $now);
             $this->fail('Expected an uncertain provider result during setup.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame('checkout.session_uncertain', $error->errorCode());
@@ -1973,42 +1698,10 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             configuration: $configuration,
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             orderPageStore: new OrderPageStore($this->kirby),
+            browserAttemptStore: new BrowserAttemptStore($this->kirby->session()),
             sessionGateway: $gateway,
             checkoutPreparationFactory: $checkoutPreparationFactory,
             stripeApiVersion: $stripeApiVersion,
-        );
-    }
-
-    private function token(
-        string $orderUuid = self::ORDER_UUID,
-        string $nonceByte = 'a',
-    ): AttemptToken {
-        return AttemptToken::forOrder(
-            $orderUuid,
-            static fn(int $length): string => str_repeat($nonceByte, $length),
-        );
-    }
-
-    private function binding(string $selectedOption = 'large', CheckoutSource $checkoutSource = CheckoutSource::Direct): AttemptBinding
-    {
-        $request = new ProductRequest(
-            reference: 'page://product',
-            quantity: 2,
-            selectedOptions: ['size' => $selectedOption],
-        );
-
-        if ($checkoutSource === CheckoutSource::Cart) {
-            return AttemptBinding::cart(
-                cart: new CartSnapshot('cart', 'revision', [new CartEntry('item', $request)], 1, 1),
-                contextFingerprint: hash('sha256', 'checkout-context'),
-                guestReference: 'guest-browser',
-            );
-        }
-
-        return AttemptBinding::direct(
-            items: [$request],
-            contextFingerprint: hash('sha256', 'checkout-context'),
-            guestReference: 'guest-browser',
         );
     }
 

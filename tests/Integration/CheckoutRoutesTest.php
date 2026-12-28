@@ -584,15 +584,19 @@ final class CheckoutRoutesTest extends KirbyTestCase
             reference: 'product',
             name: 'Product',
             requiresShipping: false,
-            price: new Price(Money::of('16.00', 'EUR')),
+            price: new Price(Money::of('20.00', 'EUR')),
         )];
         $this->restart($uiMode, ['products' => ['resolver' => static function (string $reference) use (&$products): Product {
             return $products[$reference] ?? throw new ProductUnavailableException();
         }]]);
         $body = $this->submission($checkoutSource);
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.price' => fn(): Money => Money::of('16.00', 'EUR'),
+        ]]);
         $this->uncertain = true;
         $pending = $this->send($body);
         $this->assertError($pending, 202, 'checkout.session_uncertain', true);
+        $this->assertSame(1600, A::get($this->requests[0]['parameters'], 'line_items.0.price_data.unit_amount'));
         $before = $this->orderData($body);
         $this->assertSame(CheckoutStatus::CreationUncertain->value, $before['checkoutStatus']);
         unset($products['product']);
@@ -912,8 +916,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         try {
             $runtimeFactory->checkoutSessionCreator()->submit(
-                submission: $checkoutSubmission,
-                attemptStore: $runtimeFactory->browserAttemptStore(),
+                checkoutSubmission: $checkoutSubmission,
                 now: $now,
             );
             $this->fail('A stale submission must not recreate a saved Order.');
@@ -1033,8 +1036,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         try {
             $runtimeFactory->checkoutSessionCreator()->submit(
-                submission: $checkoutSubmission,
-                attemptStore: $runtimeFactory->browserAttemptStore(),
+                checkoutSubmission: $checkoutSubmission,
                 now: $acceptedAt,
             );
             $this->fail('Expected uncertain creation.');
@@ -1074,8 +1076,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->pauseSessionCreation = false;
         $original->resume();
         $presentation = $runtimeFactory->checkoutSessionCreator()->submit(
-            submission: $checkoutSubmission,
-            attemptStore: $runtimeFactory->browserAttemptStore(),
+            checkoutSubmission: $checkoutSubmission,
             now: $acceptedAt,
         );
 
@@ -1101,8 +1102,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         // An earlier retry finishes after this submission has already observed uncertain creation.
         $this->assertSame(200, $this->send($body)->code());
         $presentation = $runtimeFactory->checkoutSessionCreator()->submit(
-            submission: $checkoutSubmission,
-            attemptStore: $runtimeFactory->browserAttemptStore(),
+            checkoutSubmission: $checkoutSubmission,
             now: $retryUntil,
         );
 

@@ -12,8 +12,6 @@ use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptBinding;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
@@ -31,6 +29,7 @@ use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeCatalogue;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeListResult;
 use ProgrammatorDev\StripeCheckout\Stripe\Tax\TaxCodeRecord;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
+use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutSubmissionFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
 use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
@@ -55,7 +54,6 @@ final class ProductTaxCodeTest extends KirbyTestCase
             price: new Price($price),
             taxCode: new TaxCode('txcd_unknown', providerName: 'Unknown', confirmed: true),
         );
-        $token = AttemptToken::generate();
         $checkoutContext = new CheckoutContext(
             items: [new CheckoutLineItem(PurchaseItem::select($product, $request))],
             checkoutSource: CheckoutSource::Direct,
@@ -65,19 +63,11 @@ final class ProductTaxCodeTest extends KirbyTestCase
             uiMode: UiMode::Hosted,
         );
 
+        $now = new DateTimeImmutable('2026-09-13T12:00:00Z');
+        $checkoutSubmission = CheckoutSubmissionFactory::fromCheckout($this->kirby, $checkoutContext, $now);
+
         try {
-            (new RuntimeFactory($this->kirby))->checkoutSessionCreator()->create(
-                checkoutContext: $checkoutContext,
-                initiatingShippingSnapshot: null,
-                binding: AttemptBinding::direct(
-                    items: [$request],
-                    contextFingerprint: hash('sha256', 'context'),
-                    guestReference: 'guest',
-                ),
-                token: $token,
-                guestReference: 'guest',
-                now: new DateTimeImmutable('2026-09-13T12:00:00Z'),
-            );
+            (new RuntimeFactory($this->kirby))->checkoutSessionCreator()->submit($checkoutSubmission, $now);
             $this->fail('Unknown classification must stop preparation.');
         } catch (InvalidProductException $error) {
             $this->assertSame('tax.code_invalid', $error->errorCode());

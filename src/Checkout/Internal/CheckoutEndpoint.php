@@ -68,8 +68,7 @@ final class CheckoutEndpoint
         try {
             $checkoutSubmission = $checkoutSubmissionResolver->resolve($checkoutSubmissionAuthorization, $acceptedAt);
             $checkoutSessionPresentation = $runtimeFactory->checkoutSessionCreator()->submit(
-                submission: $checkoutSubmission,
-                attemptStore: $runtimeFactory->browserAttemptStore(),
+                checkoutSubmission: $checkoutSubmission,
                 now: $acceptedAt,
             );
 

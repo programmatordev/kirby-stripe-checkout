@@ -41,6 +41,7 @@ final class CheckoutSessionCreator
         private readonly Configuration $configuration,
         private readonly SessionRequestContextFactory $requestContextFactory,
         private readonly OrderPageStore $orderPageStore,
+        private readonly BrowserAttemptStore $browserAttemptStore,
         private readonly CheckoutSessionGatewayInterface $sessionGateway,
         private readonly CheckoutPreparationFactory $checkoutPreparationFactory,
         private readonly string $stripeApiVersion,
@@ -48,17 +49,16 @@ final class CheckoutSessionCreator
     ) {}
 
     public function submit(
-        CheckoutSubmission $submission,
-        BrowserAttemptStore $attemptStore,
+        CheckoutSubmission $checkoutSubmission,
         DateTimeImmutable $now,
     ): CheckoutSessionPresentation {
-        $attempt = $submission->attempt();
-        $purchase = $submission->purchase();
+        $browserAttempt = $checkoutSubmission->attempt();
+        $purchase = $checkoutSubmission->purchase();
 
         // Another request may have saved the Order while we resolved products or quoted shipping.
         // Once binding confirms persistence, only the saved request can be used, even if the Order is temporarily unreadable.
-        if ($purchase instanceof NewPurchase && $attempt->orderPersisted()) {
-            $data = $this->orderPageStore->orderData(OrderData::pageUuid($attempt->token()->orderUuid()))
+        if ($purchase instanceof NewPurchase && $browserAttempt->orderPersisted()) {
+            $data = $this->orderPageStore->orderData(OrderData::pageUuid($browserAttempt->token()->orderUuid()))
                 ?? throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
             $purchase = new SavedPurchase($data);
         }
@@ -66,24 +66,14 @@ final class CheckoutSessionCreator
         if ($purchase instanceof SavedPurchase) {
             return $this->reuse(
                 purchase: $purchase,
-                context: $attempt->context(),
-                binding: AttemptBinding::fromBrowserAttempt($attempt),
-                token: $attempt->token(),
-                attemptStore: $attempt->orderPersisted() ? null : $attemptStore,
+                browserAttempt: $browserAttempt,
+                context: $browserAttempt->context(),
+                binding: AttemptBinding::fromBrowserAttempt($browserAttempt),
                 now: $now,
             );
         }
 
-        return $this->create(
-            checkoutContext: $purchase->checkoutContext,
-            initiatingShippingSnapshot: $purchase->initiatingShippingSnapshot,
-            binding: $purchase->binding,
-            token: $attempt->token(),
-            guestReference: $attempt->context()->guestReference(),
-            now: $now,
-            initiatingUrl: $attempt->initiatingUrl(),
-            attemptStore: $attemptStore,
-        );
+        return $this->create($purchase, $browserAttempt, $now);
     }
 
     /** A failed validation can consult the winning Order, but must never contact Stripe. */
@@ -128,54 +118,43 @@ final class CheckoutSessionCreator
         return $this->associatedCheckoutStatus($sessionRecord);
     }
 
-    public function create(
-        CheckoutContext $checkoutContext,
-        ?InitiatingShippingSnapshot $initiatingShippingSnapshot,
-        AttemptBinding $binding,
-        AttemptToken $token,
-        ?string $guestReference,
+    private function create(
+        NewPurchase $purchase,
+        BrowserAttempt $browserAttempt,
         DateTimeImmutable $now,
-        ?string $initiatingUrl = null,
-        ?BrowserAttemptStore $attemptStore = null,
     ): CheckoutSessionPresentation {
-        $binding->assertCompatibleCheckout($checkoutContext, $guestReference);
+        $purchase->binding->assertCompatibleCheckout($purchase->checkoutContext, $browserAttempt->context()->guestReference());
 
         // Only the winner of the locked recheck formats the Order number and customizes the request.
-        $prepareAttempt = function () use (
-            $checkoutContext,
-            $initiatingShippingSnapshot,
-            $binding,
-            $token,
-            $guestReference,
-            $now,
-            $initiatingUrl,
-            $attemptStore,
-        ): CheckoutAttempt {
+        $prepareAttempt = function () use ($purchase, $browserAttempt, $now): CheckoutAttempt {
             // A concurrent request may have saved the Order since authorization, even if it is now unreadable.
-            if ($attemptStore?->orderPersisted($token, $now)) {
+            if ($this->browserAttemptStore->orderPersisted($browserAttempt->token(), $now)) {
                 throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
             }
 
             $order = $this->checkoutPreparationFactory->orderCreationContext(
-                uuid: $token->orderUuid(),
-                checkoutContext: $checkoutContext,
-                cartRevision: $binding->cartRevision(),
+                uuid: $browserAttempt->token()->orderUuid(),
+                checkoutContext: $purchase->checkoutContext,
+                cartRevision: $purchase->binding->cartRevision(),
             );
             $requestContext = $this->requestContextFactory->create(
                 order: $order,
                 configuration: $this->configuration,
                 createdAt: $now,
-                initiatingUrl: $initiatingUrl,
+                initiatingUrl: $browserAttempt->initiatingUrl(),
             );
-            $sessionRequest = $this->checkoutPreparationFactory->sessionRequest($requestContext, $initiatingShippingSnapshot);
+            $sessionRequest = $this->checkoutPreparationFactory->sessionRequest(
+                $requestContext,
+                $purchase->initiatingShippingSnapshot,
+            );
 
             return new CheckoutAttempt(
                 order: $order,
                 requestContext: $requestContext,
                 sessionRequest: $sessionRequest,
-                binding: $binding,
-                token: $token,
-                guestReference: $guestReference,
+                binding: $purchase->binding,
+                token: $browserAttempt->token(),
+                guestReference: $browserAttempt->context()->guestReference(),
                 stripeApiVersion: $this->stripeApiVersion,
                 credentialMode: $this->configuration->stripe()->secretKeyMode(),
                 credentialFingerprint: $this->credentialFingerprint($order),
@@ -184,23 +163,24 @@ final class CheckoutSessionCreator
         };
 
         $checkoutAttempt = $this->orderPageStore->createAttemptOnce(
-            orderUuid: $token->orderUuid(),
+            orderUuid: $browserAttempt->token()->orderUuid(),
             prepare: $prepareAttempt,
         );
 
         if ($checkoutAttempt instanceof SavedPurchase) {
+            // This submission bound a live purchase before it knew about the saved Order.
+            // Compare those facts with the winning Order, including the prices resolved for this submission.
             return $this->reuse(
                 purchase: $checkoutAttempt,
-                context: $checkoutContext,
-                binding: $binding,
-                token: $token,
-                attemptStore: $attemptStore,
+                browserAttempt: $browserAttempt,
+                context: $purchase->checkoutContext,
+                binding: $purchase->binding,
                 now: $now,
             );
         }
 
         // A lost response must never let a later submission rebuild the request under the same key.
-        $attemptStore?->markOrderPersisted($token, $binding, $now);
+        $this->browserAttemptStore->markOrderPersisted($browserAttempt->token(), $purchase->binding, $now);
 
         return $this->createSession(
             requestContext: $checkoutAttempt->requestContext(),
@@ -212,21 +192,17 @@ final class CheckoutSessionCreator
 
     private function reuse(
         SavedPurchase $purchase,
+        BrowserAttempt $browserAttempt,
         CheckoutContext|BrowserAttemptContext $context,
         AttemptBinding $binding,
-        AttemptToken $token,
-        ?BrowserAttemptStore $attemptStore,
         DateTimeImmutable $now,
     ): CheckoutSessionPresentation {
-        $this->assertSameAttempt(
-            purchase: $purchase,
-            context: $context,
-            binding: $binding,
-            token: $token,
-        );
+        $this->assertSameAttempt($purchase, $context, $binding, $browserAttempt->token());
 
         // Creation may have stopped between saving the Order and updating the browser attempt.
-        $attemptStore?->markOrderPersisted($token, $binding, $now);
+        if ($browserAttempt->orderPersisted() === false) {
+            $this->browserAttemptStore->markOrderPersisted($browserAttempt->token(), $binding, $now);
+        }
 
         if ($purchase->checkoutStatus === CheckoutStatus::Creating && $now < $purchase->retryUntil) {
             // Either POST can be rejected while the other succeeds. Record the uncertainty before replaying.

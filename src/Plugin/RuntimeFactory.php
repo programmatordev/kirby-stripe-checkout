@@ -439,6 +439,7 @@ final class RuntimeFactory
             configuration: $configuration,
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             orderPageStore: new OrderPageStore($this->kirby),
+            browserAttemptStore: $this->browserAttemptStore(),
             sessionGateway: $this->checkoutSessionGateway(),
             checkoutPreparationFactory: $this->checkoutPreparationFactory(),
             stripeApiVersion: ApiVersion::CURRENT,
