@@ -2,19 +2,46 @@
 
 ## Product principles
 
-- Design the plugin from the Kirby developer's point of view. Prefer an intuitive, discoverable API and the fewest reasonable setup steps.
-- Automate deterministic setup and integration work when it remains transparent and debuggable. Do not hide important behavior behind surprising conventions.
+- For changes to the developer-facing API, check the required setup against a minimal Kirby example. Automate deterministic steps when developers can inspect the result and diagnose failures. Document the automatic behavior.
 - Keep storefront integrations simple by handling workflow decisions within the plugin whenever possible. A standard integration should work without requiring developers to determine whether Checkout can be submitted, retried or resumed. Expose that information for optional UI enhancements while keeping correctness independent of those enhancements.
 - Support both native HTML and JavaScript-driven storefront integrations. Keep each workflow internally consistent. Avoid introducing fallback logic for the absence of JavaScript in workflows that already require it.
-- Be opinionated about the common path while providing focused extension points for legitimate store-specific requirements.
-- Keep the core suitable for different product and order models. Do not encode assumptions that only fit one storefront.
-- Prefer simple, current solutions over abstractions created only for hypothetical future needs.
+- Provide defaults for the standard integration. Add an extension point only for a concrete store requirement. Keep storefront-specific assumptions out of the core product and Order models.
+
+## Before implementation
+
+1. Identify the agreed behavior, supported inputs, prerequisites, failure states and public results. Distinguish requirements from behavior observed only in existing code, tests or optimizations.
+2. Trace the affected callers, implementation and closest comparable workflow. Identify who owns each decision, which data changes and when processing should stop.
+3. Identify existing functionality to reuse, simplify or remove. Check what Kirby, Stripe and validated domain values already guarantee at the relevant boundary.
+4. Apply the complexity check below to proposed validation, state, abstractions, partial results and fallbacks. When a prerequisite fails, stop work that depends on it. Identify any cleanup or recovery that must still run.
+5. Report unresolved behavior choices and their consequences before implementing the affected part. Obtain approval for changes to agreed behavior or scope.
+
+## Complexity check
+
+1. Name the requirement or failure the mechanism addresses.
+2. Trace a supported scenario that needs it. Label unverified assumptions and identify what evidence is missing.
+3. Evaluate removal first. Identify the guarantee that would be lost, the affected caller and the observable consequence.
+4. Recommend removal when no required guarantee depends on the mechanism. Otherwise compare the simplest viable alternative with the current approach and explain which guarantees each preserves.
+
+## Review passes
+
+Use the same procedure for usual reviews and architecture audits. A usual review covers the uncommitted changes and affected callers unless a narrower scope is requested. An audit covers the agreed workflow or batch, including committed code.
+
+1. Compare actual behavior with the agreed contract for supported inputs and failure states.
+2. Trace failed prerequisites. Identify dependent work, side effects, partial results or fallbacks that still run and verify why they are required.
+3. Compare the same scenario across the PHP API, HTTP responses, persistence and storefront where applicable. Explain intentional differences and flag contradictions.
+4. Apply the complexity check to new and inherited logic in scope. Look for repeated validation, duplicated work, unnecessary state and avoidable coupling.
+5. Check ownership, dependency direction, naming, domain terminology and consistency with comparable workflows. Identify concrete refactoring opportunities.
+6. Map tests to required behavior. Flag missing coverage and assertions that preserve incidental behavior. Run relevant checks and state what remains unverified.
+7. Check comments, documentation, examples and the active plan against the implementation and agreed behavior.
+8. Report findings in priority order. Cite the affected code, triggering scenario, expected and actual behavior, impact, recommended action and any change to the public contract. Separate defects from optional simplifications and unresolved decisions. If no findings remain, say so and report verification limits.
+
+Report findings before applying fixes and wait for approval. During a review, add comments only when requested. A read-only review makes no edits.
 
 ## Kirby conventions
 
 - Use Kirby's existing core functionality whenever it meets the requirement instead of implementing a plugin-owned equivalent. This applies to features, storage, models, permissions, validation, extension registries, and content APIs, not just alternatives to external dependencies.
 - Use Kirby's cache for derived, replaceable data that is safe to lose or reconstruct. Use durable content or operational storage when losing the data would affect business history, workflow progress, idempotency, or recovery. Never use cached data as authoritative evidence for permitting or rejecting an operation.
-- Before adding guards, wrappers, or infrastructure around a Kirby concern, inspect the supported Kirby version's public APIs and implementation, including what the relevant operation already enforces beyond the Panel UI. Add plugin-owned code only for a concrete, reproducible gap that affects a supported plugin operation, document that gap, and keep the solution narrower than the Kirby behavior it complements. During reviews, identify and remove redundant plugin code when Kirby already provides the required guarantee.
+- Before adding guards, wrappers or infrastructure around a Kirby concern, inspect the supported version's public APIs and implementation, including enforcement outside the Panel. Document the reproducible gap in a supported operation and limit plugin code to that gap. During reviews, recommend removing code when Kirby already provides the required guarantee.
 - Composer is the supported installation path. The root plugin bootstrap is canonical; the development-site loader must load it rather than duplicate it.
 - Prefix plugin-owned HTTP and Panel request routes with `stripe-checkout`. Prefer resource-oriented paths that identify the target resource in the URL, and use an explicit action suffix for commands, such as `stripe-checkout/orders/{orderId}/sync`.
 - Follow Kirby's documented Panel design system. Compose custom interfaces from Kirby components, patterns, states, tokens, and accessibility behavior whenever possible.
@@ -38,11 +65,11 @@
 
 ## Architecture and code
 
-- Read the surrounding implementation and public contracts before changing them. Keep each change small, cohesive, and independently testable.
+- Keep each change small, cohesive and independently testable.
 - Prefer explicit domain names and typed objects over ambiguous arrays. Public APIs should be predictable from their names and return types.
 - Do not use fixed-shape associative arrays or positional tuples as plugin-owned internal contracts. Return an existing domain value, expose named methods, or introduce one focused typed value when the data represents a real concept. Keep arrays at Kirby, Stripe, HTTP, configuration-input, persistence, and serialization boundaries, and for genuinely homogeneous collections or dynamic maps; convert them at the owning boundary instead of making trusted collaborators remember keys or positions. Simplify the flow instead of adding a wrapper whose only purpose is to hide the same ambiguous structure.
 - Validate each rule at the boundary that owns it. Transport adapters may coerce transport values, domain values enforce plugin invariants, provider adapters verify required response completeness and correlation, and persistence revalidates stored content. Do not repeat the same validation after a value has already crossed that boundary within one trusted operation.
-- Require a concrete plugin requirement or failure case for every validation check. Before adding or retaining one, inspect the guarantees already provided by runtime types, validated domain values, Kirby, the Stripe SDK/API, existing parsers and stronger checks in the same operation. Remove redundant checks rather than wrapping or centralizing them. The absence of a check in an SDK does not, by itself, make it the plugin's responsibility.
+- Before adding or retaining validation, check runtime types, parsers, validated values, framework and provider guarantees, and stronger checks in the same operation. Prefer removing redundant checks over wrapping or centralizing them. A missing SDK check alone does not establish a plugin requirement.
 - Before reporting a validation defect or adding a guard, identify the plugin-owned contract at risk and trace the failure through a supported input, provider response or persisted record. A synthetic value injected into trusted internal state does not, by itself, establish a reachable failure. Use offline fixtures to exercise real boundary obligations, including malformed external input, corrupted storage, security and required provider correlation; distinguish hypothetical provider behavior from demonstrated defects.
 - Treat provider-owned identifiers as opaque values. Do not impose prefixes, character patterns or length limits without a documented requirement needed by the plugin's operation. Validate required presence and types, exact resource identity, ownership and correlation where needed. Persistence must revalidate the local contract, but persistence alone does not justify reproducing provider identifier formats. Keep lexical restrictions only when they enforce an explicit plugin input contract or a concrete safety requirement; type declarations guarantee types, not string contents or complete provider schemas.
 - Keep validation conditions focused on one coherent rule. Split independent invariants into separate guard clauses. Extract a private validation method when a cohesive group benefits from a clear name; keep straightforward checks inline. Preserve validation ownership and avoid helpers or abstractions created only to shorten a condition.
@@ -81,9 +108,8 @@
 ## Testing
 
 - Run project tooling through DDEV by default. Stripe CLI is an operating-system development tool, not a project dependency.
-- Test plugin behavior rather than test infrastructure or implementation details.
+- Each test must protect an identifiable behavior, public contract or regression. Avoid assertions about private wiring or the existence of a class or method.
 - Test blueprint behavior through Kirby's normalized Page and Blueprint APIs. Do not couple tests to raw YAML sections, columns, widths, headings or field order unless that exact presentation is an explicit product requirement.
-- Each test should protect an identifiable behavior, public contract, or regression. Do not add tests merely because a class or method exists, or assert private wiring that can change without affecting behavior.
 - Keep scenarios readable: make the relevant inputs, action, and expected outcome visible. Share repetitive setup only when it simplifies the tests; avoid elaborate fixture builders and helpers that hide the scenario.
 - Keep expected mapping results independent of the production transformation under test. Use explicit expected values for the contract being verified.
 - Put exhaustive edge cases at the boundary responsible for the rule. Use representative integration cases to verify wiring, and retain combinations that exercise meaningful interactions rather than repeating unrelated assertions across a matrix.
