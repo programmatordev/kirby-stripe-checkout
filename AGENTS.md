@@ -10,7 +10,7 @@
 ## Before implementation
 
 1. Establish the contract from agreed requirements and supported use cases before evaluating the implementation. State the expected results and side effects for success and failure. Flag gaps instead of inferring requirements from code, tests or optimizations.
-2. Trace the affected callers, implementation and closest comparable workflow. Identify who owns each decision, which data changes and when processing should stop.
+2. Before proposing a solution, trace the decision through the affected domains. Inspect the implementation, its callers and the closest comparable workflow. Identify which guarantees each caller relies on, who owns the rule, which data changes and where processing must stop or continue.
 3. Identify existing functionality to reuse, simplify or remove. Check what Kirby, Stripe and validated domain values already guarantee at the relevant boundary.
 4. Apply the complexity check below to proposed validation, state, abstractions, partial results and fallbacks. When a prerequisite fails, stop work that depends on it. Identify any cleanup or recovery that must still run.
 5. Report unresolved behavior choices and their consequences before implementing the affected part. Obtain approval for changes to agreed behavior or scope.
@@ -26,6 +26,8 @@
 ## Architecture decisions
 
 - Reopen an agreed decision only when a requirement changes, new evidence appears or a previously overlooked consequence affects the decision. State the prior decision, what changed and why it matters. A request to explain a decision alone does not reopen it.
+- Compare prerequisites, failure behavior and side effects across the affected workflows. Assign a shared rule to one owner when the guarantees match. Where they differ, explain which operations must remain independent and why. Check whether an existing owner can enforce the rule before adding a local check or a shared abstraction.
+- For audits spanning multiple domains, map the end-to-end workflows and shared decisions first. Treat domain findings as provisional until the affected domains have been reviewed together. Resolve conflicting requirements and order changes by dependency in one consolidated proposal.
 - Every architecture audit must propose a target architecture before any individual finding is implemented. Describe the public contract, who owns each decision and state change, and where success and failure paths end. Identify what to keep, simplify, remove or redesign. Retaining the current design is valid when the evidence supports it.
 - Map each proposed fix to the target architecture. Explain dependencies, behavior changes and how to verify the combined result. Obtain agreement on the target and approval for the changes before editing.
 
@@ -37,7 +39,7 @@ Use the same procedure for usual reviews and architecture audits. A usual review
 2. Trace failed prerequisites. Identify dependent work, side effects, partial results or fallbacks that still run and verify why they are required.
 3. Compare the same scenario across the PHP API, HTTP responses, persistence and storefront where applicable. Explain intentional differences and flag contradictions.
 4. Apply the complexity check to new and inherited logic together. Check prior decisions against the evidence and explain any proposed reversal. Look for repeated validation, duplicated work, unnecessary state and avoidable coupling.
-5. Check ownership, dependency direction, naming, domain terminology and consistency with comparable workflows. Identify concrete refactoring opportunities.
+5. Apply the cross-domain checks above before recommending fixes, including in usual reviews. Cite affected callers, flag unresolved dependencies and explain how to verify the combined behavior. Check ownership, dependency direction, naming, domain terminology and opportunities to simplify.
 6. Map tests to required behavior. Flag missing coverage and assertions that preserve incidental behavior. Run relevant checks and state what remains unverified.
 7. Check comments, documentation, examples and the active plan against the implementation and agreed behavior.
 8. Report findings in priority order. Cite the affected code, triggering scenario, expected and actual behavior, impact, recommended action and any change to the public contract. Separate defects from optional simplifications and unresolved decisions. If no findings remain, say so and report verification limits.
