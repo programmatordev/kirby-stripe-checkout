@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
-use Kirby\Http\Url;
+use Kirby\Http\Uri;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 
@@ -27,32 +27,26 @@ final class CheckoutUrlValidator
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
         }
 
-        $query = [];
-        parse_str((string) ($parts['query'] ?? ''), $query);
+        // Kirby's Uri accepts only lowercase schemes. Paths and query values can be case-sensitive.
+        $parts['scheme'] = strtolower($parts['scheme']);
 
-        $resultKeys = [
-            self::RESULT_QUERY_KEY,
-            self::FORM_RESULT_QUERY_KEY,
-        ];
-        $presentResultKeys = array_intersect($resultKeys, array_keys($query));
+        // Checkout results must match the request URL, which browsers send without the fragment.
+        unset($parts['fragment']);
+
+        $uri = new Uri($parts);
+        $query = $uri->query()->toArray();
 
         // The initiating page can still carry a previous result. Configured URLs must leave these keys to Checkout.
-        if ($presentResultKeys !== []) {
+        if (isset($query[self::RESULT_QUERY_KEY]) || isset($query[self::FORM_RESULT_QUERY_KEY])) {
             if ($removeResultKey === false) {
                 throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
             }
 
-            foreach ($presentResultKeys as $resultKey) {
-                unset($query[$resultKey]);
-            }
-
-            $value = Url::build([
-                'fragment' => null,
-                'query' => $query,
-            ], $value);
+            unset($query[self::RESULT_QUERY_KEY], $query[self::FORM_RESULT_QUERY_KEY]);
+            $uri->setQuery($query);
         }
 
-        return Url::stripFragment($value);
+        return $uri->toString();
     }
 
     public static function sameOrigin(string $url, string $siteUrl): bool
@@ -96,7 +90,7 @@ final class CheckoutUrlValidator
         return $value !== null && self::isDestination($value, requiresHttps: true);
     }
 
-    /** @return array<string, int|string>|null */
+    /** @return array{scheme: string, query?: string, fragment?: string, ...}|null */
     private static function parts(string $value, bool $requiresHttps): ?array
     {
         $parts = parse_url($value);

@@ -53,7 +53,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         $store->initialize()->update([
             'currency' => 'EUR',
             'successDestination' => self::uuidString($destination),
-            'cancelDestination' => 'https://merchant.example/cancel?keep=1#section',
+            'cancelDestination' => 'HTTPS://merchant.example/Cancel?keep=AbC#section',
             'returnDestination' => '//unused.example/return',
         ]);
         $configuration = (new ConfigurationResolver())
@@ -75,7 +75,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         $this->assertSame('2026-09-12T08:00:00+00:00', $context->expiresAt()->format('c'));
         $this->assertSame('https://kirby-stripe-checkout.test/pt/product?keep=1', $context->initiatingUrl());
         $this->assertSame($destination->url('pt'), $context->successDestination());
-        $this->assertSame('https://merchant.example/cancel?keep=1', $context->cancelDestination());
+        $this->assertSame('https://merchant.example/Cancel?keep=AbC', $context->cancelDestination());
         $this->assertNull($context->returnDestination());
         $this->assertSame($order, $context->order());
     }
