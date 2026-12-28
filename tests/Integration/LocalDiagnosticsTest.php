@@ -6,7 +6,6 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use DateTimeImmutable;
 use Kirby\Cms\App;
-use Kirby\Panel\Panel;
 use Kirby\Uuid\Uuid;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -20,6 +19,7 @@ use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingRunStatus;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingState;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingStateStore;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
@@ -45,7 +45,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame('Overview', $response['summary']['headline']);
         $this->assertCount(4, $response['summary']['reports']);
         $summary = array_column($response['summary']['reports'], null, 'value');
-        $this->assertSame('Needs attention (2 issues)', $summary['Checkout setup']['label']);
+        $this->assertSame('Needs attention (4 issues)', $summary['Checkout setup']['label']);
         $this->assertSame('Not checked', $summary['Stripe account']['label']);
         $this->assertSame('Needs attention (1 issue)', $summary['Webhooks']['label']);
         $this->assertSame('Needs attention (1 issue)', $summary['Operations']['label']);
@@ -80,10 +80,13 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]], $attention['webhookSecret']['buttons']);
         $this->assertSame([[
             'icon' => 'settings',
-            'link' => Panel::url('stripe-checkout') . '?tab=settings',
+            'link' => $this->kirby->panel()->url('stripe-checkout') . '?tab=settings',
             'title' => 'Open Settings',
             'variant' => 'filled',
         ]], $attention['currency']['buttons']);
+        $this->assertSame('After completed Checkout', $attention['successDestination']['text']);
+        $this->assertSame($attention['currency']['buttons'], $attention['cancelDestination']['buttons']);
+        $this->assertArrayNotHasKey('returnDestination', $attention);
         $this->assertSame('Last housekeeping run', $attention['housekeepingRun']['text']);
         $this->assertSame(
             'Configure the housekeeping command in cron, or run it manually now',
@@ -95,6 +98,79 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame('clock', $stripe['remote-summary']['image']['icon']);
         $this->assertSame('info', $stripe['remote-summary']['theme']);
         $this->assertArrayNotHasKey('configuration', $sections);
+    }
+
+    public function testWarnsOnlyForTheUnavailablePageWhenTheHomepageIsAlsoSelected(): void
+    {
+        $home = $this->kirby->site()->createChild([
+            'slug' => 'home',
+            'template' => 'default',
+        ])->changeStatus('unlisted');
+        $cart = $this->kirby->site()->createChild([
+            'slug' => 'cart',
+            'template' => 'default',
+        ])->changeStatus('unlisted');
+        (new StripeCheckoutPageStore($this->kirby))->initialize()->update([
+            'successDestination' => self::uuidString($home),
+            'cancelDestination' => self::uuidString($cart),
+        ]);
+        $cart->delete();
+
+        $checks = $this->checks((new LocalDiagnostics($this->kirby))->report());
+        $this->assertSame(DiagnosticStatus::Pass, $checks['successDestination']->status());
+        $this->assertSame(DiagnosticStatus::Warning, $checks['cancelDestination']->status());
+        $this->assertSame('destination.fallback', $checks['cancelDestination']->messageKey());
+        $this->assertSame([], $checks['cancelDestination']->affectedOperations());
+    }
+
+    public function testEmbeddedDestinationsReportPhpOverridesWithoutOfferingSettingsEdits(): void
+    {
+        $page = $this->kirby->site()->createChild([
+            'slug' => 'continue',
+            'template' => 'default',
+        ]);
+        $this->kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.settings' => [
+                'uiMode' => 'embedded',
+                'successDestination' => 'http://example.test/complete',
+                'cancelDestination' => '//unused.example/cart',
+                'returnDestination' => self::uuidString($page),
+            ],
+            'programmatordev.stripe-checkout.stripe.secretKey' => 'sk_live_local_diagnostics',
+        ]]);
+        $this->kirby->impersonate('kirby');
+
+        $checks = $this->checks((new LocalDiagnostics($this->kirby))->report());
+        $this->assertArrayNotHasKey('cancelDestination', $checks);
+        $this->assertSame('destination.invalidPhp', $checks['successDestination']->messageKey());
+        $this->assertSame(['checkout'], $checks['successDestination']->affectedOperations());
+        $this->assertSame('destination.fallbackPhp', $checks['returnDestination']->messageKey());
+        $this->assertSame([], $checks['returnDestination']->affectedOperations());
+
+        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $attention = array_column($sections['attention']['items'], null, 'id');
+        $this->assertSame([], $attention['successDestination']['buttons']);
+        $this->assertSame([], $attention['returnDestination']['buttons']);
+    }
+
+    public function testReportsAnUnsafeSiteUrlOnceEvenWithExternalDestinations(): void
+    {
+        $this->kirby = $this->kirby->clone([
+            'urls' => ['index' => 'http://store.test'],
+            'options' => [
+                'programmatordev.stripe-checkout.stripe.secretKey' => 'sk_live_local_diagnostics',
+                'programmatordev.stripe-checkout.settings' => [
+                    'successDestination' => 'https://example.test/complete',
+                    'cancelDestination' => 'https://example.test/cart',
+                ],
+            ],
+        ]);
+        $checks = $this->checks((new LocalDiagnostics($this->kirby))->report());
+
+        $this->assertSame(DiagnosticStatus::Fail, $checks['siteUrl']->status());
+        $this->assertSame(['checkout'], $checks['siteUrl']->affectedOperations());
+        $this->assertArrayNotHasKey('successDestination', $checks);
+        $this->assertArrayNotHasKey('cancelDestination', $checks);
     }
 
     public function testRendersTheLatestSanitizedRemoteReportWithoutRunningIt(): void
@@ -295,6 +371,8 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(DiagnosticStatus::Pass, $checks['publishableKey']->status());
         $this->assertSame(DiagnosticStatus::Warning, $checks['webhookSecret']->status());
         $this->assertSame(DiagnosticStatus::Warning, $checks['currency']->status());
+        $this->assertSame('destination.missing', $checks['successDestination']->messageKey());
+        $this->assertSame(['checkout'], $checks['cancelDestination']->affectedOperations());
         $this->assertArrayNotHasKey('defaultRequiresShipping', $checks);
         $this->assertSame(DiagnosticStatus::Pass, $checks['hubPage']->status());
         $this->assertSame(DiagnosticStatus::Pass, $checks['events']->status());
@@ -516,11 +594,17 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame('orderIdentity.incompatible', $checks['orderIdentity']->messageKey());
     }
 
-    public function testReportsDisabledContentUuids(): void
+    public function testReportsDisabledContentUuidsWithoutFlaggingSavedDestinations(): void
     {
-        $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(options: ['content.uuid' => false]);
-        $this->kirby = $this->environment->app();
+        $page = $this->kirby->site()->createChild([
+            'slug' => 'confirmation',
+            'template' => 'default',
+        ])->changeStatus('unlisted');
+        (new StripeCheckoutPageStore($this->kirby))->initialize()->update([
+            'successDestination' => self::uuidString($page),
+            'cancelDestination' => '/cart',
+        ]);
+        $this->kirby = $this->kirby->clone(['options' => ['content.uuid' => false]]);
 
         $report = (new LocalDiagnostics($this->kirby))->report();
         $checks = $this->checks($report);
@@ -528,6 +612,8 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(DiagnosticStatus::Fail, $report->status());
         $this->assertSame(DiagnosticStatus::Fail, $checks['orderIdentity']->status());
         $this->assertSame('orderIdentity.disabled', $checks['orderIdentity']->messageKey());
+        $this->assertArrayNotHasKey('successDestination', $checks);
+        $this->assertArrayNotHasKey('cancelDestination', $checks);
     }
 
     public function testDoesNotInvokeACustomUuidGeneratorDuringDiagnostics(): void
@@ -619,7 +705,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $attention = array_column($sections['attention']['items'], null, 'id');
         $this->assertSame([[
             'icon' => 'cart',
-            'link' => Panel::url('stripe-checkout') . '?tab=orders&attention=failed_events',
+            'link' => $this->kirby->panel()->url('stripe-checkout') . '?tab=orders&attention=failed_events',
             'title' => 'View affected orders',
             'variant' => 'filled',
         ]], $attention['events']['buttons']);

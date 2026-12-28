@@ -95,6 +95,8 @@ The area path is `stripe-checkout`. Its native blueprint tabs use `overview`, `o
 
 The Diagnostics tab leads with a compact summary for Checkout setup, the Stripe account, webhooks and operations. Warnings and failures appear first with a direct remediation action when the plugin can offer one. Remaining checks are grouped into Stripe, operations, system and environment sections. Healthy Settings values that only repeat configured choices are omitted.
 
+Diagnostics checks the [destinations required by the selected Checkout mode](configuration.md#store-settings) without visiting the URLs. A missing destination or an unsafe URL prevents new Checkouts. If Kirby cannot find the selected Page or the Page is a draft, Checkout continues and sends customers to the homepage in their language. Check the Page in Settings or its reference in the PHP configuration. If the Page is published and `content.uuid.index` is disabled, check that the Page is in Kirby’s UUID cache.
+
 The Environment section shows the running PHP, Kirby and Stripe SDK versions and the ICU version used by PHP's `intl` extension. Composer and Kirby enforce version requirements.
 
 Local checks cover configuration and credential readiness, protected Page ownership, invalid order records, cached Price or Tax Code catalogue health, the latest housekeeping outcome and pending or failed events and lifecycle hook deliveries. Lifecycle checks refer to the plugin's local hooks. Opening the tab never makes a Stripe API request, refreshes a catalogue or executes cleanup.

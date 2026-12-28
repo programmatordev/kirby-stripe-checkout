@@ -4,12 +4,56 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
+use Kirby\Http\Url;
+use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
+
 /** @internal Shared URL rules for Checkout destinations and hosted Checkout URLs. */
 final class CheckoutUrlValidator
 {
     public const RESULT_QUERY_KEY = '_stripe_checkout_result';
 
     public const FORM_RESULT_QUERY_KEY = '_stripe_checkout_form_result';
+
+    public static function normalize(
+        string $value,
+        bool $requiresHttps,
+        string $path,
+        bool $removeResultKey = false,
+    ): string {
+        $parts = self::parts($value, $requiresHttps);
+
+        if ($parts === null) {
+            throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
+        }
+
+        $query = [];
+        parse_str((string) ($parts['query'] ?? ''), $query);
+
+        $resultKeys = [
+            self::RESULT_QUERY_KEY,
+            self::FORM_RESULT_QUERY_KEY,
+        ];
+        $presentResultKeys = array_intersect($resultKeys, array_keys($query));
+
+        // The initiating page can still carry a previous result. Configured URLs must leave these keys to Checkout.
+        if ($presentResultKeys !== []) {
+            if ($removeResultKey === false) {
+                throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
+            }
+
+            foreach ($presentResultKeys as $resultKey) {
+                unset($query[$resultKey]);
+            }
+
+            $value = Url::build([
+                'fragment' => null,
+                'query' => $query,
+            ], $value);
+        }
+
+        return Url::stripFragment($value);
+    }
 
     public static function sameOrigin(string $url, string $siteUrl): bool
     {

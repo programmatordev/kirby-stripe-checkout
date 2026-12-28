@@ -113,7 +113,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         $this->assertSame('https://kirby-stripe-checkout.test/en/account', $context->returnDestination());
     }
 
-    public function testDeletedPageFallsBackToTheHomepageOnlyForTheAffectedDestination(): void
+    public function testDeletedPageStillFallsBackToTheHomepageWithUuidIndexDisabledInDebugMode(): void
     {
         $page = $this->kirby->site()->createChild([
             'slug' => 'confirmation',
@@ -125,6 +125,10 @@ final class SessionRequestContextTest extends KirbyTestCase
             'cancelDestination' => '/cart',
         ]]);
         $page->delete();
+        $this->kirby = $this->kirby->clone(['options' => [
+            'content.uuid.index' => false,
+            'debug' => true,
+        ]]);
 
         $destinations = (new SessionRequestContextFactory($this->kirby))->destinations($configuration, null);
         $this->assertSame('https://kirby-stripe-checkout.test', $destinations->successDestination);

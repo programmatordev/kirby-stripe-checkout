@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use Kirby\Cms\App;
-use Kirby\Panel\Panel;
 use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticCheck;
 use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticReport;
@@ -30,7 +29,10 @@ final class DiagnosticsSection
     private const STRIPE_API_KEYS_URL = 'https://dashboard.stripe.com/apikeys';
     private const STRIPE_WEBHOOKS_URL = 'https://dashboard.stripe.com/webhooks';
 
+    private const DESTINATION_CHECKS = ['successDestination', 'cancelDestination', 'returnDestination'];
+
     private const CHECKOUT_SETUP_CHECKS = [
+        ...self::DESTINATION_CHECKS,
         'configuration',
         'currency',
         'hubPage',
@@ -42,6 +44,7 @@ final class DiagnosticsSection
         'prices',
         'publishableKey',
         'secretKey',
+        'siteUrl',
         'storageWriteAccess',
         'stripePhp',
         'taxCodes',
@@ -95,19 +98,21 @@ final class DiagnosticsSection
         ];
 
         foreach ($report->checks() as $check) {
+            $needsAttention = self::needsAttention($check);
+
+            if ($needsAttention === false && self::displayHealthyCheck($check) === false) {
+                continue;
+            }
+
             $item = self::checkItem(
                 kirby: $kirby,
                 check: $check,
                 isStripeServerConfigured: $isStripeServerConfigured,
             );
 
-            if (self::needsAttention($check)) {
+            if ($needsAttention) {
                 $attentionItems[] = $item;
 
-                continue;
-            }
-
-            if (self::displayHealthyCheck($check) === false) {
                 continue;
             }
 
@@ -197,7 +202,9 @@ final class DiagnosticsSection
         $item = self::item(
             kirby: $kirby,
             id: $idPrefix . $check->code(),
-            label: self::translate('diagnostics.' . $check->code()),
+            label: in_array($check->code(), self::DESTINATION_CHECKS, true)
+                ? self::translate('settings.' . $check->code() . '.label')
+                : self::translate('diagnostics.' . $check->code()),
             message: self::template('diagnostics.' . $check->messageKey(), $context),
             status: $check->status(),
             buttons: self::checkButtons($kirby, $check, $isStripeServerConfigured),
@@ -504,7 +511,8 @@ final class DiagnosticsSection
         }
 
         return match (true) {
-            $check->code() === 'currency' => self::settingsButton($kirby),
+            $check->code() === 'currency',
+            in_array($check->messageKey(), ['destination.missing', 'destination.invalid', 'destination.fallback'], true) => self::settingsButton($kirby),
             in_array($check->code(), ['publishableKey', 'secretKey'], true)
                 && $check->messageKey() === 'credential.missing' => self::stripeApiKeysButton(),
             $check->code() === 'webhookSecret'
@@ -590,7 +598,10 @@ final class DiagnosticsSection
 
         return [[
             'icon' => 'cart',
-            'link' => Panel::url('stripe-checkout') . '?tab=orders&attention=' . $attentionFilter->value,
+            'link' => $kirby->panel()->url('stripe-checkout', ['query' => [
+                'tab' => 'orders',
+                'attention' => $attentionFilter->value,
+            ]]),
             'title' => self::translate('diagnostics.actions.viewAffectedOrders'),
             'variant' => 'filled',
         ]];
@@ -636,7 +647,7 @@ final class DiagnosticsSection
 
         return [[
             'icon' => 'settings',
-            'link' => Panel::url('stripe-checkout') . '?tab=settings',
+            'link' => $kirby->panel()->url('stripe-checkout', ['query' => ['tab' => 'settings']]),
             'title' => self::translate('diagnostics.actions.openSettings'),
             'variant' => 'filled',
         ]];

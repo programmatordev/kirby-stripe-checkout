@@ -8,7 +8,9 @@ use DateTimeImmutable;
 use Kirby\Cms\App;
 use Kirby\Uuid\Uuid;
 use Kirby\Uuid\Uuids;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutDestinationResolver;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
+use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
@@ -114,6 +116,7 @@ final class LocalDiagnostics
             $checks[] = $currency === null
                 ? $this->check('currency', DiagnosticStatus::Warning, 'setting.missing', affectedOperations: ['checkout'])
                 : $this->check('currency', DiagnosticStatus::Pass, 'setting.ready');
+            $checks = [...$checks, ...$this->destinationChecks($configuration)];
         }
 
         try {
@@ -139,6 +142,51 @@ final class LocalDiagnostics
         $checks[] = $this->housekeepingRun();
 
         return new DiagnosticReport($this->checkedAt, $checks);
+    }
+
+    /** @return list<DiagnosticCheck> */
+    private function destinationChecks(Configuration $configuration): array
+    {
+        // Order identity already reports disabled UUIDs. Kirby cannot recognize saved Page references in that state.
+        if (Uuids::enabled() === false) {
+            return [];
+        }
+
+        try {
+            $checkoutDestinationResolver = new CheckoutDestinationResolver(
+                kirby: $this->kirby,
+                configuration: $configuration,
+                languageCode: $this->kirby->languageCode(),
+            );
+        } catch (ConfigurationException) {
+            return [$this->check('siteUrl', DiagnosticStatus::Fail, 'siteUrl.invalid', affectedOperations: ['checkout'])];
+        }
+
+        $settings = $configuration->settings();
+        $checks = [];
+
+        foreach ($checkoutDestinationResolver->activeNames() as $name) {
+            $isLocked = $settings->setting($name)?->isLocked();
+
+            try {
+                $destination = $checkoutDestinationResolver->resolve($name);
+            } catch (ConfigurationException $error) {
+                $messageKey = match (true) {
+                    $error->errorCode() === ConfigurationErrorCode::REQUIRED_MISSING => 'destination.missing',
+                    $isLocked => 'destination.invalidPhp',
+                    default => 'destination.invalid',
+                };
+                $checks[] = $this->check($name, DiagnosticStatus::Warning, $messageKey, affectedOperations: ['checkout']);
+
+                continue;
+            }
+
+            $checks[] = $destination === null
+                ? $this->check($name, DiagnosticStatus::Warning, $isLocked ? 'destination.fallbackPhp' : 'destination.fallback')
+                : $this->check($name, DiagnosticStatus::Pass, 'setting.ready');
+        }
+
+        return $checks;
     }
 
     /** @return list<DiagnosticCheck> */
