@@ -39,7 +39,7 @@ $cart->add($page->id(), quantity: 1, options: [
 
 Adding the same product and options again increases the existing quantity. Different options create separate lines. `update()` and `remove()` therefore take a **cart item ID**, not a product reference. Quantities must be positive integers; use `remove()` instead of setting zero. A cart supports up to 100 different lines.
 
-Each successful mutation refreshes the same Cart object and returns it. Existing CartItem objects remain immutable. Call `$site->stripeCheckout()->cart()` again to read changes made elsewhere or to re-resolve product data without changing selections.
+Each successful mutation refreshes the same Cart object and returns it. Existing CartItem objects remain immutable. Call `$site->stripeCheckout()->cart()` again to read changes made elsewhere.
 
 ## Set the shipping country
 
@@ -169,7 +169,11 @@ These are the item's chosen values, not every option available on the product. A
 
 ### Resolution and errors
 
-The cart stores only product references, quantities, and option IDs—not prices or product details. Each fresh read resolves current products and prices. Stripe-source products use fresh, validated Stripe Prices rather than treating the Panel catalogue cache as authority. A cart read or update reuses a successfully resolved Price within that operation.
+The cart saves product references, quantities and selected option IDs. Prices and product details stay out of the session.
+
+For a cart badge, use `$cart->totalQuantity()`. It reads the saved selections without looking up products, fetching prices or calculating shipping. The same applies to `count()`, `isEmpty()`, `revision()` and `shippingCountry()`. Counts include unavailable items.
+
+On a fresh Cart, the first call to a method such as `items()`, `subtotal()` or `errors()` resolves the current products, prices and shipping quote together. Further reads on the same Cart reuse those results until a successful change updates them. For Stripe-priced products, the plugin retrieves and validates the Stripe Price directly and reuses it within that operation.
 
 An item that becomes unavailable stays visible with `hasErrors()` and `errors()`, and can still be removed. Each CartError has a stable `code()`, translated `message()`, and optional `itemId()`. Cart-level `errors()` includes line errors too. Messages can be customized using [translation overrides](translations.md). `hasErrors()` does not guarantee whether a later Checkout attempt will succeed.
 

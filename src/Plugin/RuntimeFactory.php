@@ -240,8 +240,7 @@ final class RuntimeFactory
         return $this->configurationReport()->configurationOrFail();
     }
 
-    /** HTTP writes may defer presentation; public cart() reads remain eager. */
-    public function cart(bool $resolve = true): ?Cart
+    public function cart(): ?Cart
     {
         /** @var array<string, mixed> $options */
         $options = $this->kirby->options();
@@ -263,7 +262,6 @@ final class RuntimeFactory
             cartSnapshot: $cartSnapshot,
             cartMutator: $cartMutator,
             cartViewFactory: $this->cartViewFactory(),
-            resolve: $resolve,
         );
     }
 

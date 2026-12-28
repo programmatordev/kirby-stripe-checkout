@@ -92,49 +92,94 @@ final class CartApiTest extends KirbyTestCase
         $this->assertFalse($resolver->resolve(['programmatordev.stripe-checkout' => ['cart' => ['enabled' => 'false']]])->isValid());
     }
 
-    public function testDeferredHttpPresentationResolvesOnFirstReadOnly(): void
+    public function testCartCountsSkipProductAndShippingResolutionUntilDetailsAreNeeded(): void
+    {
+        $calls = new class {
+            public int $products = 0;
+            public int $shipping = 0;
+        };
+        $this->restart(['programmatordev.stripe-checkout' => [
+            'products' => ['resolver' => static function (string $reference) use ($calls): Product {
+                $calls->products++;
+
+                return new Product($reference, $reference, true, new Price(Money::of('10', 'EUR')));
+            }],
+            'shipping' => ['resolver' => static function () use ($calls): ShippingQuote {
+                $calls->shipping++;
+
+                return ShippingQuote::available([
+                    new ShippingOption('standard', 'Standard delivery', Money::of('5', 'EUR')),
+                ]);
+            }],
+        ]]);
+        $originalCart = $this->cart()->add('shirt', 2)->add('bag')->updateShippingCountry('PT');
+        $calls->products = 0;
+        $calls->shipping = 0;
+
+        $cart = $this->cart();
+        $this->assertSame($originalCart->revision(), $cart->revision());
+        $this->assertSame('PT', $cart->shippingCountry());
+        $this->assertFalse($cart->isEmpty());
+        $this->assertSame(2, $cart->count());
+        $this->assertSame(3, $cart->totalQuantity());
+        $this->assertSame(0, $calls->products);
+        $this->assertSame(0, $calls->shipping);
+
+        $this->assertSame('30.00', (string) $cart->subtotal()?->getAmount());
+        $this->assertCount(2, $cart->items());
+        $this->assertSame(ShippingQuoteStatus::Available, $cart->shippingQuote()?->status());
+        $this->assertSame(2, $calls->products);
+        $this->assertSame(1, $calls->shipping);
+    }
+
+    public function testFirstSubtotalReadPreservesACartClearedByItsProductResolver(): void
     {
         $state = new class {
-            public int $calls = 0;
+            public ?Cart $cart = null;
         };
-        $this->restart(['programmatordev.stripe-checkout' => ['products' => [
-            'resolver' => static function (string $reference) use ($state): Product {
-                $state->calls++;
+        $this->restart(['programmatordev.stripe-checkout' => [
+            'products' => ['resolver' => static function (string $reference) use ($state): Product {
+                $state->cart?->clear();
 
-                return new Product($reference, 'Product', false, new Price(Money::of('10', 'EUR')));
-            },
-        ]]]);
-        $original = $this->cart()->add('product', 2);
-        $itemId = $original->items()[0]->id();
-        $state->calls = 0;
-        $this->cart();
-        $this->assertSame(1, $state->calls, 'The public cart() call still resolves immediately.');
+                return new Product($reference, 'Shirt', false, new Price(Money::of('10', 'EUR')));
+            }],
+        ]]);
+        $this->cart()->add('shirt', 2);
+        $cart = $this->cart();
+        $state->cart = $cart;
 
-        foreach ([
-            [static fn(Cart $cart) => $cart->items()[0]->quantity(), 2],
-            [static fn(Cart $cart) => $cart->item($itemId)?->quantity(), 2],
-            [static fn(Cart $cart) => $cart->count(), 1],
-            [static fn(Cart $cart) => $cart->totalQuantity(), 2],
-            [static fn(Cart $cart) => $cart->currency()?->getCurrencyCode(), 'EUR'],
-            [static fn(Cart $cart) => (string) $cart->subtotal()?->getAmount(), '20.00'],
-            [static fn(Cart $cart) => $cart->shippingQuote(), null],
-            [static fn(Cart $cart) => $cart->isEmpty(), false],
-            [static fn(Cart $cart) => $cart->hasErrors(), false],
-            [static fn(Cart $cart) => $cart->errors(), []],
-        ] as [$read, $expected]) {
-            $state->calls = 0;
-            $cart = (new RuntimeFactory($this->kirby))->cart(resolve: false);
-            $this->assertNotNull($cart);
-            $this->assertSame($original->revision(), $cart->revision());
-            $this->assertNull($cart->shippingCountry());
-            $this->assertSame(0, $state->calls);
-            $this->assertSame($expected, $read($cart));
-            $this->assertSame(1, $state->calls);
-            $this->assertCount(1, $cart->items());
-            $this->assertFalse($cart->hasErrors());
-            $this->assertSame('20.00', (string) $cart->subtotal()?->getAmount());
-            $this->assertSame(1, $state->calls, 'Reading the same view must not repeat product resolution.');
-        }
+        $this->assertSame(2, $cart->totalQuantity());
+        $this->assertSame('0.00', (string) $cart->subtotal()?->getAmount());
+        $this->assertTrue($cart->isEmpty());
+        $this->assertSame([], $cart->items());
+    }
+
+    public function testCartPreservesAnItemAddedWhileResolvingTheUpdatedCart(): void
+    {
+        $state = new class {
+            public ?Cart $cart = null;
+        };
+        $this->restart(['programmatordev.stripe-checkout' => [
+            'products' => ['resolver' => static function (string $reference) use ($state): Product {
+                if ($reference === 'shirt' && $state->cart !== null) {
+                    $cart = $state->cart;
+                    // Adding the bag resolves the shirt again, so trigger the nested write only once.
+                    $state->cart = null;
+                    $cart->add('bag');
+                }
+
+                return new Product($reference, $reference, false, new Price(Money::of('10', 'EUR')));
+            }],
+        ]]);
+        $cart = $this->cart()->add('shirt', 2);
+        $state->cart = $cart;
+
+        // Adding the hat resolves the existing shirt again after the write.
+        $cart->add('hat');
+
+        $this->assertSame(3, $cart->count());
+        $this->assertSame('40.00', (string) $cart->subtotal()?->getAmount());
+        $this->assertSame($this->cart()->revision(), $cart->revision());
     }
 
     public function testPhpMutationsMergeReferencesAndRefreshTheSameObject(): void
@@ -575,7 +620,7 @@ final class CartApiTest extends KirbyTestCase
         $cart->add(self::uuidString($page), 2);
         $this->assertSame('24.00', (string) $cart->subtotal()?->getAmount());
         $item = $cart->items()[0];
-        $cart->update($item->id(), 2);
+        $cart = $this->cart()->update($item->id(), 2);
         $this->assertSame('32.00', (string) $cart->subtotal()?->getAmount());
         $revision = $cart->revision();
         $limit = 2;
@@ -629,6 +674,7 @@ final class CartApiTest extends KirbyTestCase
         $page = $this->product();
         $cart = $this->cart()->add($page->id());
         $otherTab = $this->cart();
+        $this->assertSame('16.00', (string) $otherTab->subtotal()?->getAmount());
         $submittedRevision = $cart->revision();
         $cart->add($page->id());
 
@@ -1003,7 +1049,7 @@ final class CartApiTest extends KirbyTestCase
         }
 
         $stripe->requests = 0;
-        $cart->clear();
+        $cart = $this->cart()->clear();
         $this->assertSame(0, $stripe->requests);
         $this->assertTrue($cart->isEmpty());
     }

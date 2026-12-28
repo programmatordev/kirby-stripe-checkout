@@ -29,18 +29,14 @@ use Throwable;
  */
 final class Cart
 {
-    private ?CartView $cartView;
+    private ?CartView $cartView = null;
 
     /** @internal */
     public function __construct(
         private CartSnapshot $cartSnapshot,
         private readonly CartMutator $cartMutator,
         private readonly CartViewFactory $cartViewFactory,
-        bool $resolve = true,
-    ) {
-        // HTTP writes can discard selections without resolving their products first.
-        $this->cartView = $resolve ? $cartViewFactory->create($cartSnapshot) : null;
-    }
+    ) {}
 
     /** @param array<string, string> $options */
     public function add(string $reference, int $quantity = 1, array $options = []): self
@@ -118,12 +114,12 @@ final class Cart
 
     public function count(): int
     {
-        return count($this->items());
+        return count($this->cartSnapshot->entries());
     }
 
     public function totalQuantity(): int
     {
-        return array_reduce($this->items(), static fn(int $total, CartItem $item): int => $total + $item->quantity(), 0);
+        return $this->cartSnapshot->totalQuantity();
     }
 
     public function currency(): ?Currency
@@ -144,7 +140,7 @@ final class Cart
 
     public function isEmpty(): bool
     {
-        return $this->items() === [];
+        return $this->count() === 0;
     }
 
     public function hasErrors(): bool
@@ -174,8 +170,11 @@ final class Cart
         );
 
         try {
-            $cartSnapshot = $operation($requestNormalizer);
-            $cartView = $this->cartViewFactory->create($cartSnapshot, $checkoutResolver);
+            $this->cartSnapshot = $operation($requestNormalizer);
+            $this->cartView = null;
+
+            // Pass this write's resolver so the updated line reuses its accepted price and validation.
+            $this->cartView($checkoutResolver);
         } catch (Throwable $error) {
             $currentCartSnapshot = $error instanceof CartMutationException ? $error->current() : null;
 
@@ -190,14 +189,18 @@ final class Cart
             );
         }
 
-        $this->cartSnapshot = $cartSnapshot;
-        $this->cartView = $cartView;
-
         return $this;
     }
 
-    private function cartView(): CartView
+    private function cartView(?CheckoutResolver $checkoutResolver = null): CartView
     {
-        return $this->cartView ??= $this->cartViewFactory->create($this->cartSnapshot);
+        if ($this->cartView !== null) {
+            return $this->cartView;
+        }
+
+        $cartView = $this->cartViewFactory->create($this->cartSnapshot, $checkoutResolver);
+
+        // Check again after calculation because a resolver may have changed the Cart and built a newer view.
+        return $this->cartView ??= $cartView;
     }
 }

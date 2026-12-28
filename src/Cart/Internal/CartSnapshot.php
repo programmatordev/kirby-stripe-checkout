@@ -20,6 +20,7 @@ final readonly class CartSnapshot
 
     /** @var list<CartEntry> */
     private array $entries;
+    private int $totalQuantity;
 
     /** @param array<array-key, CartEntry> $entries */
     public function __construct(
@@ -48,7 +49,7 @@ final readonly class CartSnapshot
         }
 
         $seen = [];
-        $quantity = 0;
+        $totalQuantity = 0;
 
         foreach ($entries as $entry) {
             foreach ($seen as $previous) {
@@ -58,13 +59,14 @@ final readonly class CartSnapshot
             }
 
             // Keep totalQuantity() representable even when no prices can resolve.
-            $quantity = $quantity === 0
+            $totalQuantity = $totalQuantity === 0
                 ? $entry->request()->quantity()
-                : ProductRequestData::addQuantities($quantity, $entry->request()->quantity());
+                : ProductRequestData::addQuantities($totalQuantity, $entry->request()->quantity());
             $seen[] = $entry;
         }
 
         $this->entries = $entries;
+        $this->totalQuantity = $totalQuantity;
     }
 
     public function id(): string
@@ -81,6 +83,11 @@ final readonly class CartSnapshot
     public function entries(): array
     {
         return $this->entries;
+    }
+
+    public function totalQuantity(): int
+    {
+        return $this->totalQuantity;
     }
 
     public function createdAt(): int

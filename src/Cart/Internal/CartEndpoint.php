@@ -43,7 +43,7 @@ final class CartEndpoint
         $renderer = null;
         $error = null;
         $status = 200;
-        $views = (new RuntimeFactory($this->kirby))->cartViewFactory();
+        $runtimeFactory = new RuntimeFactory($this->kirby);
 
         try {
             /** @var array<string, mixed> $options */
@@ -55,35 +55,34 @@ final class CartEndpoint
                 return new Response('', code: 406, headers: self::HEADERS);
             }
 
-            $runtime = new RuntimeFactory($this->kirby);
-
+            // Validate each write before loading the Cart, since a read can clear a completed Checkout's selections.
             switch ($operation) {
                 case CartOperation::Read:
-                    $cart = $runtime->cart(resolve: true);
+                    $cart = $runtimeFactory->cart();
                     break;
                 case CartOperation::AddItem:
                     $productRequest = CartRequestParser::addItem($this->kirby);
-                    $cart = $runtime->cart(resolve: false);
+                    $cart = $runtimeFactory->cart();
                     $cart?->add($productRequest->reference(), $productRequest->quantity(), $productRequest->selectedOptions());
                     break;
                 case CartOperation::UpdateItem:
                     $itemUpdate = CartRequestParser::updateItem($this->kirby);
-                    $cart = $runtime->cart(resolve: false);
+                    $cart = $runtimeFactory->cart();
                     $cart?->update($this->itemId($itemId), $itemUpdate->quantity(), $itemUpdate->revision());
                     break;
                 case CartOperation::UpdateShippingCountry:
                     $shippingCountryUpdate = CartRequestParser::updateShippingCountry($this->kirby);
-                    $cart = $runtime->cart(resolve: false);
+                    $cart = $runtimeFactory->cart();
                     $cart?->updateShippingCountry($shippingCountryUpdate->shippingCountry(), $shippingCountryUpdate->revision());
                     break;
                 case CartOperation::RemoveItem:
                     $revision = CartRequestParser::removeItem($this->kirby);
-                    $cart = $runtime->cart(resolve: false);
+                    $cart = $runtimeFactory->cart();
                     $cart?->remove($this->itemId($itemId), $revision);
                     break;
                 case CartOperation::Clear:
                     $revision = CartRequestParser::clear($this->kirby);
-                    $cart = $runtime->cart(resolve: false);
+                    $cart = $runtimeFactory->cart();
                     $cart?->clear($revision);
                     break;
                 default:
@@ -99,9 +98,9 @@ final class CartEndpoint
             $cart = $failure->cart() ?? $cart;
         } catch (CheckoutInputException $failure) {
             // Only our strict transport mapper can reach this catch directly.
-            $error = $views->translatedError($failure->errorCode());
+            $error = $runtimeFactory->cartViewFactory()->translatedError($failure->errorCode());
         } catch (Throwable $failure) {
-            $error = $this->httpError($views->error($failure));
+            $error = $this->httpError($runtimeFactory->cartViewFactory()->error($failure));
         }
 
         if ($error !== null) {
