@@ -77,11 +77,13 @@ final readonly class CheckoutSubmissionResolver
                     throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
                 }
 
+                $this->assertDirectSelectionCanChange(new SavedPurchase($orderData), $browserAttempt);
+
                 return $this->directSubmissionFactory->create(
                     checkoutSubmissionInput: $checkoutSubmissionInput,
                     browserAttempt: $browserAttempt,
                     acceptedAt: $acceptedAt,
-                    originalPurchase: new SavedPurchase($orderData),
+                    issueNewAttempt: true,
                 );
             }
 
@@ -112,6 +114,17 @@ final readonly class CheckoutSubmissionResolver
             browserAttempt: $browserAttempt,
             acceptedAt: $acceptedAt,
         );
+    }
+
+    private function assertDirectSelectionCanChange(SavedPurchase $originalPurchase, BrowserAttempt $browserAttempt): void
+    {
+        // A changed selection can start a separate purchase while the original Session is open.
+        // Check for completion before running product or shipping hooks for the new selection.
+        $checkoutStatus = $this->checkoutSessionCreator->verifiedCheckoutStatus($originalPurchase, $browserAttempt);
+
+        if (in_array($checkoutStatus, [CheckoutStatus::Open, CheckoutStatus::Expired, CheckoutStatus::CreationFailed], true) === false) {
+            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+        }
     }
 
     public function recoveryAfterFailure(
