@@ -261,26 +261,36 @@ final class OrderPageStore
     /** @phpstan-impure Reads the current order inventory, which concurrent writers can change. */
     public function order(string $uuid): ?OrderPage
     {
-        $page = $this->findOrderPage($uuid);
-
-        if ($page === null) {
-            return null;
-        }
-
-        return $this->readOrderData($page) !== null ? $page : null;
+        return $this->readOrder($uuid)?->orderPage;
     }
 
     /**
-     * Returns null for a missing or invalid order. Inventory failures still throw.
-     *
      * @return array<string, mixed>|null
      * @phpstan-impure Reads the current order inventory, which concurrent writers can change.
      */
     public function orderData(string $uuid): ?array
     {
-        $page = $this->findOrderPage($uuid);
+        return $this->readOrder($uuid)?->data;
+    }
 
-        return $page !== null ? $this->readOrderData($page) : null;
+    /**
+     * Returns null for a missing or invalid order. Inventory failures still throw.
+     *
+     * @phpstan-impure Reads the current order inventory, which concurrent writers can change.
+     */
+    public function readOrder(string $uuid): ?StoredOrder
+    {
+        $orderPage = $this->findOrderPage($uuid);
+
+        if ($orderPage === null) {
+            return null;
+        }
+
+        try {
+            return new StoredOrder($orderPage, $this->data($orderPage));
+        } catch (OrderStorageException) {
+            return null;
+        }
     }
 
     private function findOrderPage(string $uuid): ?OrderPage
@@ -304,16 +314,6 @@ final class OrderPageStore
         }
     }
 
-    /** @return array<string, mixed>|null */
-    private function readOrderData(OrderPage $page): ?array
-    {
-        try {
-            return $this->data($page);
-        } catch (OrderStorageException) {
-            return null;
-        }
-    }
-
     /** @return Pages<Page> */
     public function ordersFor(User $user): Pages
     {
@@ -323,9 +323,14 @@ final class OrderPageStore
     public function orderFor(User $user, string $uuid): ?OrderPage
     {
         $userUuid = $this->userUuid($user);
-        $page = $this->order($uuid);
+        $storedOrder = $this->readOrder($uuid);
 
-        return ($page?->content('default')->data()['useruuid'] ?? null) === $userUuid ? $page : null;
+        // Page::content() follows Kirby's render version. Check ownership against the same version we validated.
+        if ($storedOrder === null || ($storedOrder->data['userUuid'] ?? null) !== $userUuid) {
+            return null;
+        }
+
+        return $storedOrder->orderPage;
     }
 
     private function matchesStoredOwner(Page $page, string $userUuid): bool

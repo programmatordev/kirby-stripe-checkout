@@ -675,11 +675,13 @@ final class OrderPageStoreTest extends KirbyTestCase
         $owned = $this->createOrder($firstUserUuid);
         $ownedPageUuid = self::uuidString($owned);
         $other = $this->createOrder($secondUserUuid);
-        $this->createOrder();
+        $guest = $this->createOrder();
         $invalid = $this->createOrder($firstUserUuid);
+        $invalidPageUuid = self::uuidString($invalid);
         $invalid->version('latest')->update(['subtotal' => 'invalid'], 'default');
 
         $translated = $this->createOrder($firstUserUuid);
+        $translatedPageUuid = self::uuidString($translated);
         // Simulate imported content that bypassed the native protection of the owner field.
         F::write($translated->version('latest')->contentFile('pt'), \Kirby\Data\Txt::encode([
             'userUuid' => $secondUserUuid,
@@ -688,8 +690,13 @@ final class OrderPageStoreTest extends KirbyTestCase
         $api = new StripeCheckout($this->kirby);
         $this->assertSame([$owned->id()], $api->ordersFor($first)->keys());
         $this->assertSame([$other->id()], $api->ordersFor($second)->keys());
-        $this->assertNull($api->orderFor($second, $ownedPageUuid));
+
         $this->assertSame($owned->id(), $api->orderFor($first, $ownedPageUuid)?->id());
+        $this->assertNull($api->orderFor($second, $ownedPageUuid));
+        $this->assertNull($api->orderFor($first, self::uuidString($guest)));
+        $this->assertNull($api->orderFor($first, $invalidPageUuid));
+        $this->assertNull($api->orderFor($first, $translatedPageUuid));
+        $this->assertNull($api->orderFor($second, $translatedPageUuid));
     }
 
     public function testCanonicalWritesPreserveCustomFieldsAndRejectRegressions(): void

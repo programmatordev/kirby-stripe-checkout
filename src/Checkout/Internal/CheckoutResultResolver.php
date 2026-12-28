@@ -14,7 +14,6 @@ use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
-use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Payment;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
@@ -83,13 +82,13 @@ final class CheckoutResultResolver
         }
 
         try {
-            $page = $this->orders->order($pageUuid);
+            $storedOrder = $this->orders->readOrder($pageUuid);
 
-            if ($page === null) {
+            if ($storedOrder === null) {
                 return $this->unavailable($state->reason());
             }
 
-            $data = $this->orders->data($page);
+            $data = $storedOrder->data;
             $checkoutStatus = CheckoutStatus::from(OrderData::string($data['checkoutStatus']));
             $paymentStatus = PaymentStatus::from(OrderData::string($data['paymentStatus']));
             $paymentData = isset($data['payment']) ? OrderData::map($data['payment']) : null;
@@ -117,14 +116,14 @@ final class CheckoutResultResolver
 
             return new CheckoutResult(
                 reason: $state->reason(),
-                order: $page,
+                order: $storedOrder->orderPage,
                 resumableCheckoutSource: $resumableCheckoutSource,
                 resumableFormId: $canResumeCheckout ? $state->formId() : null,
                 checkoutStatus: $checkoutStatus,
                 paymentStatus: $paymentStatus,
                 payment: $payment,
             );
-        } catch (OrderDataException|OrderQueryException|OrderStorageException|ValueError) {
+        } catch (OrderDataException|OrderQueryException|ValueError) {
             return $this->unavailable($state->reason());
         }
     }

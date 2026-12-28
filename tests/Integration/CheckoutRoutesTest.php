@@ -2604,6 +2604,24 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
     }
 
+    public function testEmbeddedReturnExposesNoOrderFactsIfTheOrderBecomesInvalidAfterRedirect(): void
+    {
+        $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        $this->followEmbeddedReturn();
+
+        $orderPage = (new OrderPageStore($this->kirby))->orders()->first() ?? $this->fail('Missing Order.');
+        $orderPage->version('latest')->update(['subtotal' => 'incorrect'], 'default');
+
+        $checkoutResult = (new StripeCheckout($this->kirby))->checkoutResult();
+        $this->assertNotNull($checkoutResult);
+        $this->assertNull($checkoutResult->order());
+        $this->assertNull($checkoutResult->resumableCheckoutSource());
+        $this->assertNull($checkoutResult->checkoutStatus());
+        $this->assertNull($checkoutResult->paymentStatus());
+    }
+
     public function testTemporaryImpersonationPreservesTheCustomersEmbeddedReturn(): void
     {
         $this->restart(UiMode::Embedded, ['settings' => ['returnDestination' => '/continue']]);
@@ -4050,7 +4068,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     {
         $store = new OrderPageStore($this->kirby);
         $this->assertIsString($body['attemptToken']);
-        $page = $store->order(OrderData::pageUuid((new AttemptToken($body['attemptToken']))->orderUuid())) ?? $this->fail('Missing order.');
-        return $store->data($page);
+        $pageUuid = OrderData::pageUuid((new AttemptToken($body['attemptToken']))->orderUuid());
+        return $store->orderData($pageUuid) ?? $this->fail('Missing order.');
     }
 }
