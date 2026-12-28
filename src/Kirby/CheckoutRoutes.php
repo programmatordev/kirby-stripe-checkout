@@ -9,6 +9,7 @@ use Kirby\Http\Response;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutCancelEndpoint;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutEndpoint;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutProviderReturnEndpoint;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResultResponse;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutUrlBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 
@@ -43,7 +44,7 @@ final class CheckoutRoutes
             'action' => function () use ($kirby): Response {
                 if ($kirby->request()->method() !== 'GET') {
                     return new Response('', code: CheckoutRoutes::HTTP_METHOD_NOT_ALLOWED, headers: [
-                        ...CheckoutProviderReturnEndpoint::HEADERS,
+                        ...CheckoutResultResponse::HEADERS,
                         'Allow' => 'GET',
                     ]);
                 }
@@ -57,7 +58,7 @@ final class CheckoutRoutes
             'action' => function () use ($kirby): Response {
                 if ($kirby->request()->method() !== 'GET') {
                     return new Response('', code: CheckoutRoutes::HTTP_METHOD_NOT_ALLOWED, headers: [
-                        ...CheckoutProviderReturnEndpoint::HEADERS,
+                        ...CheckoutResultResponse::HEADERS,
                         'Allow' => 'GET',
                     ]);
                 }
@@ -71,7 +72,7 @@ final class CheckoutRoutes
             'action' => function () use ($kirby): Response {
                 if ($kirby->request()->method() !== 'GET') {
                     return new Response('', code: CheckoutRoutes::HTTP_METHOD_NOT_ALLOWED, headers: [
-                        ...CheckoutCancelEndpoint::HEADERS,
+                        ...CheckoutResultResponse::HEADERS,
                         'Allow' => 'GET',
                     ]);
                 }

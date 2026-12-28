@@ -23,6 +23,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormResultStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutPreparationFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResolver;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResultResolver;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResultResponse;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResultStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionCreator;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionReconciler;
@@ -163,6 +164,16 @@ final class RuntimeFactory
     public function checkoutResultStore(): CheckoutResultStore
     {
         return new CheckoutResultStore($this->kirby->session());
+    }
+
+    public function checkoutResultResponse(string $destinationUrl, ?string $languageCode): CheckoutResultResponse
+    {
+        return new CheckoutResultResponse(
+            checkoutResultStoreFactory: $this->checkoutResultStore(...),
+            checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
+            destinationUrl: $destinationUrl,
+            languageCode: $languageCode,
+        );
     }
 
     public function checkoutResultResolver(): CheckoutResultResolver

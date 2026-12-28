@@ -18,13 +18,6 @@ use Throwable;
 /** @internal Validates hosted browser cancellation and returns to its saved destination. */
 final class CheckoutCancelEndpoint
 {
-    public const HEADERS = [
-        'Cache-Control' => 'no-store, private',
-        'Referrer-Policy' => 'no-referrer',
-    ];
-
-    private const HTTP_SEE_OTHER = 303;
-
     public function __construct(private readonly App $kirby) {}
 
     public function respond(): Response
@@ -34,19 +27,18 @@ final class CheckoutCancelEndpoint
         try {
             $query = $this->kirby->request()->url()->query();
             $pageUuid = OrderData::string($query->get(CheckoutUrlBuilder::ORDER_QUERY_KEY));
-            $runtime = new RuntimeFactory($this->kirby);
-            $urlBuilder = new CheckoutUrlBuilder($this->kirby);
-            $orderPageStore = $runtime->orderPageStore();
+            $runtimeFactory = new RuntimeFactory($this->kirby);
+            $orderPageStore = $runtimeFactory->orderPageStore();
             $orderData = $orderPageStore->orderData($pageUuid);
 
             if ($orderData === null) {
-                return $this->redirect($fallbackUrl);
+                return CheckoutResultResponse::redirect($fallbackUrl);
             }
 
             $checkoutAttempt = OrderData::map($orderData['checkoutAttempt']);
 
             if (UiMode::from(OrderData::string($checkoutAttempt['uiMode'])) !== UiMode::Hosted) {
-                return $this->redirect($fallbackUrl);
+                return CheckoutResultResponse::redirect($fallbackUrl);
             }
 
             // Use the destination frozen into this attempt.
@@ -54,54 +46,32 @@ final class CheckoutCancelEndpoint
             $destinationUrl = OrderData::string($checkoutAttempt['cancelUrl']);
             $languageCode = OrderData::nullableString($orderData['languageCode'] ?? null);
 
-            // Result references grant access to browser-session state and must never be sent to another origin.
-            if (CheckoutUrlValidator::sameOrigin($destinationUrl, $urlBuilder->localizedSiteUrl($languageCode)) === false) {
-                return $this->redirect($destinationUrl);
-            }
+            $checkoutResultResponse = $runtimeFactory->checkoutResultResponse($destinationUrl, $languageCode);
+            $browserContext = null;
 
-            // Kirby exposes request URLs in this canonical form, so bind the result to the same representation its destination will read.
-            $destinationUrl = CheckoutUrlBuilder::normalizedDestinationUrl($destinationUrl);
-
-            try {
-                $browserContext = (new BrowserAttemptContextResolver($this->kirby, $runtime->browserAttemptStore()))->forOrder(
-                    pageUuid: $pageUuid,
-                    orderData: $orderData,
-                    checkoutAttempt: $checkoutAttempt,
-                    uiMode: UiMode::Hosted,
-                    checkedAt: new DateTimeImmutable(),
-                );
-            } catch (Throwable) {
-                // Browser results are optional; cancellation must still reach the saved destination when session access fails.
-                return $this->redirect($destinationUrl);
-            }
-
-            if ($browserContext !== null) {
+            // External cancellation needs no browser session or Cart access.
+            if ($checkoutResultResponse->isSameOrigin) {
                 try {
-                    $reference = $runtime->checkoutResultStore()->save(
-                        reason: CheckoutResultReason::HostedCancel,
-                        context: $browserContext,
+                    $browserContext = (new BrowserAttemptContextResolver($this->kirby, $runtimeFactory->browserAttemptStore()))->forOrder(
                         pageUuid: $pageUuid,
-                        destinationUrl: $destinationUrl,
-                        savedAt: new DateTimeImmutable(),
+                        orderData: $orderData,
+                        checkoutAttempt: $checkoutAttempt,
+                        uiMode: UiMode::Hosted,
+                        checkedAt: new DateTimeImmutable(),
                     );
-                    $destinationUrl = $urlBuilder->checkoutResultUrl($destinationUrl, $reference);
                 } catch (Throwable) {
-                    // Cancellation remains usable when optional browser-result storage is unavailable.
+                    // Cancellation still reaches the saved destination when the session is unavailable.
                 }
             }
 
-            return $this->redirect($destinationUrl);
+            return $checkoutResultResponse->redirectWithResult(
+                reason: CheckoutResultReason::HostedCancel,
+                browserContext: $browserContext,
+                pageUuid: $pageUuid,
+            );
         } catch (OrderDataException|OrderQueryException) {
             // Cancellation is navigation only. Invalid or unavailable local state falls back without exposing Order facts.
-            return $this->redirect($fallbackUrl);
+            return CheckoutResultResponse::redirect($fallbackUrl);
         }
-    }
-
-    private function redirect(string $location): Response
-    {
-        return new Response('', code: self::HTTP_SEE_OTHER, headers: [
-            ...self::HEADERS,
-            'Location' => $location,
-        ]);
     }
 }

@@ -2975,7 +2975,8 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
     public function testExternalSuccessDestinationReceivesNoBrowserResultButStillClearsTheMatchingCart(): void
     {
-        $this->restart(options: ['settings' => ['successDestination' => 'https://storefront.example/completed']]);
+        $successDestination = 'https://storefront.example/completed?tags%5B0%5D=a&tags%5B1%5D=b&from=store%2Fcheckout';
+        $this->restart(options: ['settings' => ['successDestination' => $successDestination]]);
         $body = $this->submission(CheckoutSource::Cart);
         $this->assertSame(201, $this->send($body)->code());
         $parameters = $this->requests[0]['parameters'];
@@ -2985,7 +2986,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->paymentIntentStatus = 'succeeded';
 
         $returned = $this->sendNavigation(str_replace('{CHECKOUT_SESSION_ID}', 'cs_test_browser', $parameters['success_url']));
-        $this->assertSame('https://storefront.example/completed', $returned->headers()['Location'] ?? null);
+        $this->assertSame($successDestination, $returned->headers()['Location'] ?? null);
         $cart = (new StripeCheckout($this->kirby))->cart();
         $this->assertNotNull($cart);
         $this->assertSame(0, $cart->count());
@@ -3146,7 +3147,8 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
     public function testExternalCancellationDestinationReceivesNoSessionResultReference(): void
     {
-        $this->restart(options: ['settings' => ['cancelDestination' => 'https://storefront.example/cancelled?from=checkout']]);
+        $cancelDestination = 'https://storefront.example/cancelled?tags%5B0%5D=a&tags%5B1%5D=b&from=store%2Fcheckout';
+        $this->restart(options: ['settings' => ['cancelDestination' => $cancelDestination]]);
         $body = $this->submission();
         $this->assertSame(201, $this->send($body)->code());
         $parameters = $this->requests[0]['parameters'];
@@ -3154,7 +3156,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $cancelled = $this->sendNavigation($parameters['cancel_url']);
         $this->assertSame(303, $cancelled->code());
-        $this->assertSame('https://storefront.example/cancelled?from=checkout', $cancelled->headers()['Location'] ?? null);
+        $this->assertSame($cancelDestination, $cancelled->headers()['Location'] ?? null);
         $this->assertNull($this->kirby->session()->data()->get(CheckoutResultStore::KEY));
         $this->assertCount(1, $this->requests);
     }

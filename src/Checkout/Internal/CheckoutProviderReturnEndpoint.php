@@ -17,7 +17,6 @@ use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\PaymentAction;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use Throwable;
@@ -26,13 +25,6 @@ use ValueError;
 /** @internal Reconciles one hosted-success or embedded-return navigation before redirecting. */
 final class CheckoutProviderReturnEndpoint
 {
-    public const HEADERS = [
-        'Cache-Control' => 'no-store, private',
-        'Referrer-Policy' => 'no-referrer',
-    ];
-
-    private const HTTP_SEE_OTHER = 303;
-
     public function __construct(
         private readonly App $kirby,
         private readonly UiMode $uiMode,
@@ -46,22 +38,21 @@ final class CheckoutProviderReturnEndpoint
             $query = $this->kirby->request()->url()->query();
             $pageUuid = OrderData::string($query->get(CheckoutUrlBuilder::ORDER_QUERY_KEY));
             $sessionId = OrderData::nonEmptyString($query->get(CheckoutUrlBuilder::SESSION_ID_QUERY_KEY));
-            $runtime = new RuntimeFactory($this->kirby);
-            $orderPageStore = $runtime->orderPageStore();
+            $runtimeFactory = new RuntimeFactory($this->kirby);
+            $orderPageStore = $runtimeFactory->orderPageStore();
             $orderData = $orderPageStore->orderData($pageUuid);
 
             if ($orderData === null) {
-                return $this->redirect($fallbackUrl);
+                return CheckoutResultResponse::redirect($fallbackUrl);
             }
 
             $checkoutAttempt = OrderData::map($orderData['checkoutAttempt']);
 
             if (UiMode::from(OrderData::string($checkoutAttempt['uiMode'])) !== $this->uiMode) {
-                return $this->redirect($fallbackUrl);
+                return CheckoutResultResponse::redirect($fallbackUrl);
             }
 
-            $destinationUrl = $this->fallbackDestination($checkoutAttempt);
-            $browserContext = $this->browserContext($runtime, $pageUuid, $orderData, $checkoutAttempt);
+            $browserContext = $this->browserContext($runtimeFactory, $pageUuid, $orderData, $checkoutAttempt);
             $checkoutStatus = null;
             $canResumeCheckout = false;
             $paymentIntentId = null;
@@ -71,12 +62,11 @@ final class CheckoutProviderReturnEndpoint
             // The query Session ID is untrusted. Read Stripe only after it exactly matches the Session persisted for this Order.
             if ($savedSessionId === $sessionId) {
                 try {
-                    $reconciliation = $runtime->checkoutSessionReconciler()->reconcileResult($pageUuid, $sessionId);
+                    $reconciliation = $runtimeFactory->checkoutSessionReconciler()->reconcileResult($pageUuid, $sessionId);
                     $page = $reconciliation->orderPageOrFail();
                     $orderData = $orderPageStore->data($page);
                     $checkoutStatus = CheckoutStatus::from(OrderData::string($orderData['checkoutStatus']));
                     $paymentStatus = PaymentStatus::from(OrderData::string($orderData['paymentStatus']));
-                    $destinationUrl = $this->destination($checkoutAttempt, $checkoutStatus);
                     $canResumeCheckout = $this->uiMode === UiMode::Embedded
                         && $checkoutStatus === CheckoutStatus::Open
                         && OrderData::date($orderData['checkoutExpiresAt']) > new DateTimeImmutable();
@@ -97,29 +87,35 @@ final class CheckoutProviderReturnEndpoint
                 }
             }
 
-            // Checkout completion freezes the purchase even when payment remains pending; clear only the unchanged initiating Cart.
-            if ($checkoutStatus === CheckoutStatus::Complete && $browserContext !== null) {
-                $this->clearOriginatingCart($runtime, $browserContext);
+            $destinationUrl = $this->destination($checkoutAttempt, $checkoutStatus);
+
+            if ($browserContext === null) {
+                return CheckoutResultResponse::redirect($destinationUrl);
             }
 
-            if ($canResumeCheckout) {
-                $acceptedAttempt = $browserContext === null
-                    ? null
-                    : $runtime->browserAttemptStore()->findAcceptedAttemptForOrder($pageUuid, $browserContext, new DateTimeImmutable());
+            // Checkout completion freezes the purchase even when payment remains pending.
+            // Clear the originating Cart before redirecting, including to external destinations.
+            if ($checkoutStatus === CheckoutStatus::Complete) {
+                $this->clearOriginatingCart($runtimeFactory, $browserContext);
+            }
+
+            $checkoutResultResponse = $runtimeFactory->checkoutResultResponse($destinationUrl, $browserContext->languageCode());
+
+            if ($canResumeCheckout && $checkoutResultResponse->isSameOrigin) {
+                $acceptedAttempt = $runtimeFactory->browserAttemptStore()->findAcceptedAttemptForOrder($pageUuid, $browserContext, new DateTimeImmutable());
                 $canResumeCheckout = $acceptedAttempt !== null;
             }
 
-            return $this->redirectWithResult(
-                runtime: $runtime,
-                destinationUrl: $destinationUrl,
-                pageUuid: $checkoutStatus === null ? null : $pageUuid,
+            return $checkoutResultResponse->redirectWithResult(
+                reason: $this->reason(),
                 browserContext: $browserContext,
+                pageUuid: $checkoutStatus === null ? null : $pageUuid,
                 canResumeCheckout: $canResumeCheckout,
                 paymentIntentId: $paymentIntentId,
                 nextAction: $nextAction,
             );
         } catch (OrderDataException|OrderQueryException) {
-            return $this->redirect($fallbackUrl);
+            return CheckoutResultResponse::redirect($fallbackUrl);
         }
     }
 
@@ -128,13 +124,13 @@ final class CheckoutProviderReturnEndpoint
      * @param array<string, mixed> $checkoutAttempt
      */
     private function browserContext(
-        RuntimeFactory $runtime,
+        RuntimeFactory $runtimeFactory,
         string $pageUuid,
         array $orderData,
         array $checkoutAttempt,
     ): ?BrowserAttemptContext {
         try {
-            return (new BrowserAttemptContextResolver($this->kirby, $runtime->browserAttemptStore()))->forOrder(
+            return (new BrowserAttemptContextResolver($this->kirby, $runtimeFactory->browserAttemptStore()))->forOrder(
                 pageUuid: $pageUuid,
                 orderData: $orderData,
                 checkoutAttempt: $checkoutAttempt,
@@ -147,7 +143,7 @@ final class CheckoutProviderReturnEndpoint
         }
     }
 
-    private function clearOriginatingCart(RuntimeFactory $runtime, BrowserAttemptContext $context): void
+    private function clearOriginatingCart(RuntimeFactory $runtimeFactory, BrowserAttemptContext $context): void
     {
         if ($context->checkoutSource() !== CheckoutSource::Cart) {
             return;
@@ -161,66 +157,14 @@ final class CheckoutProviderReturnEndpoint
         }
 
         try {
-            $runtime->cartMutator()->clearIfMatches($cartId, $cartRevision);
+            $runtimeFactory->cartMutator()->clearIfMatches($cartId, $cartRevision);
         } catch (Throwable) {
             // Cart cleanup is browser-local follow-up; it must not replace the committed Order result or block navigation.
         }
     }
 
-    private function redirectWithResult(
-        RuntimeFactory $runtime,
-        string $destinationUrl,
-        ?string $pageUuid,
-        ?BrowserAttemptContext $browserContext,
-        bool $canResumeCheckout,
-        ?string $paymentIntentId,
-        ?PaymentAction $nextAction,
-    ): Response {
-        if ($browserContext === null) {
-            return $this->redirect($destinationUrl);
-        }
-
-        $urlBuilder = new CheckoutUrlBuilder($this->kirby);
-        $siteUrl = $urlBuilder->localizedSiteUrl($browserContext->languageCode());
-
-        // Result references grant session-bound Order access and must not be disclosed to another origin.
-        if (CheckoutUrlValidator::sameOrigin($destinationUrl, $siteUrl) === false) {
-            return $this->redirect($destinationUrl);
-        }
-
-        // Kirby exposes request URLs in this canonical form, so bind the result to the same representation its destination will read.
-        $destinationUrl = CheckoutUrlBuilder::normalizedDestinationUrl($destinationUrl);
-
-        try {
-            $reference = $runtime->checkoutResultStore()->save(
-                reason: $this->reason(),
-                context: $browserContext,
-                pageUuid: $pageUuid,
-                destinationUrl: $destinationUrl,
-                savedAt: new DateTimeImmutable(),
-                canResumeCheckout: $canResumeCheckout,
-                paymentIntentId: $paymentIntentId,
-                nextAction: $nextAction,
-            );
-            $destinationUrl = $urlBuilder->checkoutResultUrl($destinationUrl, $reference);
-        } catch (Throwable) {
-            // The authoritative Order is already committed; optional presentation state must not block navigation.
-        }
-
-        return $this->redirect($destinationUrl);
-    }
-
     /** @param array<string, mixed> $checkoutAttempt */
-    private function fallbackDestination(array $checkoutAttempt): string
-    {
-        return match ($this->uiMode) {
-            UiMode::Hosted => OrderData::string($checkoutAttempt['successUrl']),
-            UiMode::Embedded => OrderData::string($checkoutAttempt['returnUrl']),
-        };
-    }
-
-    /** @param array<string, mixed> $checkoutAttempt */
-    private function destination(array $checkoutAttempt, CheckoutStatus $checkoutStatus): string
+    private function destination(array $checkoutAttempt, ?CheckoutStatus $checkoutStatus): string
     {
         if ($this->uiMode === UiMode::Embedded && $checkoutStatus !== CheckoutStatus::Complete) {
             return OrderData::string($checkoutAttempt['returnUrl']);
@@ -235,13 +179,5 @@ final class CheckoutProviderReturnEndpoint
             UiMode::Hosted => CheckoutResultReason::HostedSuccess,
             UiMode::Embedded => CheckoutResultReason::EmbeddedReturn,
         };
-    }
-
-    private function redirect(string $location): Response
-    {
-        return new Response('', code: self::HTTP_SEE_OTHER, headers: [
-            ...self::HEADERS,
-            'Location' => $location,
-        ]);
     }
 }
