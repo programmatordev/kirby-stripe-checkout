@@ -807,27 +807,6 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame($original->revision(), $cart->revision());
     }
 
-    public function testChangedPricesAndDeletedProductsAreResolvedWithoutChangingRevision(): void
-    {
-        $page = $this->product();
-        $cart = $this->cart()->add($page->id(), 2);
-        $revision = $cart->revision();
-        $page = $page->update(['price' => '20.50']);
-        $this->assertSame('41.00', (string) $this->cart()->subtotal()?->getAmount());
-        $page->delete();
-        $invalid = $this->cart();
-        $this->assertSame($revision, $invalid->revision());
-        $this->assertSame(2, $invalid->totalQuantity());
-        $this->assertTrue($invalid->hasErrors());
-        $this->assertNull($invalid->subtotal());
-        $this->assertNull($invalid->items()[0]->product());
-        $this->assertNull($invalid->items()[0]->price());
-        $this->assertNull($invalid->items()[0]->subtotal());
-        $this->assertSame($invalid->items()[0]->id(), $invalid->errors()[0]->itemId());
-        $invalid->remove($invalid->items()[0]->id());
-        $this->assertFalse($invalid->hasErrors());
-    }
-
     public function testMissingCurrencyProducesAnErrorInsteadOfAFalseZeroSubtotal(): void
     {
         $this->restart(['programmatordev.stripe-checkout' => ['settings' => ['currency' => null]]]);

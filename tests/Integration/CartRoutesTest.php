@@ -75,6 +75,45 @@ final class CartRoutesTest extends KirbyTestCase
         $this->assertTrue($this->cart()->isEmpty());
     }
 
+    public function testNewRequestsResolveChangedPricesAndDeletedProductsWithoutChangingCartRevision(): void
+    {
+        $product = $this->product();
+        $added = $this->send('POST', '/items', [
+            'reference' => $product->id(),
+            'quantity' => 2,
+        ]);
+        $this->assertSame('32.00', $this->data($added, 'data.cart.subtotal.amount'));
+        $revision = $this->data($added, 'data.cart.revision');
+
+        // The Site method still shares the Cart resolved by the POST until the next request.
+        $product = $product->update(['price' => '20.50']);
+        /** @phpstan-ignore-next-line method.notFound */
+        $cart = $this->kirby->site()->stripeCheckout()->cart();
+        $this->assertInstanceOf(Cart::class, $cart);
+        $this->assertSame('32.00', (string) $cart->subtotal()?->getAmount());
+
+        $read = $this->send('GET');
+        $this->assertSame($revision, $this->data($read, 'data.cart.revision'));
+        $this->assertSame('41.00', $this->data($read, 'data.cart.subtotal.amount'));
+
+        $product->delete();
+        $this->assertSame(200, $this->send('GET')->code());
+        /** @phpstan-ignore-next-line method.notFound */
+        $cart = $this->kirby->site()->stripeCheckout()->cart();
+        $this->assertInstanceOf(Cart::class, $cart);
+        $this->assertSame($revision, $cart->revision());
+        $this->assertSame(2, $cart->totalQuantity());
+        $this->assertTrue($cart->hasErrors());
+        $this->assertNull($cart->subtotal());
+        $item = $cart->items()[0];
+        $this->assertNull($item->product());
+        $this->assertNull($item->price());
+        $this->assertNull($item->subtotal());
+        $this->assertSame($item->id(), $cart->errors()[0]->itemId());
+        $cart->remove($item->id());
+        $this->assertFalse($cart->hasErrors());
+    }
+
     public function testJsonAndHtmlResponsesExposeTheResolvedShippingQuote(): void
     {
         $this->restart([
