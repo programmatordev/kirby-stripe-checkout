@@ -71,9 +71,7 @@
                 previous.replaceWith(next);
                 feedback.textContent = response.ok
                     ? (successMessage ?? { POST: 'Added to cart.', PATCH: 'Quantity updated.', DELETE: 'Cart updated.' }[method])
-                    : response.status === 409
-                        ? 'The cart changed in another tab. Review it before trying again.'
-                        : 'Could not update the cart. Review the message above.';
+                    : '';
 
                 if (restoreCartFocus) {
                     // Replacement removes the focused element.
