@@ -369,6 +369,25 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
     }
 
+    public function testJsonBlocksAnEvictedCheckoutFormBeforeCreatingAnOrder(): void
+    {
+        $body = $this->submission(CheckoutSource::Cart);
+        $stripeCheckout = new StripeCheckout($this->kirby);
+
+        // Rendering a product listing can retire the oldest unused form in the same browser.
+        for ($index = 0; $index < 100; $index++) {
+            $stripeCheckout->checkout(CheckoutSource::Direct);
+        }
+
+        $response = $this->send($body);
+        $this->assertError($response, 409, 'checkout.attempt_token_invalid', false);
+        $json = $this->body($response);
+        $this->assertFalse($json['canSubmit'] ?? null);
+        $this->assertArrayNotHasKey('submissionData', $json);
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+        $this->assertCount(0, $this->requests);
+    }
+
     public function testRejectedDirectChangeDoesNotEvictAnotherForm(): void
     {
         $this->restart(options: ['settings' => ['shippingZones' => [self::PORTUGAL_SHIPPING_ZONE]]]);
@@ -2180,7 +2199,9 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $response = $this->send($body);
         $this->assertError($response, 409, 'shipping.country_required', false);
-        $this->assertArrayNotHasKey('submissionData', $this->body($response));
+        $json = $this->body($response);
+        $this->assertArrayNotHasKey('canSubmit', $json);
+        $this->assertArrayNotHasKey('submissionData', $json);
         $body['shippingCountry'] = 'ES';
         $response = $this->send($body);
         $this->assertError($response, 409, 'shipping.unavailable', false);

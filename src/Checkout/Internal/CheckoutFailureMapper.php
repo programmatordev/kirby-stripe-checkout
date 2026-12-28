@@ -49,14 +49,18 @@ final readonly class CheckoutFailureMapper
 
     public function map(Throwable $failure, ?CheckoutRecovery $checkoutRecovery = null): CheckoutHttpFailure
     {
-        // A stale Cart form must be blocked even before authorization provides a recovery decision.
-        // Other failures share the public attempt conflict code and can still allow resubmission.
-        $isCartRevisionConflict = $failure instanceof CheckoutInputException && $failure->errorCode() === CartErrorCode::REVISION_CONFLICT;
+        // The form can be unusable before authorization gives us a recovery decision.
+        // Check the original error because the public conflict code doesn't distinguish a stale Cart revision.
+        $rawInputErrorCode = $failure instanceof CheckoutInputException ? $failure->errorCode() : null;
+        $canSubmit = match ($rawInputErrorCode) {
+            CartErrorCode::REVISION_CONFLICT, CheckoutErrorCode::ATTEMPT_TOKEN_INVALID => false,
+            default => $checkoutRecovery?->decision->canSubmit() ?? true,
+        };
+
         $code = match (true) {
             // A verified completion supersedes the losing submission's validation error.
             $checkoutRecovery?->completedDuringValidation => CheckoutErrorCode::ATTEMPT_CLOSED,
-            $isCartRevisionConflict => CheckoutErrorCode::ATTEMPT_CONFLICT,
-            $failure instanceof CheckoutInputException => $this->inputErrorCode($failure),
+            $rawInputErrorCode !== null => $this->inputErrorCode($rawInputErrorCode),
             $failure instanceof CheckoutSessionException => $failure->errorCode(),
             $failure instanceof ConfigurationException => $failure->errorCode() === ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH
                 ? ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH : ConfigurationErrorCode::NOT_READY,
@@ -118,16 +122,13 @@ final readonly class CheckoutFailureMapper
                 retryable: $retryable,
             ),
             httpStatus: $httpStatus,
-            canSubmit: !$isCartRevisionConflict && $checkoutRecovery?->decision !== CheckoutRecoveryDecision::Stop,
+            canSubmit: $canSubmit,
         );
     }
 
-    private function inputErrorCode(CheckoutInputException $failure): string
+    private function inputErrorCode(string $code): string
     {
-        $code = $failure->errorCode();
-
-        // A changed Direct selection needs a new attempt. The original token still belongs to the accepted purchase.
-        if ($code === CheckoutErrorCode::ATTEMPT_LIMIT_REACHED) {
+        if ($code === CartErrorCode::REVISION_CONFLICT || $code === CheckoutErrorCode::ATTEMPT_LIMIT_REACHED) {
             return CheckoutErrorCode::ATTEMPT_CONFLICT;
         }
 

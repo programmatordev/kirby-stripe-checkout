@@ -365,6 +365,8 @@ Hosted form failures use an opaque reference in the redirect URL to retrieve bou
 
 Native state retains at most 100 actions per browser. Issuing another action retires the oldest unused form when needed. If all actions have been accepted, requesting a new form through `checkout()` throws `CheckoutInputException` with `CheckoutErrorCode::ATTEMPT_LIMIT_REACHED`.
 
+When Checkout rejects a retired or expired token, the JSON response returns HTTP 409 with `checkout.attempt_token_invalid` and `canSubmit: false`. The shopper needs a fresh form to continue.
+
 If Checkout cannot issue a fresh attempt at this limit, it preserves the original error. Hosted forms redirect back and `canSubmit()` returns `false`. JSON returns `canSubmit: false`. Apply any returned `submissionData` as usual. For example, a changed Direct selection may have used the last slot and received its own token before Stripe rejected Session creation.
 
 If all 100 actions have already been accepted when the shopper changes a Direct selection, JSON returns `409 checkout.attempt_conflict` with `canSubmit: false`. Hosted forms redirect back with the same error. Shoppers can resume Checkout with the original selection only while the Stripe Session remains open.

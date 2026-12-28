@@ -82,7 +82,7 @@ final class CheckoutBootstrapFactory
                     browserAttemptContext: $browserAttemptContext,
                     checkedAt: $now,
                 )->token();
-                $canSubmit = $formResult->decision !== CheckoutRecoveryDecision::Stop;
+                $canSubmit = $formResult->decision->canSubmit();
 
                 if ($formResult->retryInput?->checkoutSource() === $checkoutSource) {
                     $checkoutSubmissionInput = $formResult->retryInput;

@@ -26,6 +26,11 @@ enum CheckoutRecoveryDecision: string
     case Reuse = 'reuse';
     case Stop = 'stop';
 
+    public function canSubmit(): bool
+    {
+        return $this !== self::Stop;
+    }
+
     public static function afterValidationFailure(
         BrowserAttempt $browserAttempt,
         ?SavedPurchase $savedPurchase,
