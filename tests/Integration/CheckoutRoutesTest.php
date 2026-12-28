@@ -50,7 +50,9 @@ use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
+use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
 use ProgrammatorDev\StripeCheckout\Shipping\Internal\ShippingQuotePipeline;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
@@ -59,6 +61,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
 use ReflectionProperty;
 use RuntimeException;
@@ -68,6 +71,12 @@ use Stripe\HttpClient\ClientInterface;
 
 final class CheckoutRoutesTest extends KirbyTestCase
 {
+    private const SHIRT_ITEM = [
+        'reference' => 'shirt',
+        'quantity' => 2,
+        'options' => ['size' => 'large'],
+    ];
+
     private const PORTUGAL_SHIPPING_ZONE = [
         'name' => 'Portugal',
         'scope' => 'selected_countries',
@@ -725,11 +734,24 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
     public function testHostedCartRetryRecoversTheOrderOnceItIsAvailableAgain(): void
     {
-        (new StripeCheckout($this->kirby))->cart()?->add('product', 2);
+        $this->restart(options: ['settings' => ['shippingZones' => [self::PORTUGAL_SHIPPING_ZONE]]]);
+        $cart = (new StripeCheckout($this->kirby))->cart();
+        $this->assertNotNull($cart);
+        $cart->add('physical', 2)->updateShippingCountry('PT');
+
+        // Cart mutations also quote shipping. Count only the initial Checkout and its retries.
+        $quoteCalls = 0;
+        $this->kirby->extend(['hooks' => [
+            ShippingQuotePipeline::FILTER => function (ShippingQuote $quote) use (&$quoteCalls): ShippingQuote {
+                $quoteCalls++;
+                return $quote;
+            },
+        ]]);
         $url = 'https://kirby-stripe-checkout.test/en/cart';
         $body = $this->checkoutAt($url, CheckoutSource::Cart)->submissionData();
         $this->uncertain = true;
         $this->assertError($this->sendForm($body, 'application/json'), 202, 'checkout.session_uncertain', true);
+        $this->assertSame(['allowed_countries' => ['PT']], $this->requests[0]['parameters']['shipping_address_collection']);
 
         $store = new OrderPageStore($this->kirby);
         $order = $store->orders()->first() ?? $this->fail('Missing Order.');
@@ -748,6 +770,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $this->assertTrue(Dir::move($unavailable, $root));
         $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $this->sendForm($checkout->submissionData())->headers()['Location']);
+        $this->assertSame(1, $quoteCalls);
         $this->assertSame($this->requests[0], $this->requests[1]);
         $this->assertCount(1, $store->orders());
     }
@@ -1546,6 +1569,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     public function testHostedFormUncertaintyReturnsTheExactAcceptedAction(): void
     {
         $body = $this->submission();
+        $body['items'] = [self::SHIRT_ITEM];
         $this->uncertain = true;
         $response = $this->sendForm($body);
         $this->assertSame(303, $response->code());
@@ -1558,10 +1582,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertTrue($error->retryable());
         $retryData = $bootstrap->submissionData();
         $this->assertSame($body['attemptToken'], $retryData['attemptToken']);
-        $this->assertSame([[
-            'reference' => 'product',
-            'quantity' => 2,
-        ]], $retryData['items'] ?? null);
+        $this->assertSame($body['items'], $retryData['items'] ?? null);
         $storedResult = json_encode($this->kirby->session()->data()->get(CheckoutFormResultStore::KEY), JSON_THROW_ON_ERROR);
         $this->assertStringNotContainsString('https://checkout.stripe.com', $storedResult);
         $this->assertStringNotContainsString('cs_test_browser_secret_private', $storedResult);
@@ -1895,11 +1916,18 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
         $this->setRequest($location);
         $stripeCheckout = new StripeCheckout($this->kirby);
-        $otherForm = $stripeCheckout->checkout($checkoutSource, formId: 'sidebar');
-        $this->assertNull($otherForm->error());
-        $this->assertNotSame($body['attemptToken'], $otherForm->submissionData()['attemptToken']);
-        $this->assertArrayNotHasKey('items', $otherForm->submissionData());
-        $this->assertNull($stripeCheckout->checkout($checkoutSource)->error());
+        $otherCheckoutSource = $checkoutSource === CheckoutSource::Cart ? CheckoutSource::Direct : CheckoutSource::Cart;
+        $otherForms = [
+            $stripeCheckout->checkout($otherCheckoutSource, formId: 'featured'),
+            $stripeCheckout->checkout($checkoutSource, formId: 'sidebar'),
+            $stripeCheckout->checkout($checkoutSource),
+        ];
+
+        foreach ($otherForms as $otherForm) {
+            $this->assertNull($otherForm->error());
+            $this->assertNotSame($body['attemptToken'], $otherForm->submissionData()['attemptToken']);
+            $this->assertArrayNotHasKey('items', $otherForm->submissionData());
+        }
 
         $originalForm = $stripeCheckout->checkout($checkoutSource, formId: 'featured');
         $this->assertSame('checkout.session_uncertain', $originalForm->error()?->code());
@@ -2786,14 +2814,10 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertNotNull($cart);
         $cart->add('product');
         $body = $this->submission();
+        $body['items'] = [self::SHIRT_ITEM];
         $this->assertSame(201, $this->send($body)->code());
-        $parameters = $this->requests[0]['parameters'];
-        $this->assertIsString($parameters['return_url']);
-        $returned = $this->sendNavigation(str_replace('{CHECKOUT_SESSION_ID}', 'cs_test_browser', $parameters['return_url']));
-        $location = $returned->headers()['Location'] ?? null;
-        $this->assertIsString($location);
+        $this->followEmbeddedReturn();
 
-        $this->setRequest($location);
         /** @phpstan-ignore-next-line method.notFound */
         $stripeCheckout = $this->kirby->site()->stripeCheckout();
         $this->assertInstanceOf(StripeCheckout::class, $stripeCheckout);
@@ -2811,15 +2835,12 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame($stripeCheckout, $reusedStripeCheckout);
         $resumeData = $reusedStripeCheckout->checkout($checkoutSource)->submissionData();
         $this->assertSame($body['attemptToken'], $resumeData['attemptToken']);
-        $this->assertArrayHasKey('items', $resumeData);
-        $this->assertSame([[
-            'reference' => 'product',
-            'quantity' => 2,
-        ]], $resumeData['items']);
+        $this->assertSame($body['items'], $resumeData['items'] ?? null);
         unset($resumeData['csrf']);
         $this->price = '19.00';
         $this->assertSame(200, $this->send($resumeData)->code());
         $this->assertSame(1, $this->resolutions);
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
         $this->assertCount(1, array_filter($this->requests, static fn(array $request): bool => $request['method'] === 'post'));
     }
 
@@ -3641,7 +3662,21 @@ final class CheckoutRoutesTest extends KirbyTestCase
                 'stripe' => ['secretKey' => 'sk_test_server', 'webhookSecret' => 'whsec_test_hook', 'publishableKey' => 'pk_test_browser'],
                 'products' => ['resolver' => function (string $reference): Product {
                     $this->resolutions++;
-                    return new Product(reference: $reference, name: 'Product', requiresShipping: $reference === 'physical', price: new Price(Money::of($this->price, 'EUR')));
+                    $price = new Price(Money::of($this->price, 'EUR'));
+                    return new Product(
+                        reference: $reference,
+                        name: 'Product',
+                        requiresShipping: $reference === 'physical',
+                        price: $price,
+                        productOptions: $reference === 'shirt'
+                            ? ProductFixture::singleVariant(
+                                options: [new SelectedOption('size', 'Size', 'large', 'Large')],
+                                price: $price,
+                                requiresShipping: false,
+                                id: 'large-shirt',
+                            )
+                            : new ProductOptions([], []),
+                    );
                 }],
             ], $options)],
             languages: [
