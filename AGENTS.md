@@ -9,7 +9,7 @@
 
 ## Before implementation
 
-1. Identify the agreed behavior, supported inputs, prerequisites, failure states and public results. Distinguish requirements from behavior observed only in existing code, tests or optimizations.
+1. Establish the contract from agreed requirements and supported use cases before evaluating the implementation. State the expected results and side effects for success and failure. Flag gaps instead of inferring requirements from code, tests or optimizations.
 2. Trace the affected callers, implementation and closest comparable workflow. Identify who owns each decision, which data changes and when processing should stop.
 3. Identify existing functionality to reuse, simplify or remove. Check what Kirby, Stripe and validated domain values already guarantee at the relevant boundary.
 4. Apply the complexity check below to proposed validation, state, abstractions, partial results and fallbacks. When a prerequisite fails, stop work that depends on it. Identify any cleanup or recovery that must still run.
@@ -19,17 +19,24 @@
 
 1. Name the requirement or failure the mechanism addresses.
 2. Trace a supported scenario that needs it. Label unverified assumptions and identify what evidence is missing.
-3. Evaluate removal first. Identify the guarantee that would be lost, the affected caller and the observable consequence.
+3. Evaluate removal first. Identify what would break, who would observe it and which agreed requirement would be violated.
 4. Recommend removal when no required guarantee depends on the mechanism. Otherwise compare the simplest viable alternative with the current approach and explain which guarantees each preserves.
+5. When several fixes affect the same workflow, trace their combined effect before recommending another patch. Check for a shared cause, duplicated decisions and interactions between fixes. Compare removing or replacing the accumulated logic with extending it.
+
+## Architecture decisions
+
+- Reopen an agreed decision only when a requirement changes, new evidence appears or a previously overlooked consequence affects the decision. State the prior decision, what changed and why it matters. A request to explain a decision alone does not reopen it.
+- Every architecture audit must propose a target architecture before any individual finding is implemented. Describe the public contract, who owns each decision and state change, and where success and failure paths end. Identify what to keep, simplify, remove or redesign. Retaining the current design is valid when the evidence supports it.
+- Map each proposed fix to the target architecture. Explain dependencies, behavior changes and how to verify the combined result. Obtain agreement on the target and approval for the changes before editing.
 
 ## Review passes
 
 Use the same procedure for usual reviews and architecture audits. A usual review covers the uncommitted changes and affected callers unless a narrower scope is requested. An audit covers the agreed workflow or batch, including committed code.
 
-1. Compare actual behavior with the agreed contract for supported inputs and failure states.
+1. Establish the expected contract as above, then compare actual behavior for the same inputs and failure states.
 2. Trace failed prerequisites. Identify dependent work, side effects, partial results or fallbacks that still run and verify why they are required.
 3. Compare the same scenario across the PHP API, HTTP responses, persistence and storefront where applicable. Explain intentional differences and flag contradictions.
-4. Apply the complexity check to new and inherited logic in scope. Look for repeated validation, duplicated work, unnecessary state and avoidable coupling.
+4. Apply the complexity check to new and inherited logic together. Check prior decisions against the evidence and explain any proposed reversal. Look for repeated validation, duplicated work, unnecessary state and avoidable coupling.
 5. Check ownership, dependency direction, naming, domain terminology and consistency with comparable workflows. Identify concrete refactoring opportunities.
 6. Map tests to required behavior. Flag missing coverage and assertions that preserve incidental behavior. Run relevant checks and state what remains unverified.
 7. Check comments, documentation, examples and the active plan against the implementation and agreed behavior.
