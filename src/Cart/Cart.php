@@ -7,6 +7,8 @@ namespace ProgrammatorDev\StripeCheckout\Cart;
 use Brick\Money\Currency;
 use Brick\Money\Money;
 use Closure;
+use DateTimeImmutable;
+use Kirby\Cms\App;
 use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutationException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutator;
@@ -14,6 +16,7 @@ use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartView;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartViewFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResolver;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CompletedCheckoutCartClearer;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\PurchaseItem;
@@ -29,14 +32,20 @@ use Throwable;
  */
 final class Cart
 {
+    private ?string $lastCheckedUserId;
+    private CartSnapshot $cartSnapshot;
     private ?CartView $cartView = null;
 
     /** @internal */
     public function __construct(
-        private CartSnapshot $cartSnapshot,
+        private readonly App $kirby,
+        private readonly CompletedCheckoutCartClearer $completedCheckoutCartClearer,
         private readonly CartMutator $cartMutator,
         private readonly CartViewFactory $cartViewFactory,
-    ) {}
+    ) {
+        $this->lastCheckedUserId = $this->kirby->user()?->id();
+        $this->cartSnapshot = $this->completedCheckoutCartClearer->clearIfCheckoutCompleted(new DateTimeImmutable());
+    }
 
     /** @internal Checkout captures the Cart identity and revision without resolving its items. */
     public function snapshot(): CartSnapshot
@@ -176,6 +185,15 @@ final class Cart
         );
 
         try {
+            $userId = $this->kirby->user()?->id();
+
+            if ($userId !== $this->lastCheckedUserId) {
+                // Clear completed items before an add can merge them.
+                // A skipped clear can return another tab's Cart, so keep the displayed revision for conflict checks.
+                $this->completedCheckoutCartClearer->clearIfCheckoutCompleted(new DateTimeImmutable(), $this->cartSnapshot);
+                $this->lastCheckedUserId = $userId;
+            }
+
             $this->applySnapshot($operation($requestNormalizer));
 
             // Pass this write's resolver so the updated line reuses its accepted price and validation.

@@ -182,7 +182,7 @@ Every browser result reference is bound to its native session and exact destinat
 
 An authoritative complete return clears only the unchanged Cart from the initiating browser. A changed Cart, Direct Checkout, missing browser binding, open or expired Session or unavailable result leaves the Cart intact. The plugin can still reconcile an Order without a browser binding, but that request cannot expose an Order result or clear browser state. External destinations receive no result reference. A matching local Cart may still be cleared after authoritative completion.
 
-If a webhook completes Checkout and the browser never follows the return URL, the first Cart access in each request and each fresh Cart submission check the retained accepted attempt against the local Order. The plugin clears only the unchanged Cart for the same browser and actor. Direct Checkout never clears the Cart.
+If a webhook completes Checkout and the browser never follows the return URL, the plugin checks the accepted attempt against the local Order on first Cart access and each fresh Cart submission. It also checks before a Cart change if the [active user has changed](cart.md#session-behavior-and-disabling). It clears only the unchanged Cart for the same browser and actor. Direct Checkout never clears the Cart.
 
 For example, the customer opens two Cart forms and completes Checkout in the first tab. If submitting the second form triggers the deferred clear, the plugin rejects the submission with `checkout.attempt_closed` without creating another Order or calling Stripe. JSON returns HTTP 409 with `canSubmit: false` for that form. Hosted forms redirect back with the error, and the shopper can start a new Cart.
 

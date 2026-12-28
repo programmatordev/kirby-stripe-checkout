@@ -1370,6 +1370,27 @@ final class CheckoutRoutesTest extends KirbyTestCase
         yield 'different language' => [UiMode::Embedded, 'pt'];
     }
 
+    public function testImpersonatedCustomerCannotSubmitASecondFormForACompletedCart(): void
+    {
+        $this->createCustomer('operator@example.test')->loginPasswordless();
+        $customer = $this->createCustomer('buyer@example.test');
+
+        $this->kirby->impersonate($customer->id(), function () use ($customer): void {
+            $firstBody = $this->submission(CheckoutSource::Cart);
+            $secondBody = (new StripeCheckout($this->kirby))->checkout()->submissionData();
+            $this->assertSame(201, $this->send($firstBody)->code());
+            $this->assertSame(self::uuidString($customer), $this->orderData($firstBody)['userUuid']);
+            $this->completeCheckout($firstBody);
+            $providerRequestCount = count($this->requests);
+
+            $response = $this->sendForm($secondBody, 'application/json');
+
+            $this->assertError($response, 409, 'checkout.attempt_closed', false);
+            $this->assertCount($providerRequestCount, $this->requests);
+            $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+        });
+    }
+
     #[DataProvider('uiModes')]
     public function testCompletedCartAlreadyClearedInAnotherTabBlocksTheStaleForm(UiMode $uiMode): void
     {
@@ -2622,6 +2643,100 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertNotSame($originalRevision, $cart->revision());
         $this->assertSame(0, $cart->count());
         $this->assertCount($providerRequestCount, $this->requests);
+    }
+
+    public function testAddingAfterLoginDoesNotMergeItemsFromTheCustomersCompletedCheckout(): void
+    {
+        $customer = $this->createCustomer('buyer@example.test');
+        $customer->loginPasswordless();
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        $this->completeCheckout($body);
+        $customer->logout();
+
+        $this->setRequest('https://kirby-stripe-checkout.test/en/shop');
+        $cart = (new StripeCheckout($this->kirby))->cart();
+        $this->assertNotNull($cart);
+        $this->assertSame(2, $cart->totalQuantity());
+
+        $customer->loginPasswordless();
+        $cart->add('product');
+        $this->assertSame(1, $cart->totalQuantity());
+    }
+
+    public function testAddingAfterImpersonationClearsTheCustomersCompletedCart(): void
+    {
+        $this->createCustomer('buyer@example.test')->loginPasswordless();
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        $this->completeCheckout($body);
+
+        $this->setRequest('https://kirby-stripe-checkout.test/en/shop');
+        $this->kirby->impersonate('kirby');
+        $cart = (new StripeCheckout($this->kirby))->cart();
+        $this->assertNotNull($cart);
+        $this->assertSame(2, $cart->totalQuantity());
+        $this->kirby->impersonate(null);
+
+        $cart->add('product');
+        $this->assertSame(1, $cart->totalQuantity());
+    }
+
+    public function testCheckoutAfterImpersonationPreservesTheDisplayedCartRevision(): void
+    {
+        $this->createCustomer('buyer@example.test')->loginPasswordless();
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+
+        $this->setRequest('https://kirby-stripe-checkout.test/en/shop');
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $this->kirby->impersonate('kirby');
+        $cart = $stripeCheckout->cart();
+        $this->assertNotNull($cart);
+        $this->assertSame(2, $cart->totalQuantity());
+        $displayedRevision = $cart->revision();
+        $this->kirby->impersonate(null);
+        $otherCart = (new StripeCheckout($this->kirby))->cart();
+        $this->assertNotNull($otherCart);
+
+        $this->completeCheckout($body);
+        $otherCart->add('product', 2);
+        $this->assertSame(4, $otherCart->totalQuantity());
+
+        $submissionData = $stripeCheckout->checkout()->submissionData();
+        $this->assertSame($displayedRevision, $submissionData['revision'] ?? null);
+
+        try {
+            $cart->clear();
+            $this->fail('Expected a revision conflict.');
+        } catch (CartException $error) {
+            $this->assertSame('cart.revision_conflict', $error->errorCode());
+        }
+
+        $this->assertSame($otherCart->revision(), $cart->revision());
+        $this->assertSame(4, (new StripeCheckout($this->kirby))->cart()?->totalQuantity());
+        $this->assertError($this->sendForm($submissionData, 'application/json'), 409, 'checkout.attempt_conflict', false);
+    }
+
+    public function testImpersonatedCustomerStartsANewPurchaseWithoutTheCompletedItems(): void
+    {
+        $this->createCustomer('operator@example.test')->loginPasswordless();
+        $customer = $this->createCustomer('buyer@example.test');
+
+        $this->kirby->impersonate($customer->id(), function (): void {
+            $body = $this->submission(CheckoutSource::Cart);
+            $this->assertSame(201, $this->send($body)->code());
+            $this->completeCheckout($body);
+
+            $this->setRequest('https://kirby-stripe-checkout.test/en/shop');
+            $stripeCheckout = new StripeCheckout($this->kirby);
+            $stripeCheckout->cart()?->add('product');
+            $submissionData = $stripeCheckout->checkout()->submissionData();
+
+            $this->createdSessionId = 'cs_test_next_purchase';
+            $this->assertSame(201, $this->sendForm($submissionData, 'application/json')->code());
+            $this->assertSame('16.00', $this->orderData($submissionData)['subtotal']);
+        });
     }
 
     public function testWebhookOnlyCompletionPreservesACartChangedAfterCheckoutStarted(): void

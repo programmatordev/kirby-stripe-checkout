@@ -6,6 +6,8 @@ Use the PHP API below or the built-in [HTTP routes](cart-http.md) for browser in
 
 ## Add and change items
 
+Establish the intended Kirby user before calling `cart()` or preparing Cart Checkout with `checkout()`. If you use impersonation, keep the Cart operation inside the impersonation callback. Both methods share [one Cart per request](#session-behavior-and-disabling).
+
 ```php
 <?php
 
@@ -210,11 +212,13 @@ Error objects never include raw Stripe or custom-resolver exception messages. Mi
 
 ## Session behavior and disabling
 
-Login, logout, and signing in as another user preserve the same browser's cart. A fresh read uses the current user and site language. Previously issued checkout actions and accepted Orders remain bound to their original guest or user, so call `checkout()` again after authentication changes. The new action keeps the unchanged Cart selections while creating any accepted checkout for the current actor. Carts are not saved to user accounts or shared between browsers/devices.
+The Cart belongs to the browser session. Logging in, logging out or impersonating another user keeps the same Cart. Previously issued Checkout actions and accepted Orders remain bound to their original guest or user, so call `checkout()` again after authentication changes.
+
+If you change users after loading the Cart, subsequent reads use the active user's prices but keep the displayed selections. Start a new request to display the latest stored selections after login.
 
 Two forms can show the same Cart revision and still start separate purchases. If a Checkout response is lost, retry with the [original submission data](checkout.md#browser-ownership-and-lifetime). Submitting a newly issued form can create another Order while the first Stripe Session is still payable.
 
-The first Cart access in each request [checks for webhook completion](checkout.md#browser-returns) locally, including when `checkout()` runs first. A fresh Cart submission also checks for completion. The plugin clears the Cart only if its UUID, revision, browser and actor still match.
+The first Cart access in each request [checks for webhook completion](checkout.md#browser-returns) locally, including when `checkout()` runs first. The plugin checks again before a Cart change if the active user has changed since the last check, and on every fresh Cart submission. It clears the Cart only if its UUID, revision, browser and active user or guest match the completed Checkout.
 
 Kirby's normal session lifetime controls expiry. The plugin does not request a long session, add its own cookie, or need cron. Unrelated plugin operations do not create a cart session. If stored cart data is malformed, only the cart is reset and a safe `cart.session_reset` diagnostic is written to PHP's error log.
 

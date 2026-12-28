@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Plugin;
 
 use Closure;
-use DateTimeImmutable;
 use Kirby\Cms\App;
 use Kirby\Cms\Page;
 use Kirby\Content\Field;
@@ -244,14 +243,14 @@ final class RuntimeFactory
 
         $store = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
         $cartMutator = new CartMutator($store, Uuid::generate(...));
-        $cartSnapshot = $this->createCompletedCheckoutCartClearer(
-            $store,
-            $cartMutator,
-            new BrowserAttemptStore($this->kirby->session()),
-        )->clearIfCheckoutCompleted(new DateTimeImmutable());
 
         return new Cart(
-            cartSnapshot: $cartSnapshot,
+            kirby: $this->kirby,
+            completedCheckoutCartClearer: $this->createCompletedCheckoutCartClearer(
+                $store,
+                $cartMutator,
+                new BrowserAttemptStore($this->kirby->session()),
+            ),
             cartMutator: $cartMutator,
             cartViewFactory: $this->cartViewFactory(),
         );
