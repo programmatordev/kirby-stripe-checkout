@@ -11,6 +11,7 @@ final readonly class NewPurchase
 {
     public function __construct(
         public CheckoutContext $checkoutContext,
+        public CheckoutDestinations $destinations,
         public ?InitiatingShippingSnapshot $initiatingShippingSnapshot,
         public AttemptBinding $binding,
     ) {}

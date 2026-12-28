@@ -27,20 +27,14 @@ final class CheckoutUrlValidator
 
     public static function isDestination(string $value, bool $requiresHttps): bool
     {
-        $parts = self::parts($value);
-
-        if ($parts === null) {
-            return false;
-        }
-
-        return self::isAllowedForHttpsPolicy($parts, $requiresHttps);
+        return self::parts($value, $requiresHttps) !== null;
     }
 
     public static function isPersistedDestination(string $value, bool $requiresHttps): bool
     {
-        $parts = self::parts($value);
+        $parts = self::parts($value, $requiresHttps);
 
-        if ($parts === null || isset($parts['fragment']) || self::isAllowedForHttpsPolicy($parts, $requiresHttps) === false) {
+        if ($parts === null || isset($parts['fragment'])) {
             return false;
         }
 
@@ -55,26 +49,21 @@ final class CheckoutUrlValidator
 
     public static function isHostedCheckoutUrl(?string $value): bool
     {
-        if ($value === null) {
-            return false;
-        }
-
-        $parts = self::parts($value);
-
-        return $parts !== null && strtolower((string) $parts['scheme']) === 'https';
+        return $value !== null && self::isDestination($value, requiresHttps: true);
     }
 
     /** @return array<string, int|string>|null */
-    private static function parts(string $value): ?array
+    private static function parts(string $value, bool $requiresHttps): ?array
     {
         $parts = parse_url($value);
+        $allowedSchemes = $requiresHttps ? ['https'] : ['http', 'https'];
 
         if (
             $parts === false
             || strlen($value) > 2048
             || filter_var($value, FILTER_VALIDATE_URL) === false
             || is_string($parts['scheme'] ?? null) === false
-            || in_array(strtolower($parts['scheme']), ['http', 'https'], true) === false
+            || in_array(strtolower($parts['scheme']), $allowedSchemes, true) === false
             || is_string($parts['host'] ?? null) === false
             || $parts['host'] === ''
             || isset($parts['user'])
@@ -86,32 +75,9 @@ final class CheckoutUrlValidator
         return $parts;
     }
 
-    private static function isLocalHost(string $host): bool
-    {
-        $host = trim($host, '[]');
-
-        return $host === 'localhost'
-            || $host === '::1'
-            || str_starts_with($host, '127.')
-            || str_ends_with($host, '.localhost')
-            || str_ends_with($host, '.test')
-            || str_ends_with($host, '.ddev.site');
-    }
-
     /** @param array{scheme?: string, port?: int} $parts */
     private static function port(array $parts): int
     {
         return $parts['port'] ?? (strtolower($parts['scheme'] ?? '') === 'https' ? 443 : 80);
-    }
-
-    /** @param array<string, int|string> $parts */
-    private static function isAllowedForHttpsPolicy(array $parts, bool $requiresHttps): bool
-    {
-        $scheme = strtolower((string) $parts['scheme']);
-        $host = strtolower((string) $parts['host']);
-
-        return $requiresHttps === false
-            || $scheme === 'https'
-            || self::isLocalHost($host);
     }
 }

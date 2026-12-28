@@ -29,10 +29,11 @@ final readonly class CheckoutPreparationFactory
     public function newPurchase(
         CartSnapshot|DirectSelection $selection,
         BrowserAttemptContext $browserAttemptContext,
+        CheckoutDestinations $destinations,
         CheckoutContext $checkoutContext,
         ShippingContext $shippingContext,
     ): NewPurchase {
-        // Check the destination before binding so the customer can correct it on the same form.
+        // Check shipping before binding so the customer can correct the country on the same form.
         $initiatingShippingSnapshot = $this->initiatingShippingSnapshot($checkoutContext, $shippingContext);
 
         // Use the checkout fingerprint here. Different item prices can produce the same shipping quote.
@@ -62,6 +63,7 @@ final readonly class CheckoutPreparationFactory
 
         return new NewPurchase(
             checkoutContext: $checkoutContext,
+            destinations: $destinations,
             initiatingShippingSnapshot: $initiatingShippingSnapshot,
             binding: $attemptBinding,
         );

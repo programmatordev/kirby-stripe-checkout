@@ -39,6 +39,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestCustomizer;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderWriteLock;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
@@ -3760,6 +3761,118 @@ final class CheckoutRoutesTest extends KirbyTestCase
         yield 'changed source' => [new StripePriceReference('other'), 409, 'product.price_source_mismatch'];
     }
 
+    public function testEmbeddedCheckoutSavesTheLocalizedHomepageWhenTheReturnPageIsUnpublished(): void
+    {
+        $this->restart(UiMode::Embedded);
+        $this->kirby->impersonate('kirby');
+        $page = $this->kirby->site()->createChild([
+            'slug' => 'continue',
+            'template' => 'default',
+            'content' => ['title' => 'Continue'],
+        ])->changeStatus('unlisted');
+        $returnDestination = self::uuidString($page);
+        $page->changeStatus('draft');
+        $this->kirby->impersonate(null);
+        $this->changeStoreConfiguration(['settings' => ['returnDestination' => $returnDestination]]);
+        $this->kirby->setCurrentLanguage('pt');
+        $body = $this->submission();
+
+        $this->assertSame(201, $this->send($body, languageCode: 'pt')->code());
+        $checkoutAttempt = OrderData::map($this->orderData($body)['checkoutAttempt']);
+        $this->assertSame('https://kirby-stripe-checkout.test/pt', $checkoutAttempt['returnUrl']);
+        $this->assertSame('https://kirby-stripe-checkout.test/pt/completed', $checkoutAttempt['successUrl']);
+
+        $this->followEmbeddedReturn();
+        $this->assertSame('/pt', parse_url($this->kirby->request()->url()->toString(), PHP_URL_PATH));
+        $this->assertSame(CheckoutStatus::Open, (new StripeCheckout($this->kirby))->checkoutResult()?->checkoutStatus());
+    }
+
+    public function testLiveCheckoutRejectsAnHttpSiteBeforeProductResolutionEvenWithHttpsDestinations(): void
+    {
+        $this->restart(options: [
+            'settings' => [
+                'successDestination' => 'https://merchant.example/complete',
+                'cancelDestination' => 'https://merchant.example/cart',
+            ],
+            'stripe' => [
+                'secretKey' => 'sk_live_server',
+                'publishableKey' => 'pk_live_browser',
+            ],
+        ]);
+        $this->kirby = $this->kirby->clone(['urls' => ['index' => 'http://store.ddev.site']]);
+        $body = $this->submission();
+        $this->assertIsString($body['attemptToken']);
+
+        try {
+            $this->resolveDirectSubmission(
+                runtimeFactory: new RuntimeFactory($this->kirby),
+                attemptToken: new AttemptToken($body['attemptToken']),
+                acceptedAt: new DateTimeImmutable(),
+            );
+            $this->fail('Expected live Checkout to reject the HTTP site URL.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame('site.url', $error->path());
+        }
+
+        $this->assertSame(0, $this->resolutions);
+        $this->assertCount(0, $this->requests);
+    }
+
+    public function testMissingDestinationBlocksAChangedDirectSelectionButAllowsTheOriginalCheckout(): void
+    {
+        $original = $this->submission(CheckoutSource::Direct);
+        $this->assertSame(201, $this->send($original)->code());
+
+        $this->changeStoreConfiguration(['settings' => ['cancelDestination' => null]]);
+        $changed = $original;
+        $changed['items'] = [['reference' => 'product', 'quantity' => 3]];
+        $this->assertError($this->send($changed), 503, 'configuration.not_ready', false);
+        $this->assertSame(['post'], array_column($this->requests, 'method'));
+        $this->assertSame(1, $this->resolutions);
+
+        $this->assertSame(200, $this->send($original)->code());
+        $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testRetryAndCancellationKeepTheSavedDestinationsAfterSettingsChange(): void
+    {
+        $body = $this->submission();
+        $this->uncertain = true;
+        $this->assertError($this->send($body), 202, 'checkout.session_uncertain', true);
+
+        $this->changeStoreConfiguration(['settings' => [
+            'successDestination' => null,
+            'cancelDestination' => '/changed',
+        ]]);
+        $this->assertSame(200, $this->send($body)->code());
+        $cancelUrl = $this->requests[1]['parameters']['cancel_url'];
+        $this->assertIsString($cancelUrl);
+        $cancelled = $this->sendNavigation($cancelUrl);
+        $location = $cancelled->headers()['Location'] ?? null;
+        $this->assertIsString($location);
+        $this->assertStringStartsWith('https://kirby-stripe-checkout.test/en/cancelled?', $location);
+    }
+
+    #[DataProvider('missingDestinations')]
+    public function testMissingDestinationStopsCheckoutBeforeCreatingAnOrderOrSession(UiMode $uiMode, string $field): void
+    {
+        $this->restart($uiMode, ['settings' => [$field => null]]);
+        $this->assertError($this->send($this->submission()), 503, 'configuration.not_ready', false);
+        $this->assertSame(0, $this->resolutions);
+        $this->assertCount(0, $this->requests);
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    /** @return iterable<string, array{UiMode, string}> */
+    public static function missingDestinations(): iterable
+    {
+        yield 'Hosted success' => [UiMode::Hosted, 'successDestination'];
+        yield 'Hosted cancellation' => [UiMode::Hosted, 'cancelDestination'];
+        yield 'Embedded success' => [UiMode::Embedded, 'successDestination'];
+        yield 'Embedded return' => [UiMode::Embedded, 'returnDestination'];
+    }
+
     public function testInvalidSettingsAndCallbackFailuresAreSafe(): void
     {
         $body = $this->submission();
@@ -3919,7 +4032,14 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
             options: ['programmatordev.stripe-checkout' => array_replace_recursive([
-                'settings' => ['currency' => 'EUR', 'defaultRequiresShipping' => false, 'uiMode' => $uiMode->value],
+                'settings' => [
+                    'currency' => 'EUR',
+                    'defaultRequiresShipping' => false,
+                    'uiMode' => $uiMode->value,
+                    'successDestination' => '/completed',
+                    'cancelDestination' => '/cancelled',
+                    'returnDestination' => '/continue',
+                ],
                 'stripe' => ['secretKey' => 'sk_test_server', 'webhookSecret' => 'whsec_test_hook', 'publishableKey' => 'pk_test_browser'],
                 'products' => ['resolver' => function (string $reference): Product {
                     $this->resolutions++;

@@ -962,7 +962,11 @@ final class CartApiTest extends KirbyTestCase
     public function testStripePricesAreReusedWithinEachCartOperationAndRetrievedFreshForTheNext(): void
     {
         $this->restart(['programmatordev.stripe-checkout' => [
-            'settings' => ['priceSource' => 'stripe'],
+            'settings' => [
+                'priceSource' => 'stripe',
+                'successDestination' => '/complete',
+                'cancelDestination' => '/cart',
+            ],
             'stripe' => [
                 'secretKey' => 'sk_test_cart_fixture',
                 'webhookSecret' => 'whsec_test_cart_fixture',

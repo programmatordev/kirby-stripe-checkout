@@ -18,6 +18,7 @@ final readonly class DirectSubmissionFactory
     public function create(
         CheckoutSubmissionInput $checkoutSubmissionInput,
         BrowserAttempt $browserAttempt,
+        CheckoutDestinations $destinations,
         DateTimeImmutable $acceptedAt,
         bool $issueNewAttempt = false,
     ): CheckoutSubmission {
@@ -26,6 +27,7 @@ final readonly class DirectSubmissionFactory
         $newPurchase = $this->checkoutPreparationFactory->newPurchase(
             selection: $directSelection,
             browserAttemptContext: $browserAttempt->context(),
+            destinations: $destinations,
             checkoutContext: $this->checkoutResolver->directCheckoutContext($directSelection),
             shippingContext: $shippingContext,
         );

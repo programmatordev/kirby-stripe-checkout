@@ -10,9 +10,11 @@ use DateTimeZone;
 use Kirby\Cms\App;
 use Kirby\Cms\Language;
 use Kirby\Http\Url;
+use Kirby\Uuid\Uuid;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequestContext;
+use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
@@ -76,13 +78,50 @@ final class SessionRequestContextFactory
 
     public function initiatingUrl(?string $languageCode, ?string $requestUrl = null): string
     {
-        return $this->resolveInitiatingUrl($requestUrl, $this->siteUrl($languageCode));
+        // Hosted forms need a same-origin URL to show errors even when the site fails the HTTPS check on submission.
+        return $this->resolveInitiatingUrl($requestUrl, $this->siteUrl($languageCode, requiresHttps: false));
+    }
+
+    public function destinations(Configuration $configuration, ?string $languageCode): CheckoutDestinations
+    {
+        $settings = $configuration->settings();
+        $languageCode = $this->resolveLanguage($languageCode)?->code();
+        $requiresHttps = $configuration->stripe()->secretKeyMode() !== CredentialMode::Test;
+        $uiMode = $settings->uiMode();
+
+        // Stripe returns to this site even when both configured destinations are external.
+        $siteUrl = $this->siteUrl($languageCode, $requiresHttps);
+
+        return new CheckoutDestinations(
+            successDestination: $this->resolveDestination(
+                value: $settings->successDestination(),
+                name: 'successDestination',
+                languageCode: $languageCode,
+                siteUrl: $siteUrl,
+                requiresHttps: $requiresHttps,
+            ),
+            cancelDestination: $uiMode === UiMode::Hosted ? $this->resolveDestination(
+                value: $settings->cancelDestination(),
+                name: 'cancelDestination',
+                languageCode: $languageCode,
+                siteUrl: $siteUrl,
+                requiresHttps: $requiresHttps,
+            ) : null,
+            returnDestination: $uiMode === UiMode::Embedded ? $this->resolveDestination(
+                value: $settings->returnDestination(),
+                name: 'returnDestination',
+                languageCode: $languageCode,
+                siteUrl: $siteUrl,
+                requiresHttps: $requiresHttps,
+            ) : null,
+        );
     }
 
     public function create(
         OrderCreationContext $order,
         Configuration $configuration,
         DateTimeImmutable $createdAt,
+        CheckoutDestinations $destinations,
         ?string $initiatingUrl = null,
     ): SessionRequestContext {
         $settings = $configuration->settings();
@@ -105,11 +144,6 @@ final class SessionRequestContextFactory
         }
 
         $language = $this->resolveLanguage($order->languageCode());
-        $resolvedLanguageCode = $language?->code();
-        $siteUrl = $this->siteUrl($resolvedLanguageCode);
-        $initiatingUrl = $this->resolveInitiatingUrl($initiatingUrl, $siteUrl);
-        // Unknown/future key formats receive the stricter live transport policy.
-        $requiresHttps = $configuration->stripe()->secretKeyMode() !== CredentialMode::Test;
 
         return new SessionRequestContext(
             order: $order,
@@ -117,28 +151,10 @@ final class SessionRequestContextFactory
             expiresAt: $createdAt
                 ->setTimezone(new DateTimeZone('UTC'))
                 ->add(new DateInterval(CheckoutAttempt::SESSION_LIFETIME)),
-            initiatingUrl: $initiatingUrl,
-            successDestination: $this->resolveDestination(
-                value: $settings->successDestination(),
-                name: 'successDestination',
-                languageCode: $resolvedLanguageCode,
-                fallbackUrl: $initiatingUrl,
-                requiresHttps: $requiresHttps,
-            ),
-            cancelDestination: $this->resolveDestination(
-                value: $settings->cancelDestination(),
-                name: 'cancelDestination',
-                languageCode: $resolvedLanguageCode,
-                fallbackUrl: $initiatingUrl,
-                requiresHttps: $requiresHttps,
-            ),
-            returnDestination: $this->resolveDestination(
-                value: $settings->returnDestination(),
-                name: 'returnDestination',
-                languageCode: $resolvedLanguageCode,
-                fallbackUrl: $initiatingUrl,
-                requiresHttps: $requiresHttps,
-            ),
+            initiatingUrl: $this->initiatingUrl($language?->code(), $initiatingUrl),
+            successDestination: $destinations->successDestination,
+            cancelDestination: $destinations->cancelDestination,
+            returnDestination: $destinations->returnDestination,
         );
     }
 
@@ -187,13 +203,13 @@ final class SessionRequestContextFactory
         return $supportedLocales[strtolower($primary)] ?? 'auto';
     }
 
-    private function siteUrl(?string $languageCode): string
+    private function siteUrl(?string $languageCode, bool $requiresHttps): string
     {
         $url = $this->kirby->site()->url($languageCode);
 
         return $this->normalizeUrl(
             value: $url,
-            requiresHttps: false,
+            requiresHttps: $requiresHttps,
             path: 'site.url',
         );
     }
@@ -223,11 +239,11 @@ final class SessionRequestContextFactory
         ?string $value,
         string $name,
         ?string $languageCode,
-        string $fallbackUrl,
+        string $siteUrl,
         bool $requiresHttps,
     ): string {
         if ($value === null) {
-            return $fallbackUrl;
+            throw new ConfigurationException(ConfigurationErrorCode::REQUIRED_MISSING, 'settings.' . $name);
         }
 
         if (str_starts_with($value, '//')) {
@@ -235,13 +251,13 @@ final class SessionRequestContextFactory
         }
 
         if (str_starts_with($value, '/')) {
-            $value = Url::makeAbsolute($value, $this->siteUrl($languageCode));
-        } elseif (preg_match('~^https?://~i', $value) !== 1) {
-            // Kirby returns null for draft-only locators when drafts are disabled.
+            $value = Url::makeAbsolute($value, $siteUrl);
+        } elseif (Uuid::is($value, 'page')) {
+            // UUID lookup can still return a draft even with drafts disabled.
             $page = $this->kirby->page($value, drafts: false);
 
-            if ($page === null) {
-                throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'settings.' . $name);
+            if ($page === null || $page->isPublished() === false) {
+                return $siteUrl;
             }
 
             $value = $page->url($languageCode);

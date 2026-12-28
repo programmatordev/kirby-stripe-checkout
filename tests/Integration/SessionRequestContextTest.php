@@ -19,6 +19,7 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutSubmissionFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
 use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
@@ -53,17 +54,19 @@ final class SessionRequestContextTest extends KirbyTestCase
             'currency' => 'EUR',
             'successDestination' => self::uuidString($destination),
             'cancelDestination' => 'https://merchant.example/cancel?keep=1#section',
-            'returnDestination' => '/account',
+            'returnDestination' => '//unused.example/return',
         ]);
         $configuration = (new ConfigurationResolver())
             ->resolve([], $store->settings())
             ->configurationOrFail();
         $order = $this->order(languageCode: 'pt');
-        $context = (new SessionRequestContextFactory($this->kirby))->create(
-            $order,
-            $configuration,
-            new DateTimeImmutable('2026-09-11T09:00:00+01:00'),
-            'https://kirby-stripe-checkout.test/pt/product?keep=1&_stripe_checkout_result=old#details',
+        $factory = new SessionRequestContextFactory($this->kirby);
+        $context = $factory->create(
+            order: $order,
+            configuration: $configuration,
+            createdAt: new DateTimeImmutable('2026-09-11T09:00:00+01:00'),
+            destinations: $factory->destinations($configuration, 'pt'),
+            initiatingUrl: 'https://kirby-stripe-checkout.test/pt/product?keep=1&_stripe_checkout_result=old#details',
         );
 
         $this->assertSame(UiMode::Hosted, $context->uiMode());
@@ -73,7 +76,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         $this->assertSame('https://kirby-stripe-checkout.test/pt/product?keep=1', $context->initiatingUrl());
         $this->assertSame($destination->url('pt'), $context->successDestination());
         $this->assertSame('https://merchant.example/cancel?keep=1', $context->cancelDestination());
-        $this->assertSame('https://kirby-stripe-checkout.test/pt/account', $context->returnDestination());
+        $this->assertNull($context->returnDestination());
         $this->assertSame($order, $context->order());
     }
 
@@ -87,19 +90,45 @@ final class SessionRequestContextTest extends KirbyTestCase
                 'name' => 'English',
             ],
         ]);
-        $configuration = $this->configuration(['settings' => ['currency' => 'EUR']]);
-        $context = (new SessionRequestContextFactory($this->kirby))->create(
-            $this->order(languageCode: 'removed'),
-            $configuration,
-            new DateTimeImmutable('2026-09-11T08:00:00Z'),
+        $configuration = $this->configuration(['settings' => [
+            'currency' => 'EUR',
+            'uiMode' => 'embedded',
+            'successDestination' => '/complete',
+            'cancelDestination' => '//unused.example/cancel',
+            'returnDestination' => '/account',
+        ]]);
+        $factory = new SessionRequestContextFactory($this->kirby);
+        $context = $factory->create(
+            order: $this->order(languageCode: 'removed', uiMode: UiMode::Embedded),
+            configuration: $configuration,
+            createdAt: new DateTimeImmutable('2026-09-11T08:00:00Z'),
+            destinations: $factory->destinations($configuration, 'removed'),
         );
 
         $this->assertSame('removed', $context->languageCode());
         $this->assertSame('en-GB', $context->locale());
         $this->assertSame('https://kirby-stripe-checkout.test/en', $context->initiatingUrl());
-        $this->assertSame($context->initiatingUrl(), $context->successDestination());
-        $this->assertSame($context->initiatingUrl(), $context->cancelDestination());
-        $this->assertSame($context->initiatingUrl(), $context->returnDestination());
+        $this->assertSame('https://kirby-stripe-checkout.test/en/complete', $context->successDestination());
+        $this->assertNull($context->cancelDestination());
+        $this->assertSame('https://kirby-stripe-checkout.test/en/account', $context->returnDestination());
+    }
+
+    public function testDeletedPageFallsBackToTheHomepageOnlyForTheAffectedDestination(): void
+    {
+        $page = $this->kirby->site()->createChild([
+            'slug' => 'confirmation',
+            'template' => 'default',
+            'content' => ['title' => 'Confirmation'],
+        ])->changeStatus('unlisted');
+        $configuration = $this->configuration(['settings' => [
+            'successDestination' => self::uuidString($page),
+            'cancelDestination' => '/cart',
+        ]]);
+        $page->delete();
+
+        $destinations = (new SessionRequestContextFactory($this->kirby))->destinations($configuration, null);
+        $this->assertSame('https://kirby-stripe-checkout.test', $destinations->successDestination);
+        $this->assertSame('https://kirby-stripe-checkout.test/cart', $destinations->cancelDestination);
     }
 
     public function testUnsupportedLocaleUsesStripeAutomaticDetection(): void
@@ -114,6 +143,7 @@ final class SessionRequestContextTest extends KirbyTestCase
             $this->order(languageCode: 'ga'),
             $this->configuration(['settings' => ['currency' => 'EUR']]),
             new DateTimeImmutable('2026-09-11T08:00:00Z'),
+            CheckoutSubmissionFactory::destinations(),
         );
 
         $this->assertSame('auto', $context->locale());
@@ -123,16 +153,12 @@ final class SessionRequestContextTest extends KirbyTestCase
     public function testRejectsUnsafeConfiguredDestinations(string $destination): void
     {
         $configuration = $this->configuration(['settings' => [
-            'currency' => 'EUR',
             'successDestination' => $destination,
+            'cancelDestination' => '/cart',
         ]]);
 
         try {
-            (new SessionRequestContextFactory($this->kirby))->create(
-                $this->order(),
-                $configuration,
-                new DateTimeImmutable('2026-09-11T08:00:00Z'),
-            );
+            (new SessionRequestContextFactory($this->kirby))->destinations($configuration, null);
             $this->fail('Expected an unsafe Checkout destination to be rejected.');
         } catch (ConfigurationException $error) {
             $this->assertSame('configuration.value_invalid', $error->errorCode());
@@ -146,26 +172,42 @@ final class SessionRequestContextTest extends KirbyTestCase
         yield 'protocol relative' => ['//example.com/return'];
         yield 'credentials' => ['https://user:password@example.com/return'];
         yield 'unsupported scheme' => ['mailto:buyer@example.com'];
-        yield 'unknown Page' => ['missing-page'];
+        yield 'unsupported Kirby reference' => ['file://not-a-page'];
+        yield 'plain Page ID' => ['confirmation'];
+        yield 'nested Page ID' => ['shop/confirmation'];
+        yield 'plain text' => ['not a URL'];
+        yield 'query without a path' => ['?source=checkout'];
+        yield 'fragment without a path' => ['#confirmation'];
+        yield 'missing scheme colon' => ['https//merchant.example/thanks'];
         yield 'reserved result query' => ['https://example.com/return?_stripe_checkout_result=chosen'];
     }
 
-    public function testLiveModeRequiresHttpsExceptForLocalDevelopment(): void
+    public function testHttpDestinationsAreAllowedWithTestCredentials(): void
     {
-        $external = $this->configuration([
+        $configuration = $this->configuration([
             'settings' => [
-                'currency' => 'EUR',
-                'successDestination' => 'http://merchant.example/complete',
+                'successDestination' => 'http://store.ddev.site/complete',
+                'cancelDestination' => '/cart',
+            ],
+            'stripe' => ['secretKey' => 'sk_test_example'],
+        ]);
+
+        $destinations = (new SessionRequestContextFactory($this->kirby))->destinations($configuration, null);
+        $this->assertSame('http://store.ddev.site/complete', $destinations->successDestination);
+    }
+
+    public function testLiveModeRequiresHttpsEvenForLocalDevelopment(): void
+    {
+        $configuration = $this->configuration([
+            'settings' => [
+                'successDestination' => 'http://store.ddev.site/complete',
+                'cancelDestination' => '/cart',
             ],
             'stripe' => ['secretKey' => 'sk_live_example'],
         ]);
 
         $this->expectException(ConfigurationException::class);
-        (new SessionRequestContextFactory($this->kirby))->create(
-            $this->order(),
-            $external,
-            new DateTimeImmutable('2026-09-11T08:00:00Z'),
-        );
+        (new SessionRequestContextFactory($this->kirby))->destinations($configuration, null);
     }
 
     public function testUnknownCredentialModeUsesTheLiveTransportPolicy(): void
@@ -174,31 +216,21 @@ final class SessionRequestContextTest extends KirbyTestCase
             'settings' => [
                 'currency' => 'EUR',
                 'successDestination' => 'http://merchant.example/complete',
+                'cancelDestination' => '/cart',
             ],
             'stripe' => ['secretKey' => 'opaque_future_key'],
         ]);
 
         $this->expectException(ConfigurationException::class);
-        (new SessionRequestContextFactory($this->kirby))->create(
-            $this->order(),
-            $configuration,
-            new DateTimeImmutable('2026-09-11T08:00:00Z'),
-        );
+        (new SessionRequestContextFactory($this->kirby))->destinations($configuration, null);
     }
 
     public function testExternalOrMalformedInitiatingUrlFallsBackToTheSite(): void
     {
         $factory = new SessionRequestContextFactory($this->kirby);
-        $configuration = $this->configuration(['settings' => ['currency' => 'EUR']]);
 
         foreach (['https://external.example/product', 'not a URL'] as $initiatingUrl) {
-            $context = $factory->create(
-                $this->order(),
-                $configuration,
-                new DateTimeImmutable('2026-09-11T08:00:00Z'),
-                $initiatingUrl,
-            );
-            $this->assertSame('https://kirby-stripe-checkout.test', $context->initiatingUrl());
+            $this->assertSame('https://kirby-stripe-checkout.test', $factory->initiatingUrl(null, $initiatingUrl));
         }
     }
 
@@ -218,6 +250,7 @@ final class SessionRequestContextTest extends KirbyTestCase
             $this->order(),
             $configuration,
             new DateTimeImmutable('2026-09-11T08:00:00Z'),
+            CheckoutSubmissionFactory::destinations(),
         );
     }
 
@@ -238,6 +271,7 @@ final class SessionRequestContextTest extends KirbyTestCase
                 $this->order(),
                 $configuration,
                 new DateTimeImmutable('2026-09-11T08:00:00Z'),
+                CheckoutSubmissionFactory::destinations(),
             );
             $this->fail('Expected Checkout context creation to require a store currency.');
         } catch (ConfigurationException $error) {

@@ -11,7 +11,7 @@ use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 /**
  * Immutable, credential-free context exposed to Session request customization.
  *
- * Destinations are effective URLs: empty settings have already fallen back to the safe initiating URL or the language-specific site URL.
+ * New Sessions resolve only the destinations used by their Checkout mode.
  */
 final readonly class SessionRequestContext
 {
@@ -22,16 +22,10 @@ final readonly class SessionRequestContext
         private DateTimeImmutable $expiresAt,
         private string $initiatingUrl,
         private string $successDestination,
-        private string $cancelDestination,
-        private string $returnDestination,
+        private ?string $cancelDestination,
+        private ?string $returnDestination,
     ) {
-        if (
-            $locale === ''
-            || $initiatingUrl === ''
-            || $successDestination === ''
-            || $cancelDestination === ''
-            || $returnDestination === ''
-        ) {
+        if ($locale === '' || $initiatingUrl === '') {
             throw new InvalidArgumentException('The Session request context is inconsistent.');
         }
     }
@@ -71,12 +65,12 @@ final readonly class SessionRequestContext
         return $this->successDestination;
     }
 
-    public function cancelDestination(): string
+    public function cancelDestination(): ?string
     {
         return $this->cancelDestination;
     }
 
-    public function returnDestination(): string
+    public function returnDestination(): ?string
     {
         return $this->returnDestination;
     }

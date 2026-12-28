@@ -52,6 +52,8 @@ The filter receives the complete standard request, not an empty additions map. I
 
 The immutable `SessionRequestContext` contains information known before the customer enters Checkout: the order snapshot, language and Stripe locale, initiating URL, destinations, expiry, and UI mode. It cannot contain an address or other value first entered on Stripe's page. Location-dependent logic must therefore use information collected before Checkout or wait for the later Stripe result.
 
+During request customization, `successDestination()` contains the resolved completion URL in both modes. Hosted Checkout provides `cancelDestination()` and Embedded Checkout provides `returnDestination()`. The unused destination is `null`.
+
 The final request is stored on the Order exactly as submitted. Do not place secrets, payment credentials, or unnecessary personal data in it. If an uncertain Stripe call is retried, the plugin reuses that saved request unchanged and does not run the filter again.
 
 ## Shipping customization

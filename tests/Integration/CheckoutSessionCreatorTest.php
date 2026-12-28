@@ -162,6 +162,9 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $this->assertSame($checkoutSubmission->attempt()->bindingFingerprint(), $checkoutAttempt['bindingFingerprint']);
         $this->assertSame(ApiVersion::CURRENT, $checkoutAttempt['stripeApiVersion']);
         $this->assertSame('test', $checkoutAttempt['credentialMode']);
+        $this->assertSame('https://kirby-stripe-checkout.test/complete', $checkoutAttempt['successUrl']);
+        $this->assertSame($uiMode === UiMode::Hosted ? 'https://kirby-stripe-checkout.test/cart' : null, $checkoutAttempt['cancelUrl']);
+        $this->assertSame($uiMode === UiMode::Embedded ? 'https://kirby-stripe-checkout.test/continue' : null, $checkoutAttempt['returnUrl']);
         $this->assertSame(
             hash_hmac('sha256', $order->pageUuid(), 'sk_test_checkout'),
             $checkoutAttempt['credentialFingerprint'],
@@ -483,6 +486,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
 
         $incompatibleSubmission = new CheckoutSubmission($checkoutSubmission->attempt(), new NewPurchase(
             checkoutContext: $checkoutContext,
+            destinations: CheckoutSubmissionFactory::destinations($checkoutContext->uiMode()),
             initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext),
             binding: AttemptBinding::direct(
                 items: [$checkoutContext->items()[0]->productRequest()],
@@ -748,6 +752,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         $changedCheckoutContext = $this->checkoutContext(selectedOption: 'changed');
         $changedSubmission = new CheckoutSubmission($checkoutSubmission->attempt(), new NewPurchase(
             checkoutContext: $changedCheckoutContext,
+            destinations: CheckoutSubmissionFactory::destinations($changedCheckoutContext->uiMode()),
             initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($changedCheckoutContext),
             binding: AttemptBinding::direct(
                 items: [$changedCheckoutContext->items()[0]->productRequest()],
@@ -1281,6 +1286,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             : AttemptBinding::fromBrowserAttempt($checkoutSubmission->attempt());
         $changedSubmission = new CheckoutSubmission($checkoutSubmission->attempt(), new NewPurchase(
             checkoutContext: $changedCheckoutContext,
+            destinations: CheckoutSubmissionFactory::destinations($changedCheckoutContext->uiMode()),
             initiatingShippingSnapshot: InitiatingShippingSnapshotFactory::fromCheckout($changedCheckoutContext),
             binding: $binding,
         ));
@@ -1594,6 +1600,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
             order: $this->order($checkoutContext, $uuid),
             configuration: $configuration,
             createdAt: $now,
+            destinations: CheckoutSubmissionFactory::destinations($checkoutContext->uiMode()),
             initiatingUrl: 'https://kirby-stripe-checkout.test/product',
         );
 

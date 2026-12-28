@@ -120,13 +120,19 @@ The Settings tab marks two destinations as required for the selected Checkout mo
 
 For Embedded Checkout, set `uiMode` to `embedded` and replace `cancelDestination` in the example with `returnDestination`.
 
-In the Panel, choose a published Kirby Page or enter an absolute HTTP(S) URL. Choosing a Page uses its URL in the language in which Checkout started. PHP configuration also accepts root-relative URLs such as `/cart`.
+In the Panel, choose a published Kirby Page or enter an absolute HTTP(S) URL. Choosing a Page uses its URL in the language in which Checkout started.
 
-Kirby allows partial saves on the draft Settings Page. If a destination is missing when a Checkout request is prepared, the plugin currently falls back to the initiating same-site URL or the language-specific site URL. Unsafe or unresolved values are rejected.
+In PHP, use a Page UUID reference such as `page://thanks-page-uuid`, a root-relative URL such as `/cart`, or an absolute HTTP(S) URL. Checkout rejects plain Page IDs such as `shop/confirmation`.
+
+Kirby allows partial saves on the draft Settings Page. When preparing a new Checkout, the plugin resolves only the two destinations for the selected mode. An empty setting or unsafe URL stops Checkout before the Order is saved or the Stripe Session is created.
+
+If a configured Kirby Page is deleted or moved back to draft, new Orders use the homepage in the Checkout language for that destination. The other destination stays unchanged. The plugin does not check whether a URL entered directly is reachable.
 
 Checkout Sessions use a fixed 24-hour lifetime. Retention-day fields are shown only when their corresponding cleanup option is enabled.
 
-Live Stripe credentials require HTTPS destinations, except for local hosts such as DDEV. Query strings are retained and fragments are removed. Destination values come only from trusted Settings or PHP configuration; they are never accepted from the Checkout form body.
+With live or unrecognized Stripe credentials, the Kirby site URL and both active destinations must use HTTPS, including on localhost and DDEV. Stripe redirects customers through the site even when both destinations are external. Only test credentials allow HTTP.
+
+Query strings are retained and fragments are removed. Destination values come only from trusted Settings or PHP configuration and are never accepted from the Checkout form body.
 
 Checkout creation resolves these destinations for the initiating language and stores the resulting URLs with the Order attempt. Browser return routes use those snapshots, so later Settings changes cannot redirect an existing Checkout elsewhere.
 
@@ -214,9 +220,9 @@ $settings->priceSource(); // PriceSource::Kirby or PriceSource::Stripe
 $settings->currency(); // "EUR" or null
 $settings->defaultRequiresShipping(); // true, false, or null
 $settings->uiMode(); // UiMode::Hosted or UiMode::Embedded
-$settings->successDestination(); // Page reference, URL, or null
-$settings->cancelDestination(); // Page reference, URL, or null
-$settings->returnDestination(); // Page reference, URL, or null
+$settings->successDestination(); // Page UUID reference, URL, or null
+$settings->cancelDestination(); // Page UUID reference, URL, or null
+$settings->returnDestination(); // Page UUID reference, URL, or null
 $settings->billingAddressCollection(); // BillingAddressCollection enum
 $settings->individualNameCollection(); // NameCollectionMode enum
 $settings->businessNameCollection(); // NameCollectionMode enum

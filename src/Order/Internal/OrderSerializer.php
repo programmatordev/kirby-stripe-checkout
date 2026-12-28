@@ -604,13 +604,18 @@ final class OrderSerializer
         }
 
         $urlFields = ['initiatingUrl', 'successUrl', 'cancelUrl', 'returnUrl'];
+        $inactiveUrlField = $checkoutAttempt['uiMode'] === UiMode::Hosted->value ? 'returnUrl' : 'cancelUrl';
+        // Switching the store to live credentials must not invalidate URLs saved on test Orders.
         $requiresHttps = $credentialMode !== CredentialMode::Test;
 
         foreach ($urlFields as $field) {
+            // Older Orders stored both destinations. Validate any URL that was actually saved.
+            if ($field === $inactiveUrlField && $checkoutAttempt[$field] === null) {
+                continue;
+            }
+
             $url = OrderData::text($checkoutAttempt[$field]);
 
-            // Reapply the mode-specific transport policy when reading content;
-            // persisted snapshots are not trusted merely because creation checked them.
             if (CheckoutUrlValidator::isPersistedDestination($url, $requiresHttps) === false) {
                 throw new OrderDataException();
             }

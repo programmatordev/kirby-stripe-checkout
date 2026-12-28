@@ -711,6 +711,26 @@ final class OrderSerializationTest extends TestCase
         ];
     }
 
+    #[DataProvider('invalidAttemptDestinations')]
+    public function testRejectsInvalidSavedDestinations(string $field, ?string $url): void
+    {
+        $data = $this->data();
+        $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
+        $checkoutAttempt[$field] = $url;
+        $data['checkoutAttempt'] = $checkoutAttempt;
+
+        $this->expectException(OrderDataException::class);
+        OrderSerializer::normalize($data);
+    }
+
+    /** @return iterable<string, array{string, ?string}> */
+    public static function invalidAttemptDestinations(): iterable
+    {
+        yield 'missing success' => ['successUrl', null];
+        yield 'missing Hosted cancellation' => ['cancelUrl', null];
+        yield 'unsafe previously saved return' => ['returnUrl', '//example.test'];
+    }
+
     #[DataProvider('requiredAttemptKeys')]
     public function testAttemptEvidenceRequiresExplicitKeys(string $key, bool $replace): void
     {

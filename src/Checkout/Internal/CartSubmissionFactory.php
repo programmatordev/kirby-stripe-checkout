@@ -49,6 +49,7 @@ final readonly class CartSubmissionFactory
         CheckoutSubmissionInput $checkoutSubmissionInput,
         BrowserAttemptContext $browserAttemptContext,
         CartSnapshot $cartSnapshot,
+        CheckoutDestinations $destinations,
         DateTimeImmutable $acceptedAt,
     ): CheckoutSubmission {
         // Another Checkout can complete the Cart after this token is bound but before its Order is saved.
@@ -62,6 +63,7 @@ final readonly class CartSubmissionFactory
         $newPurchase = $this->checkoutPreparationFactory->newPurchase(
             selection: $cartSnapshot,
             browserAttemptContext: $browserAttemptContext,
+            destinations: $destinations,
             checkoutContext: $this->cartCheckoutContext($cartSnapshot),
             shippingContext: $shippingContext,
         );

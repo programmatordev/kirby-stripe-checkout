@@ -141,6 +141,7 @@ final class CheckoutSessionCreator
                 order: $order,
                 configuration: $this->configuration,
                 createdAt: $now,
+                destinations: $purchase->destinations,
                 initiatingUrl: $browserAttempt->initiatingUrl(),
             );
             $sessionRequest = $this->checkoutPreparationFactory->sessionRequest(

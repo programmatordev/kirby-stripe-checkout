@@ -686,6 +686,8 @@ final class CheckoutSubmissionTest extends KirbyTestCase
             options: ['programmatordev.stripe-checkout' => array_replace_recursive([
                 'settings' => [
                     'currency' => 'EUR',
+                    'successDestination' => '/complete',
+                    'cancelDestination' => '/cart',
                     'defaultRequiresShipping' => false,
                     'shippingZones' => [[
                         'name' => 'Portugal',

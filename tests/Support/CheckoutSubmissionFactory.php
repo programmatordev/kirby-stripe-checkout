@@ -16,11 +16,13 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptBinding;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContext;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutContextFingerprint;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutDestinations;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmission;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\InitiatingShippingSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\NewPurchase;
+use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 
 /** Binds an already resolved purchase to a real Kirby session without running storefront product resolution. */
@@ -94,6 +96,20 @@ final class CheckoutSubmissionFactory
             $initiatingShippingSnapshot ??= InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext);
         }
 
-        return new CheckoutSubmission($boundAttempt, new NewPurchase($checkoutContext, $initiatingShippingSnapshot, $binding));
+        return new CheckoutSubmission($boundAttempt, new NewPurchase(
+            checkoutContext: $checkoutContext,
+            destinations: self::destinations($checkoutContext->uiMode()),
+            initiatingShippingSnapshot: $initiatingShippingSnapshot,
+            binding: $binding,
+        ));
+    }
+
+    public static function destinations(UiMode $uiMode = UiMode::Hosted): CheckoutDestinations
+    {
+        return new CheckoutDestinations(
+            successDestination: 'https://kirby-stripe-checkout.test/complete',
+            cancelDestination: $uiMode === UiMode::Hosted ? 'https://kirby-stripe-checkout.test/cart' : null,
+            returnDestination: $uiMode === UiMode::Embedded ? 'https://kirby-stripe-checkout.test/continue' : null,
+        );
     }
 }

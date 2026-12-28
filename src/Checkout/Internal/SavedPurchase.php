@@ -56,8 +56,8 @@ final readonly class SavedPurchase
             expiresAt: OrderData::date($data['checkoutExpiresAt']),
             initiatingUrl: OrderData::text($checkoutAttempt['initiatingUrl'], 2048),
             successDestination: OrderData::text($checkoutAttempt['successUrl'], 2048),
-            cancelDestination: OrderData::text($checkoutAttempt['cancelUrl'], 2048),
-            returnDestination: OrderData::text($checkoutAttempt['returnUrl'], 2048),
+            cancelDestination: OrderData::nullableString($checkoutAttempt['cancelUrl']),
+            returnDestination: OrderData::nullableString($checkoutAttempt['returnUrl']),
         );
         $this->openSessionAssociation = $this->checkoutStatus === CheckoutStatus::Open
             ? CheckoutSessionAssociation::fromOrderData($data, $this->sessionRequest) : null;

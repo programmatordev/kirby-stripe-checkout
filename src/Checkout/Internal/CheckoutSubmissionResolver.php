@@ -9,7 +9,7 @@ use Kirby\Cms\App;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
-use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
+use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
@@ -27,7 +27,8 @@ final readonly class CheckoutSubmissionResolver
 {
     public function __construct(
         private App $kirby,
-        private UiMode $uiMode,
+        private Configuration $configuration,
+        private SessionRequestContextFactory $requestContextFactory,
         private BrowserAttemptStore $browserAttemptStore,
         private OrderPageStore $orderPageStore,
         private CheckoutSessionCreator $checkoutSessionCreator,
@@ -44,7 +45,7 @@ final readonly class CheckoutSubmissionResolver
             : null;
         $browserAttemptContext = BrowserAttemptContext::capture(
             checkoutSource: $checkoutSubmissionInput->checkoutSource(),
-            uiMode: $this->uiMode,
+            uiMode: $this->configuration->settings()->uiMode(),
             languageCode: $this->kirby->languageCode(),
             userUuid: $this->kirby->user()?->uuid()?->toString(),
             csrf: (string) $this->kirby->csrf(),
@@ -67,6 +68,7 @@ final readonly class CheckoutSubmissionResolver
     ): CheckoutSubmission {
         $checkoutSubmissionInput = $checkoutSubmissionAuthorization->input();
         $browserAttempt = $checkoutSubmissionAuthorization->attempt();
+        $originalPurchase = null;
 
         if ($browserAttempt->boundAt() !== null) {
             $pageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
@@ -77,27 +79,19 @@ final readonly class CheckoutSubmissionResolver
                     throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
                 }
 
-                $this->assertDirectSelectionCanChange(new SavedPurchase($orderData), $browserAttempt);
-
-                return $this->directSubmissionFactory->create(
-                    checkoutSubmissionInput: $checkoutSubmissionInput,
-                    browserAttempt: $browserAttempt,
-                    acceptedAt: $acceptedAt,
-                    issueNewAttempt: true,
-                );
-            }
-
-            // A retry must use the saved request even if prices, stock or shipping have changed.
-            if ($orderData !== null) {
+                $originalPurchase = new SavedPurchase($orderData);
+            } elseif ($orderData !== null) {
+                // Retries keep the saved request and destinations even if the store has changed.
                 return new CheckoutSubmission($browserAttempt, new SavedPurchase($orderData));
-            }
-
-            // A temporarily unavailable Order must never be recreated under the same token.
-            if ($browserAttempt->orderPersisted()) {
+            } elseif ($browserAttempt->orderPersisted()) {
+                // A temporarily unavailable Order must never be recreated under the same token.
                 throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
             }
         }
 
+        // A changed Direct selection starts a new purchase.
+        // Check destinations before looking up the original Session or any Stripe Prices.
+        $destinations = $this->requestContextFactory->destinations($this->configuration, $browserAttempt->context()->languageCode());
         $cartSnapshot = $checkoutSubmissionAuthorization->cart();
 
         if ($cartSnapshot !== null) {
@@ -105,14 +99,21 @@ final readonly class CheckoutSubmissionResolver
                 checkoutSubmissionInput: $checkoutSubmissionInput,
                 browserAttemptContext: $browserAttempt->context(),
                 cartSnapshot: $cartSnapshot,
+                destinations: $destinations,
                 acceptedAt: $acceptedAt,
             );
+        }
+
+        if ($originalPurchase !== null) {
+            $this->assertDirectSelectionCanChange($originalPurchase, $browserAttempt);
         }
 
         return $this->directSubmissionFactory->create(
             checkoutSubmissionInput: $checkoutSubmissionInput,
             browserAttempt: $browserAttempt,
+            destinations: $destinations,
             acceptedAt: $acceptedAt,
+            issueNewAttempt: $originalPurchase !== null,
         );
     }
 

@@ -199,7 +199,8 @@ final class RuntimeFactory
 
         return new CheckoutSubmissionResolver(
             kirby: $this->kirby,
-            uiMode: $configuration->settings()->uiMode(),
+            configuration: $configuration,
+            requestContextFactory: new SessionRequestContextFactory($this->kirby),
             browserAttemptStore: $browserAttemptStore,
             orderPageStore: $this->orderPageStore(),
             checkoutSessionCreator: $checkoutSessionCreator,
