@@ -2878,7 +2878,10 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $result = (new StripeCheckout($this->kirby))->checkoutResult();
         $this->assertNotNull($result);
         $this->assertSame(PaymentStatus::Paid, $result->paymentStatus());
-        $this->assertNull($result->payment()?->nextAction());
+        $payment = $result->payment();
+        $this->assertNotNull($payment);
+        $this->assertSame('pi_browser', $payment->stripePaymentIntentId());
+        $this->assertNull($payment->nextAction());
     }
 
     public function testExpiredEmbeddedReturnUsesItsReturnDestinationAndPreservesTheCart(): void

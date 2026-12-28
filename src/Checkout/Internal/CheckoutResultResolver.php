@@ -91,21 +91,21 @@ final class CheckoutResultResolver
             $data = $storedOrder->data;
             $checkoutStatus = CheckoutStatus::from(OrderData::string($data['checkoutStatus']));
             $paymentStatus = PaymentStatus::from(OrderData::string($data['paymentStatus']));
-            $paymentData = isset($data['payment']) ? OrderData::map($data['payment']) : null;
-            $payment = $paymentData === null ? null : Payment::fromArray($paymentData);
-            $nextAction = $state->nextAction();
+            $nextAction = null;
 
+            // A webhook can update the Order between the redirect and the destination request.
+            // OrderSerializer already checked that the Order and its Payment share the same PaymentIntent ID.
             if (
-                $paymentData !== null
-                && $nextAction !== null
-                && $checkoutStatus !== CheckoutStatus::Expired
+                $checkoutStatus !== CheckoutStatus::Expired
                 && in_array($paymentStatus, [PaymentStatus::Unpaid, PaymentStatus::Pending], true)
-                && $payment->stripePaymentIntentId() === $state->paymentIntentId()
+                && ($data['stripePaymentIntentId'] ?? null) === $state->paymentIntentId()
             ) {
-                // The one-time action remains usable only while current canonical payment facts still match its provider observation.
-                $payment = Payment::fromArray($paymentData, nextAction: $nextAction);
+                $nextAction = $state->nextAction();
             }
 
+            $payment = isset($data['payment'])
+                ? Payment::fromArray(OrderData::map($data['payment']), nextAction: $nextAction)
+                : null;
             $canResumeCheckout = $state->canResumeCheckout()
                 && $state->reason() === CheckoutResultReason::EmbeddedReturn
                 && $checkoutStatus === CheckoutStatus::Open
