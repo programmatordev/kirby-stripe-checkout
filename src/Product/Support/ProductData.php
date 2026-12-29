@@ -6,8 +6,6 @@ namespace ProgrammatorDev\StripeCheckout\Product\Support;
 
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
-use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Support\TextValidator;
 
 /**
@@ -36,6 +34,24 @@ final class ProductData
         return self::requiredString($value, 2048);
     }
 
+    public static function description(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        // Descriptions can span lines. Keep identifiers and other single-line fields strict.
+        if (is_string($value) === false || trim($value) !== $value || strlen($value) > 5000) {
+            throw new InvalidProductException();
+        }
+
+        if (TextValidator::isSingleLine(str_replace(["\r", "\n"], '', $value)) === false) {
+            throw new InvalidProductException();
+        }
+
+        return $value;
+    }
+
     public static function optionalString(mixed $value, int $maximum = 5000): ?string
     {
         if ($value === null || $value === '') {
@@ -60,39 +76,6 @@ final class ProductData
         }
 
         return $value;
-    }
-
-    /**
-     * @param array<mixed> $selectedOptions
-     * @return list<SelectedOption>
-     */
-    public static function selectedOptions(ProductRequest $request, ?string $variantId, array $selectedOptions): array
-    {
-        $requestedOptions = $request->selectedOptions();
-        $optionValues = [];
-
-        foreach ($selectedOptions as $selectedOption) {
-            if (
-                $selectedOption instanceof SelectedOption === false
-                || isset($optionValues[$selectedOption->optionId()])
-            ) {
-                throw new InvalidProductException(ProductErrorCode::SELECTED_OPTIONS_INVALID);
-            }
-
-            $optionValues[$selectedOption->optionId()] = $selectedOption->valueId();
-        }
-
-        ksort($optionValues, SORT_STRING);
-
-        if ($optionValues !== $requestedOptions) {
-            throw new InvalidProductException(ProductErrorCode::SELECTED_OPTIONS_INVALID);
-        }
-
-        if (($requestedOptions === []) !== ($variantId === null)) {
-            throw new InvalidProductException(ProductErrorCode::VARIANT_INVALID);
-        }
-
-        return array_values($selectedOptions);
     }
 
     /**

@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Stripe\Checkout;
 
 use InvalidArgumentException;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
+use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Order\PaymentAction;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\Exception\CheckoutSessionGatewayException;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\Internal\CheckoutSessionFailureClassifier;
@@ -152,7 +152,7 @@ final class StripeApiCheckoutSessionGateway implements CheckoutSessionGatewayInt
         // Expanded Session lines are only a preview.
         // Read the dedicated endpoint to completion, rejecting repeated cursors rather than returning a prefix.
         // https://docs.stripe.com/api/checkout/sessions/line_items
-        for ($page = 0; $page < ProductRequestNormalizer::MAX_ENTRIES; $page++) {
+        for ($page = 0; $page < OrderSchema::MAX_LINE_ITEMS; $page++) {
             $parameters = [
                 'limit' => 100,
                 'expand' => ['data.discounts.discount', 'data.taxes.rate'],
@@ -177,7 +177,7 @@ final class StripeApiCheckoutSessionGateway implements CheckoutSessionGatewayInt
                     || is_string($lineItem['id'] ?? null) === false
                     || $lineItem['id'] === ''
                     || isset($ids[$lineItem['id']])
-                    || count($items) >= ProductRequestNormalizer::MAX_ENTRIES
+                    || count($items) >= OrderSchema::MAX_LINE_ITEMS
                 ) {
                     throw new OrderDataException();
                 }

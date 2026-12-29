@@ -43,6 +43,13 @@ final class OrderCreationContextTest extends TestCase
         $this->assertSame('T-shirt', $context->lineItems()[0]->name());
     }
 
+    public function testHistoricalOrdersCanContainOneHundredLines(): void
+    {
+        $context = OrderFixture::context(lineItems: array_fill(0, 100, OrderFixture::lineItem()));
+
+        $this->assertSame('3200.00', (string) $context->subtotal()->getAmount());
+    }
+
     public function testContextRejectsMixedSources(): void
     {
         $product = new Product(

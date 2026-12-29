@@ -9,7 +9,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
@@ -18,13 +17,16 @@ use Throwable;
 /** @internal Frozen initiating order line item; never re-resolves a product or retains Kirby Files. */
 final readonly class OrderLineItemSnapshot
 {
+    private const MAX_OPTIONS = 32;
+
     /**
      * @param list<string> $imageUrls
      * @param list<SelectedOption> $options
      * @param array<string, bool|int|string> $metadata
      */
     private function __construct(
-        private ProductRequest $request,
+        private string $productReference,
+        private int $quantity,
         private ?string $variantId,
         private string $name,
         private ?string $description,
@@ -50,7 +52,8 @@ final readonly class OrderLineItemSnapshot
         $subtotal = $lineItem->subtotal();
 
         return new self(
-            request: $lineItem->productRequest(),
+            productReference: $lineItem->productReference(),
+            quantity: $lineItem->quantity(),
             variantId: $lineItem->variantId(),
             name: $lineItem->name(),
             description: $lineItem->description(),
@@ -81,19 +84,24 @@ final readonly class OrderLineItemSnapshot
             OrderData::validateAllowedKeys($data, $keys);
             OrderData::validateRequiredKeys($data, $keys);
 
-            if (is_array($data['options']) === false || array_is_list($data['options']) === false) {
+            $quantity = OrderData::integer($data['quantity']);
+
+            if ($quantity < 1) {
+                throw new OrderDataException();
+            }
+
+            $variantId = $data['variantId'] === null ? null : ProductData::identifier($data['variantId']);
+            $storedOptions = OrderData::list($data['options']);
+
+            if (count($storedOptions) > self::MAX_OPTIONS || ($storedOptions === []) !== ($variantId === null)) {
                 throw new OrderDataException();
             }
 
             $options = [];
-            $selection = [];
             $optionKeys = ['optionId', 'optionName', 'valueId', 'valueName'];
 
-            foreach ($data['options'] as $option) {
-                if (is_array($option) === false) {
-                    throw new OrderDataException();
-                }
-
+            foreach ($storedOptions as $option) {
+                $option = OrderData::map($option);
                 OrderData::validateAllowedKeys($option, $optionKeys);
                 OrderData::validateRequiredKeys($option, $optionKeys);
                 $selectedOption = new SelectedOption(
@@ -102,16 +110,24 @@ final readonly class OrderLineItemSnapshot
                     OrderData::text($option['valueId']),
                     OrderData::text($option['valueName']),
                 );
-                $options[] = $selectedOption;
-                $selection[$selectedOption->optionId()] = $selectedOption->valueId();
+                $optionId = $selectedOption->optionId();
+
+                if (isset($options[$optionId])) {
+                    throw new OrderDataException();
+                }
+
+                $options[$optionId] = $selectedOption;
+
+                // The original selection is a string-keyed map. PHP converts integer strings to integer keys.
+                if (array_key_last($options) !== $optionId) {
+                    throw new OrderDataException();
+                }
             }
 
             $registry = new StripeCurrencyRegistry();
             $currency = OrderData::text($data['currency']);
             $providerPrice = $registry->fromDecimal(OrderData::text($data['price']), $currency);
             $price = $registry->toMoney($providerPrice);
-            $request = new ProductRequest(OrderData::text($data['reference']), OrderData::integer($data['quantity']), $selection);
-            $variantId = $data['variantId'] === null ? null : ProductData::identifier($data['variantId']);
             $stripePriceId = match ($data['priceSource']) {
                 PriceSource::Kirby->value => null,
                 PriceSource::Stripe->value => OrderData::nonEmptyString($data['stripePriceId']),
@@ -128,7 +144,7 @@ final readonly class OrderLineItemSnapshot
             }
 
             // Initiating subtotals exclude later provider discounts and taxes, so they must match the frozen unit price and quantity.
-            $subtotal = $price->multipliedBy($request->quantity());
+            $subtotal = $price->multipliedBy($quantity);
             $providerSubtotal = $registry->fromDecimal(OrderData::text($data['subtotal']), $currency);
 
             if ($subtotal->isEqualTo($registry->toMoney($providerSubtotal)) === false) {
@@ -143,14 +159,15 @@ final readonly class OrderLineItemSnapshot
             }
 
             return new self(
-                request: $request,
+                productReference: ProductData::reference($data['reference']),
+                quantity: $quantity,
                 variantId: $variantId,
                 name: ProductData::name($data['name']),
-                description: ProductData::optionalString($data['description']),
+                description: ProductData::description($data['description']),
                 imageUrls: ProductData::imageUrls(OrderData::list($data['images'])),
                 sku: ProductData::optionalString($data['sku'], 500),
                 requiresShipping: OrderData::boolean($data['requiresShipping']),
-                options: ProductData::selectedOptions($request, $variantId, $options),
+                options: array_values($options),
                 metadata: ProductData::metadata(OrderData::map($data['metadata'])),
                 taxCode: $data['taxCode'] === null ? null : new TaxCode(OrderData::string($data['taxCode'])),
                 stripePriceId: $stripePriceId,
@@ -167,12 +184,12 @@ final readonly class OrderLineItemSnapshot
 
     public function productReference(): string
     {
-        return $this->request->reference();
+        return $this->productReference;
     }
 
     public function quantity(): int
     {
-        return $this->request->quantity();
+        return $this->quantity;
     }
 
     public function variantId(): ?string

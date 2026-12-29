@@ -8,10 +8,28 @@ use DateTimeImmutable;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ReconciliationEvent;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
+use Stripe\Event;
 
 /** @internal Provider Event attempts/outcomes only; hook delivery identities and snapshots live elsewhere. */
 final class StripeEventLedger
 {
+    // The stored schema must still recognize past Events after webhook subscriptions change.
+    private const CHECKOUT_SESSION_TYPES = [
+        Event::CHECKOUT_SESSION_COMPLETED,
+        Event::CHECKOUT_SESSION_ASYNC_PAYMENT_SUCCEEDED,
+        Event::CHECKOUT_SESSION_ASYNC_PAYMENT_FAILED,
+        Event::CHECKOUT_SESSION_EXPIRED,
+    ];
+    private const DISPUTE_TYPES = [
+        Event::CHARGE_DISPUTE_CREATED,
+        Event::CHARGE_DISPUTE_UPDATED,
+        Event::CHARGE_DISPUTE_CLOSED,
+        Event::CHARGE_DISPUTE_FUNDS_WITHDRAWN,
+        Event::CHARGE_DISPUTE_FUNDS_REINSTATED,
+    ];
+    private const FINANCIAL_TYPES = [Event::REFUND_CREATED, Event::REFUND_UPDATED, Event::REFUND_FAILED, ...self::DISPUTE_TYPES];
+    private const TYPES = [...self::CHECKOUT_SESSION_TYPES, Event::PAYMENT_INTENT_REQUIRES_ACTION, ...self::FINANCIAL_TYPES];
+
     /** @param list<array<string, mixed>> $entries */
     public static function hasUnresolvedEvents(array $entries): bool
     {
@@ -30,7 +48,7 @@ final class StripeEventLedger
         $sessionId = null;
 
         foreach ($entries as $entry) {
-            if (in_array($entry['type'], ReconciliationEvent::CHECKOUT_SESSION_TYPES, true) === false) {
+            if (in_array($entry['type'], self::CHECKOUT_SESSION_TYPES, true) === false) {
                 continue;
             }
 
@@ -132,7 +150,7 @@ final class StripeEventLedger
 
         foreach (OrderData::list($value) as $entry) {
             $entry = OrderData::map($entry);
-            $isFinancial = in_array($entry['type'] ?? null, ReconciliationEvent::FINANCIAL_TYPES, true);
+            $isFinancial = in_array($entry['type'] ?? null, self::FINANCIAL_TYPES, true);
             $entryKeys = $isFinancial ? [...$keys, 'stripePaymentIntentId', 'stripeChargeId'] : $keys;
             OrderData::validateAllowedKeys($entry, $entryKeys);
             OrderData::validateRequiredKeys($entry, $entryKeys);
@@ -154,7 +172,7 @@ final class StripeEventLedger
                 }
             }
 
-            if (in_array($type, ReconciliationEvent::DISPUTE_TYPES, true) && $entry['stripeChargeId'] === null) {
+            if (in_array($type, self::DISPUTE_TYPES, true) && $entry['stripeChargeId'] === null) {
                 throw new OrderDataException();
             }
 
@@ -162,7 +180,7 @@ final class StripeEventLedger
                 throw new OrderDataException();
             }
 
-            if (in_array($type, ReconciliationEvent::TYPES, true) === false) {
+            if (in_array($type, self::TYPES, true) === false) {
                 throw new OrderDataException();
             }
 

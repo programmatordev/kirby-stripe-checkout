@@ -6,12 +6,12 @@ namespace ProgrammatorDev\StripeCheckout\Order;
 
 use Brick\Money\Money;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 
 /**
  * Immutable purchase facts prepared before the Order Page is created.
@@ -65,7 +65,7 @@ final readonly class OrderCreationContext
             throw new OrderDataException();
         }
 
-        if (count($lineItems) > ProductRequestNormalizer::MAX_ENTRIES) {
+        if (count($lineItems) > OrderSchema::MAX_LINE_ITEMS) {
             throw new OrderDataException();
         }
 

@@ -124,6 +124,15 @@ final class OrderLineItemSnapshotTest extends TestCase
         yield 'source mix' => ['stripePriceId', 'price_test'];
         yield 'Kirby source with Stripe Product reference' => ['stripeProductId', 'prod_test'];
         yield 'missing options' => ['options', []];
+        $option = [
+            'optionId' => 'size',
+            'optionName' => 'Size',
+            'valueId' => 'large',
+            'valueName' => 'Large',
+        ];
+        yield 'duplicate options' => ['options', [$option, $option]];
+        yield 'integer selection key' => ['options', [[...$option, 'optionId' => '1']]];
+        yield 'too many options' => ['options', array_map(static fn(int $id): array => [...$option, 'optionId' => 'option-' . $id], range(1, 33))];
         yield 'unknown fact' => ['cardNumber', 'private'];
         yield 'unknown option' => ['options', [[
             'optionId' => 'size',
