@@ -20,7 +20,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuoteStatus;
 final readonly class CheckoutPreparationFactory
 {
     public function __construct(
-        private CheckoutResolver $resolver,
+        public CheckoutResolver $resolver,
         private OrderNumberFormatter $orderNumbers,
         private SessionRequestBuilder $requestBuilder,
         private SessionRequestCustomizer $requestCustomizer,

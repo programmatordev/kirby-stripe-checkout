@@ -62,7 +62,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         $factory = new SessionRequestContextFactory($this->kirby);
         $context = $factory->create(
             order: $order,
-            configuration: $configuration,
+            checkoutSettings: $configuration->settings()->checkoutSettings(),
             createdAt: new DateTimeImmutable('2026-09-11T09:00:00+01:00'),
             destinations: $factory->destinations($configuration, 'pt'),
             initiatingUrl: 'https://kirby-stripe-checkout.test/pt/product?keep=1&_stripe_checkout_result=old#details',
@@ -99,7 +99,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         $factory = new SessionRequestContextFactory($this->kirby);
         $context = $factory->create(
             order: $this->order(languageCode: 'removed', uiMode: UiMode::Embedded),
-            configuration: $configuration,
+            checkoutSettings: $configuration->settings()->checkoutSettings(),
             createdAt: new DateTimeImmutable('2026-09-11T08:00:00Z'),
             destinations: $factory->destinations($configuration, 'removed'),
         );
@@ -144,7 +144,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         ]]);
         $context = (new SessionRequestContextFactory($this->kirby))->create(
             $this->order(languageCode: 'ga'),
-            $this->configuration(['settings' => ['currency' => 'EUR']]),
+            $this->configuration(['settings' => ['currency' => 'EUR']])->settings()->checkoutSettings(),
             new DateTimeImmutable('2026-09-11T08:00:00Z'),
             CheckoutSubmissionFactory::destinations(),
         );
@@ -251,7 +251,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         $this->expectException(CheckoutInputException::class);
         $factory->create(
             $this->order(),
-            $configuration,
+            $configuration->settings()->checkoutSettings(),
             new DateTimeImmutable('2026-09-11T08:00:00Z'),
             CheckoutSubmissionFactory::destinations(),
         );
@@ -272,7 +272,7 @@ final class SessionRequestContextTest extends KirbyTestCase
         try {
             $factory->create(
                 $this->order(),
-                $configuration,
+                $configuration->settings()->checkoutSettings(),
                 new DateTimeImmutable('2026-09-11T08:00:00Z'),
                 CheckoutSubmissionFactory::destinations(),
             );

@@ -7,14 +7,14 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 use DateTimeImmutable;
 use Kirby\Session\Session;
 use ProgrammatorDev\StripeCheckout\Cart\CartErrorCode;
+use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartStoreInterface;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
-use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\SessionWriteLock;
+use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 
 /** @internal */
 final readonly class CartSubmissionFactory
@@ -24,8 +24,6 @@ final readonly class CartSubmissionFactory
         private Session $session,
         private CartStoreInterface $cartStore,
         private CompletedCheckoutCartClearer $completedCheckoutCartClearer,
-        private CheckoutResolver $checkoutResolver,
-        private CheckoutPreparationFactory $checkoutPreparationFactory,
         private BrowserAttemptStore $browserAttemptStore,
     ) {}
 
@@ -46,6 +44,7 @@ final readonly class CartSubmissionFactory
     }
 
     public function create(
+        CheckoutPreparationFactory $checkoutPreparationFactory,
         CheckoutSubmissionInput $checkoutSubmissionInput,
         BrowserAttemptContext $browserAttemptContext,
         CartSnapshot $cartSnapshot,
@@ -59,12 +58,16 @@ final readonly class CartSubmissionFactory
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
         }
 
-        $shippingContext = $this->checkoutResolver->shippingContext($cartSnapshot->shippingCountry());
-        $newPurchase = $this->checkoutPreparationFactory->newPurchase(
+        $checkoutResolver = $checkoutPreparationFactory->resolver;
+        $shippingContext = $checkoutResolver->shippingContext($cartSnapshot->shippingCountry());
+        $newPurchase = $checkoutPreparationFactory->newPurchase(
             selection: $cartSnapshot,
             browserAttemptContext: $browserAttemptContext,
             destinations: $destinations,
-            checkoutContext: $this->cartCheckoutContext($cartSnapshot),
+            checkoutContext: $checkoutResolver->purchaseContext(
+                array_map(static fn(CartEntry $entry): ProductRequest => $entry->request(), $cartSnapshot->entries()),
+                CheckoutSource::Cart,
+            ),
             shippingContext: $shippingContext,
         );
 
@@ -95,21 +98,5 @@ final readonly class CartSubmissionFactory
         });
 
         return new CheckoutSubmission($browserAttempt, $newPurchase);
-    }
-
-    private function cartCheckoutContext(CartSnapshot $cartSnapshot): CheckoutContext
-    {
-        if ($cartSnapshot->entries() === []) {
-            throw new CheckoutInputException(SelectionErrorCode::INVALID);
-        }
-
-        $lineItems = [];
-
-        foreach ($cartSnapshot->entries() as $entry) {
-            $purchaseItem = $this->checkoutResolver->resolveCartPurchase($entry->request());
-            $lineItems[] = $this->checkoutResolver->checkoutLineItem($purchaseItem);
-        }
-
-        return $this->checkoutResolver->checkoutContext($lineItems, CheckoutSource::Cart);
     }
 }

@@ -305,13 +305,13 @@ final class ConfigurationResolver
      * @param array<mixed> $options
      * @return array<string, mixed>
      */
-    private function phpSettings(#[SensitiveParameter] array $options): array
+    private function phpSettings(#[SensitiveParameter] array $options, string ...$names): array
     {
         $this->validateGroup($options, 'settings');
         $settings = [];
 
         // A dotted override can sit outside the settings array. Resolve each path the same way for Panel locks and runtime values.
-        foreach (array_keys(Defaults::SETTINGS) as $name) {
+        foreach ($names ?: array_keys(Defaults::SETTINGS) as $name) {
             $value = A::get($options, self::PREFIX . '.settings.' . $name);
 
             if ($value !== null) {
@@ -322,32 +322,15 @@ final class ConfigurationResolver
         return $settings;
     }
 
-    /**
-     * Store settings can depend on one another across PHP and the Settings Page.
-     * For example, PHP shipping zones can use the currency saved in the Panel.
-     *
-     * @param array<mixed> $options
-     */
-    public function settings(
-        #[SensitiveParameter]
-        array $options,
-        ?PageSettings $pageSettings = null,
-    ): Settings {
-        $settings = $this->phpSettings($options);
+    /** @param array<mixed> $options */
+    public function checkoutSettings(#[SensitiveParameter] array $options, ?PageSettings $pageSettings): CheckoutSettings
+    {
+        return $this->resolveCheckoutSettings($this->phpSettings($options, 'currency', 'uiMode'), $pageSettings);
+    }
 
-        $priceSource = $settings['priceSource'] ?? null;
-
-        if ($priceSource !== null && is_string($priceSource) === false) {
-            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'settings.priceSource');
-        }
-
-        if (
-            $priceSource !== null
-            && PriceSource::tryFrom($priceSource) === null
-        ) {
-            throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'settings.priceSource');
-        }
-
+    /** @param array<string, mixed> $settings */
+    private function resolveCheckoutSettings(array $settings, ?PageSettings $pageSettings): CheckoutSettings
+    {
         $currency = $settings['currency'] ?? null;
 
         if ($currency !== null && is_string($currency) === false) {
@@ -361,17 +344,6 @@ final class ConfigurationResolver
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'settings.currency');
         }
 
-        if (
-            array_key_exists('defaultRequiresShipping', $settings)
-            && $settings['defaultRequiresShipping'] !== null
-            && is_bool($settings['defaultRequiresShipping']) === false
-        ) {
-            throw new ConfigurationException(
-                ConfigurationErrorCode::TYPE_INVALID,
-                'settings.defaultRequiresShipping',
-            );
-        }
-
         $uiMode = $settings['uiMode'] ?? null;
 
         if ($uiMode !== null && is_string($uiMode) === false) {
@@ -380,6 +352,43 @@ final class ConfigurationResolver
 
         if ($uiMode !== null && UiMode::tryFrom($uiMode) === null) {
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'settings.uiMode');
+        }
+
+        return new CheckoutSettings(
+            uiModeSetting: $this->resolveSetting($uiMode, $pageSettings?->uiMode(), Defaults::SETTINGS['uiMode']),
+            currencySetting: $this->resolveSetting($currency, $pageSettings?->currency(), Defaults::SETTINGS['currency']),
+        );
+    }
+
+    /**
+     * Store settings can depend on one another across PHP and the Settings Page.
+     * For example, PHP shipping zones can use the currency saved in the Panel.
+     *
+     * @param array<mixed> $options
+     */
+    public function settings(
+        #[SensitiveParameter]
+        array $options,
+        ?PageSettings $pageSettings = null,
+        ?CheckoutSettings $checkoutSettings = null,
+    ): Settings {
+        $settings = $this->phpSettings($options);
+        $checkoutSettings ??= $this->resolveCheckoutSettings($settings, $pageSettings);
+        $priceSource = $settings['priceSource'] ?? null;
+
+        if ($priceSource !== null && is_string($priceSource) === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'settings.priceSource');
+        }
+
+        if (
+            $priceSource !== null
+            && PriceSource::tryFrom($priceSource) === null
+        ) {
+            throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'settings.priceSource');
+        }
+
+        if (isset($settings['defaultRequiresShipping']) && is_bool($settings['defaultRequiresShipping']) === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'settings.defaultRequiresShipping');
         }
 
         foreach (['successDestination', 'cancelDestination', 'returnDestination'] as $name) {
@@ -454,16 +463,19 @@ final class ConfigurationResolver
         $effective = [];
 
         foreach (Defaults::SETTINGS as $name => $default) {
-            $effective[$name] = $this->resolveSetting($settings[$name] ?? null, $pageSettings?->value($name), $default);
+            $effective[$name] = match ($name) {
+                'currency' => $checkoutSettings->currencySetting,
+                'uiMode' => $checkoutSettings->uiModeSetting,
+                default => $this->resolveSetting($settings[$name] ?? null, $pageSettings?->value($name), $default),
+            };
         }
 
         $shippingTaxBehavior = $effective['shippingTaxBehavior']->value();
         $shippingTaxCode = $effective['shippingTaxCode']->value();
-        $currency = $effective['currency']->value();
+        $currency = $checkoutSettings->currency;
 
         if (
-            ($currency !== null && is_string($currency) === false)
-            || is_string($shippingTaxBehavior) === false
+            is_string($shippingTaxBehavior) === false
             || is_string($shippingTaxCode) === false
         ) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'settings.shippingZones');
@@ -508,6 +520,7 @@ final class ConfigurationResolver
 
         return new Settings(
             settings: $effective,
+            checkoutSettings: $checkoutSettings,
             customFields: $customFieldResolution->items(),
             shippingZones: $shippingZoneResolution->items(),
         );

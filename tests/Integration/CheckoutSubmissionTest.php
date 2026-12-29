@@ -28,9 +28,11 @@ use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
+use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
+use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
 use ProgrammatorDev\StripeCheckout\Product\ProductOptions;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
@@ -122,6 +124,31 @@ final class CheckoutSubmissionTest extends KirbyTestCase
         $this->assertSame(3, $purchase->checkoutContext->items()[0]->quantity());
         $this->assertCount(1, $this->resolved);
         $this->assertSame('revision', $store->read()->revision());
+    }
+
+    public function testInvalidSecondCartSelectionStopsBeforePurchaseHooks(): void
+    {
+        $cart = new CartSnapshot('cart', 'revision', [
+            new CartEntry('first', new ProductRequest('shirt')),
+            new CartEntry('second', new ProductRequest('sized-shirt', selectedOptions: ['01' => 'removed'])),
+        ], 1, 1);
+        $store = new KirbySessionCartStore($this->kirby->session(), static fn(): string => 'cart');
+        $store->mutate(static fn(): CartSnapshot => $cart);
+        $validated = [];
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.purchase.validate' => function (ProductRequest $request) use (&$validated): void {
+                $validated[] = $request->reference();
+            },
+        ]]);
+        $this->request($this->bootstrapData(CheckoutSource::Cart));
+
+        try {
+            $this->createSubmission();
+            $this->fail('Expected the removed option to block Checkout.');
+        } catch (InvalidProductException $error) {
+            $this->assertSame(ProductErrorCode::SELECTED_OPTIONS_INVALID, $error->errorCode());
+            $this->assertSame([], $validated);
+        }
     }
 
     public function testSeparateCartFormsBindIndependentlyBeforeAnOrderExists(): void
@@ -618,8 +645,8 @@ final class CheckoutSubmissionTest extends KirbyTestCase
     private function createSubmission(?DateTimeImmutable $acceptedAt = null): CheckoutSubmission
     {
         $acceptedAt ??= new DateTimeImmutable();
-        $checkoutSubmissionResolver = (new RuntimeFactory($this->kirby))->checkoutSubmissionResolver();
-        $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize(CheckoutSubmissionParser::parse($this->kirby), $acceptedAt);
+        $checkoutSubmissionResolver = (new RuntimeFactory($this->kirby))->checkoutSubmissionResolver(CheckoutSubmissionParser::parse($this->kirby));
+        $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($acceptedAt);
 
         return $checkoutSubmissionResolver->resolve($checkoutSubmissionAuthorization, $acceptedAt);
     }

@@ -10,6 +10,7 @@ use Kirby\Http\Response;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Http\ResponseNegotiator;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use Throwable;
@@ -51,13 +52,13 @@ final class CheckoutEndpoint
 
         try {
             // Embedded Checkout requires JSON, even when the request body is a form.
-            if ($isHtml && $runtimeFactory->settings()->uiMode() === UiMode::Embedded) {
+            if ($isHtml && $runtimeFactory->checkoutSettings()->uiMode === UiMode::Embedded) {
                 throw new CheckoutInputException(RequestErrorCode::UNSUPPORTED_REPRESENTATION);
             }
 
             $checkoutSubmissionInput = CheckoutSubmissionParser::parse($this->kirby);
-            $checkoutSubmissionResolver = $runtimeFactory->checkoutSubmissionResolver();
-            $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($checkoutSubmissionInput, $acceptedAt);
+            $checkoutSubmissionResolver = $runtimeFactory->checkoutSubmissionResolver($checkoutSubmissionInput);
+            $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($acceptedAt);
         } catch (Throwable $failure) {
             // Until authorization succeeds there is no trusted attempt or return URL.
             return $checkoutResponse->failure($checkoutFailureMapper->map($failure));
@@ -77,6 +78,9 @@ final class CheckoutEndpoint
             }
 
             return $checkoutResponse->success($checkoutSessionPresentation, $checkoutSubmission->attempt(), $checkoutSubmissionInput);
+        } catch (ConfigurationException $failure) {
+            // A new form needs the same configuration. Redirecting can leave the shopper with no usable page.
+            return $checkoutResponse->failure($checkoutFailureMapper->map($failure));
         } catch (Throwable $failure) {
             try {
                 $checkoutRecovery = $checkoutSubmissionResolver->recoveryAfterFailure(

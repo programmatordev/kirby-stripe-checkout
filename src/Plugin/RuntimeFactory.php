@@ -14,6 +14,7 @@ use ProgrammatorDev\StripeCheckout\Cart\Cart;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartMutator;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartViewFactory;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\KirbySessionCartStore;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContextResolver;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CartSubmissionFactory;
@@ -27,6 +28,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResultStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionCreator;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionReconciler;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionRetriever;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionResolver;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutUrlBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CompletedCheckoutCartClearer;
@@ -36,6 +38,8 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\RefundRetriever;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestBuilder;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestContextFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestCustomizer;
+use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
+use ProgrammatorDev\StripeCheckout\Configuration\CheckoutSettings;
 use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
@@ -102,7 +106,7 @@ final class RuntimeFactory
 
     private ?Configuration $checkoutConfiguration = null;
 
-    private ?CheckoutResolver $checkoutResolver = null;
+    private ?CheckoutSettings $checkoutSettings = null;
 
     private ?CheckoutPreparationFactory $checkoutPreparationFactory = null;
 
@@ -123,6 +127,7 @@ final class RuntimeFactory
         return $this->settings ??= $this->configurationResolver->settings(
             $this->kirby->options(),
             (new StripeCheckoutPageStore($this->kirby))->settings(),
+            $this->checkoutSettings,
         );
     }
 
@@ -147,7 +152,9 @@ final class RuntimeFactory
     {
         return new CheckoutBootstrapFactory(
             kirby: $this->kirby,
-            configuration: $this->checkoutConfiguration(),
+            checkoutSettings: $this->checkoutSettings(),
+            checkoutConfiguration: $this->checkoutConfiguration(...),
+            presentationCredentials: $this->presentationCredentials(...),
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
             currentCart: $currentCart,
@@ -195,57 +202,85 @@ final class RuntimeFactory
         return new OrderPageStore($this->kirby);
     }
 
-    public function checkoutSubmissionResolver(): CheckoutSubmissionResolver
+    public function checkoutSubmissionResolver(CheckoutSubmissionInput $checkoutSubmissionInput): CheckoutSubmissionResolver
     {
-        $configuration = $this->checkoutConfiguration();
-        $session = $this->kirby->session();
-        $cartStore = new KirbySessionCartStore($session, Uuid::generate(...));
-        $browserAttemptStore = new BrowserAttemptStore($session);
-        $checkoutResolver = $this->checkoutResolver();
-        $checkoutPreparationFactory = $this->checkoutPreparationFactory();
         // Missing credentials must fail before form recovery can issue a replacement for an unverified purchase.
         $checkoutSessionCreator = $this->checkoutSessionCreator();
-        $completedCheckoutCartClearer = $this->createCompletedCheckoutCartClearer(
-            $cartStore,
-            new CartMutator($cartStore, Uuid::generate(...)),
-            $browserAttemptStore,
-        );
+        $browserAttemptStore = $this->browserAttemptStore();
+        $submissionFactory = match ($checkoutSubmissionInput->checkoutSource()) {
+            CheckoutSource::Direct => new DirectSubmissionFactory($browserAttemptStore),
+            CheckoutSource::Cart => $this->cartSubmissionFactory($browserAttemptStore),
+        };
 
         return new CheckoutSubmissionResolver(
             kirby: $this->kirby,
-            configuration: $configuration,
+            checkoutSettings: $this->checkoutSettings(),
+            checkoutConfiguration: $this->checkoutConfiguration(...),
+            checkoutPreparationFactory: $this->checkoutPreparationFactory(...),
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             browserAttemptStore: $browserAttemptStore,
             orderPageStore: $this->orderPageStore(),
             checkoutSessionCreator: $checkoutSessionCreator,
-            cartSubmissionFactory: new CartSubmissionFactory(
-                cartEnabled: $this->configurationResolver->cartEnabled($this->kirby->options()),
-                session: $session,
-                cartStore: $cartStore,
-                completedCheckoutCartClearer: $completedCheckoutCartClearer,
-                checkoutResolver: $checkoutResolver,
-                checkoutPreparationFactory: $checkoutPreparationFactory,
-                browserAttemptStore: $browserAttemptStore,
-            ),
-            directSubmissionFactory: new DirectSubmissionFactory(
-                checkoutResolver: $checkoutResolver,
-                checkoutPreparationFactory: $checkoutPreparationFactory,
-                browserAttemptStore: $browserAttemptStore,
-            ),
+            checkoutSubmissionInput: $checkoutSubmissionInput,
+            submissionFactory: $submissionFactory,
         );
     }
 
-    public function checkoutConfiguration(): Configuration
+    private function cartSubmissionFactory(BrowserAttemptStore $browserAttemptStore): CartSubmissionFactory
     {
+        $session = $this->kirby->session();
+        $cartStore = new KirbySessionCartStore($session, Uuid::generate(...));
+
+        return new CartSubmissionFactory(
+            cartEnabled: $this->configurationResolver->cartEnabled($this->kirby->options()),
+            session: $session,
+            cartStore: $cartStore,
+            completedCheckoutCartClearer: $this->createCompletedCheckoutCartClearer(
+                $cartStore,
+                new CartMutator($cartStore, Uuid::generate(...)),
+                $browserAttemptStore,
+            ),
+            browserAttemptStore: $browserAttemptStore,
+        );
+    }
+
+    public function checkoutSettings(): CheckoutSettings
+    {
+        if ($this->checkoutSettings !== null) {
+            return $this->checkoutSettings;
+        }
+
         // UUIDs can be disabled between rendering and submitting a form.
         // Both requests need stable Order identity and must distinguish signed-in customers from guests.
         if (Uuids::enabled() === false) {
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'content.uuid');
         }
 
+        return $this->checkoutSettings = $this->settings?->checkoutSettings() ?? $this->configurationResolver->checkoutSettings(
+            $this->kirby->options(),
+            (new StripeCheckoutPageStore($this->kirby))->checkoutSettings(),
+        );
+    }
+
+    public function checkoutConfiguration(): Configuration
+    {
         return $this->checkoutConfiguration ??= new Configuration(
             settings: $this->settings(),
             stripe: $this->configurationResolver->stripe($this->kirby->options()),
+        );
+    }
+
+    private function presentationCredentials(): StripeConfiguration
+    {
+        $stripe = $this->stripeServerConfiguration();
+
+        if ($this->checkoutSettings()->uiMode === UiMode::Hosted) {
+            return $stripe;
+        }
+
+        return new StripeConfiguration(
+            secretKey: $stripe->secretKey(),
+            publishableKey: $this->configurationResolver->stripePublishableKey($this->kirby->options()),
         );
     }
 
@@ -396,17 +431,23 @@ final class RuntimeFactory
             kirby: $this->kirby,
             // A retained Cart can survive login/logout and language changes in the same request.
             // Capture current inputs and create a fresh Price lookup for each Cart operation.
-            checkoutResolverFactory: fn(): CheckoutResolver => (new self($this->kirby))->createCheckoutResolver(reuseStripePrices: true),
+            checkoutResolverFactory: fn(): CheckoutResolver => (new self($this->kirby))->cartPricingResolver(),
         );
     }
 
-    public function checkoutResolver(): CheckoutResolver
+    private function cartPricingResolver(): CheckoutResolver
     {
-        // Product resolution and request preparation must use the same Tax Code catalogue snapshot.
-        return $this->checkoutResolver ??= $this->createCheckoutResolver(reuseStripePrices: false);
+        $settings = $this->settings();
+        $settings->checkoutSettings()->requireCurrency();
+
+        if ($settings->priceSource() === PriceSource::Stripe && $this->stripeServerConfiguration()->hasSecretKey() === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::CREDENTIAL_MISSING, 'stripe.secretKey');
+        }
+
+        return $this->checkoutResolver();
     }
 
-    private function createCheckoutResolver(bool $reuseStripePrices): CheckoutResolver
+    public function checkoutResolver(): CheckoutResolver
     {
         $shippingResolver = $this->configurationResolver->shippingResolver($this->kirby->options());
 
@@ -418,7 +459,6 @@ final class RuntimeFactory
             shippingQuotes: new ShippingQuotePipeline($this->kirby, $this->shippingResolver($shippingResolver)),
             shippingCountryOptions: new ShippingCountryOptions($this->kirby),
             customShippingResolver: $shippingResolver !== null,
-            reuseStripePrices: $reuseStripePrices,
         );
     }
 
@@ -439,12 +479,13 @@ final class RuntimeFactory
     public function checkoutSessionCreator(): CheckoutSessionCreator
     {
         return $this->checkoutSessionCreator ??= new CheckoutSessionCreator(
-            configuration: $this->checkoutConfiguration(),
+            checkoutSettings: $this->checkoutSettings(),
+            stripeConfiguration: $this->stripeServerConfiguration(),
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             orderPageStore: new OrderPageStore($this->kirby),
             browserAttemptStore: $this->browserAttemptStore(),
             sessionGateway: $this->checkoutSessionGateway(),
-            checkoutPreparationFactory: $this->checkoutPreparationFactory(),
+            checkoutPreparationFactory: $this->checkoutPreparationFactory(...),
             stripeApiVersion: ApiVersion::CURRENT,
         );
     }

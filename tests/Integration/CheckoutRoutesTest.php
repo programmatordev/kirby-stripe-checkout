@@ -1082,6 +1082,59 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(1, $this->requests);
     }
 
+    #[DataProvider('checkoutModesAndSources')]
+    public function testModeSwitchCannotReplaceAProtectedPurchase(UiMode $uiMode, CheckoutSource $checkoutSource): void
+    {
+        $this->restart($uiMode);
+        $body = $this->submission($checkoutSource, formId: 'buy');
+
+        if ($uiMode === UiMode::Embedded) {
+            $this->assertSame(201, $this->send($body)->code());
+            $this->followEmbeddedReturn();
+            $location = $this->kirby->request()->url()->toString();
+            $nextMode = UiMode::Hosted;
+        } else {
+            $this->uncertain = true;
+            $location = $this->sendForm($body)->headers()['Location'];
+            $this->assertIsString($location);
+            $nextMode = UiMode::Embedded;
+        }
+
+        $this->changeStoreConfiguration(['settings' => ['uiMode' => $nextMode->value]]);
+        $this->setRequest($location);
+        $stripeCheckout = new StripeCheckout($this->kirby);
+        $otherForm = $stripeCheckout->checkout($checkoutSource, formId: 'other');
+        $this->assertSame($nextMode, $otherForm->uiMode());
+        $this->assertTrue($otherForm->canSubmit());
+
+        $attempts = $this->kirby->session()->data()->get(BrowserAttemptStore::KEY);
+
+        try {
+            $stripeCheckout->checkout($checkoutSource, formId: 'buy');
+            $this->fail('A different Checkout mode cannot replace the original purchase.');
+        } catch (CheckoutInputException $error) {
+            $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
+        }
+
+        $this->assertSame($attempts, $this->kirby->session()->data()->get(BrowserAttemptStore::KEY));
+    }
+
+    public function testModeSwitchStillAllowsANewPurchaseAfterAValidationError(): void
+    {
+        $body = $this->submission();
+        $body['items'] = [['reference' => 'physical', 'quantity' => 1]];
+        $location = $this->sendForm($body)->headers()['Location'];
+        $this->assertIsString($location);
+        $this->assertNotNull($this->checkoutAt($location)->error());
+
+        $this->changeStoreConfiguration(['settings' => ['uiMode' => 'embedded']]);
+        $checkout = $this->checkoutAt($location);
+        $this->assertNull($checkout->error());
+        $this->assertSame(UiMode::Embedded, $checkout->uiMode());
+        $this->assertNotSame($body['attemptToken'], $checkout->submissionData()['attemptToken']);
+        $this->assertSame([], $this->requests);
+    }
+
     public function testMissingSecretKeyCannotReleaseACompletedHostedDirectPurchase(): void
     {
         $body = $this->submission();
@@ -3861,12 +3914,111 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(0, $this->requests);
     }
 
-    public function testMissingDestinationBlocksAChangedDirectSelectionButAllowsTheOriginalCheckout(): void
+    /** @param array<string, mixed> $options */
+    #[DataProvider('missingPurchasePrerequisites')]
+    public function testNewPurchaseRechecksConfigurationBeforeBinding(UiMode $uiMode, CheckoutSource $checkoutSource, array $options): void
     {
+        $this->restart($uiMode);
+        $body = $this->submission($checkoutSource);
+        $attempts = $this->kirby->session()->data()->get(BrowserAttemptStore::KEY);
+        $this->changeStoreConfiguration($options);
+
+        $this->assertError($this->send($body), 503, 'configuration.not_ready', false);
+
+        if ($uiMode === UiMode::Hosted) {
+            $response = $this->sendForm($body);
+            $this->assertSame(503, $response->code());
+            $this->assertArrayNotHasKey('Location', $response->headers());
+        }
+
+        $this->assertSame($attempts, $this->kirby->session()->data()->get(BrowserAttemptStore::KEY));
+        $this->assertSame(0, $this->resolutions);
+        $this->assertSame(0, $this->customizations);
+        $this->assertSame([], $this->requests);
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    /** @return iterable<string, array{UiMode, CheckoutSource, array<string, mixed>}> */
+    public static function missingPurchasePrerequisites(): iterable
+    {
+        yield 'Hosted signing secret' => [UiMode::Hosted, CheckoutSource::Cart, ['stripe' => ['webhookSecret' => null]]];
+        yield 'Hosted currency' => [UiMode::Hosted, CheckoutSource::Direct, ['settings' => ['currency' => null]]];
+        yield 'server key' => [UiMode::Hosted, CheckoutSource::Direct, ['stripe' => ['secretKey' => null]]];
+        yield 'Embedded signing secret' => [UiMode::Embedded, CheckoutSource::Direct, ['stripe' => ['webhookSecret' => null]]];
+        yield 'missing browser key' => [UiMode::Embedded, CheckoutSource::Cart, ['stripe' => ['publishableKey' => null]]];
+        yield 'private browser key' => [UiMode::Embedded, CheckoutSource::Direct, ['stripe' => ['publishableKey' => 'sk_test_private']]];
+    }
+
+    public function testDirectCheckoutDoesNotRequireTheCartSwitch(): void
+    {
+        $cart = $this->submission(CheckoutSource::Cart);
+        $this->changeStoreConfiguration(['cart' => ['enabled' => 'off']]);
+        $direct = $this->submission(CheckoutSource::Direct);
+        $this->assertError($this->send($cart), 503, 'configuration.not_ready', false);
+        $this->assertSame(201, $this->send($direct)->code());
+        $this->assertSame(200, $this->send($direct)->code());
+        $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testHostedRetryUsesTheFrozenRequestWithoutNewPurchaseConfiguration(): void
+    {
+        $body = $this->submission();
+        $this->uncertain = true;
+        $location = $this->sendForm($body)->headers()['Location'];
+        $this->assertIsString($location);
+        $this->changeStoreConfiguration([
+            'stripe' => ['webhookSecret' => null],
+            'settings' => ['billingAddressCollection' => 'invalid'],
+            'products' => ['resolver' => false],
+            'shipping' => ['resolver' => false],
+            'orders' => ['numberFormatter' => false],
+        ]);
+
+        $checkout = $this->checkoutAt($location);
+        $this->assertSame('checkout.session_uncertain', $checkout->error()?->code());
+        $this->assertSame($body['attemptToken'], $checkout->submissionData()['attemptToken']);
+        $retry = $this->sendForm($checkout->submissionData());
+        $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $retry->headers()['Location']);
+        $this->assertSame($this->requests[0], $this->requests[1]);
+        $this->assertSame(1, $this->resolutions);
+        $this->assertSame(1, $this->customizations);
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testEmbeddedCartResumeOnlyNeedsTheSavedPurchaseAndPresentationSettings(): void
+    {
+        $this->restart(UiMode::Embedded);
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        $this->followEmbeddedReturn();
+        $location = $this->kirby->request()->url()->toString();
+        $this->changeStoreConfiguration([
+            'stripe' => ['webhookSecret' => false],
+            'settings' => ['shippingZones' => false],
+            'products' => ['resolver' => false],
+        ]);
+
+        $checkout = $this->checkoutAt($location, CheckoutSource::Cart);
+        $this->assertTrue($checkout->isResuming());
+        $this->assertSame('pk_test_browser', $checkout->publishableKey());
+        $this->assertSame($body['attemptToken'], $checkout->submissionData()['attemptToken']);
+        $requestCount = count($this->requests);
+        $this->assertSame(200, $this->send($body)->code());
+        $this->assertSame(['get'], array_column(array_slice($this->requests, $requestCount), 'method'));
+        $this->assertSame(1, $this->resolutions);
+        $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    /** @param array<string, mixed> $options */
+    #[DataProvider('changedDirectPrerequisites')]
+    public function testMissingPrerequisiteBlocksAChangedDirectSelectionButAllowsTheOriginalCheckout(UiMode $uiMode, array $options): void
+    {
+        $this->restart($uiMode);
         $original = $this->submission(CheckoutSource::Direct);
         $this->assertSame(201, $this->send($original)->code());
 
-        $this->changeStoreConfiguration(['settings' => ['cancelDestination' => null]]);
+        $this->changeStoreConfiguration($options);
         $changed = $original;
         $changed['items'] = [['reference' => 'product', 'quantity' => 3]];
         $this->assertError($this->send($changed), 503, 'configuration.not_ready', false);
@@ -3876,6 +4028,14 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(200, $this->send($original)->code());
         $this->assertSame(['post', 'get'], array_column($this->requests, 'method'));
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    /** @return iterable<string, array{UiMode, array<string, mixed>}> */
+    public static function changedDirectPrerequisites(): iterable
+    {
+        yield 'cancellation destination' => [UiMode::Hosted, ['settings' => ['cancelDestination' => null]]];
+        yield 'signing secret' => [UiMode::Hosted, ['stripe' => ['webhookSecret' => null]]];
+        yield 'browser key' => [UiMode::Embedded, ['stripe' => ['publishableKey' => null]]];
     }
 
     public function testRetryAndCancellationKeepTheSavedDestinationsAfterSettingsChange(): void
@@ -4340,8 +4500,8 @@ final class CheckoutRoutesTest extends KirbyTestCase
             cartRevision: null,
             directSelection: new DirectSelection([new ProductRequest('product', 2)]),
         );
-        $checkoutSubmissionResolver = $runtimeFactory->checkoutSubmissionResolver();
-        $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($checkoutSubmissionInput, $acceptedAt);
+        $checkoutSubmissionResolver = $runtimeFactory->checkoutSubmissionResolver($checkoutSubmissionInput);
+        $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($acceptedAt);
 
         return $checkoutSubmissionResolver->resolve($checkoutSubmissionAuthorization, $acceptedAt);
     }

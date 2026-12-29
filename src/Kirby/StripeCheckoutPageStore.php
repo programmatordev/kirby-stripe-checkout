@@ -83,6 +83,17 @@ final class StripeCheckoutPageStore
         return $this->validate($created);
     }
 
+    /** A saved purchase uses its original delivery, collection and destination settings. */
+    public function checkoutSettings(): ?PageSettings
+    {
+        $page = $this->page();
+
+        return $page === null ? null : new PageSettings(
+            currency: $this->fieldValue($page, 'currency'),
+            uiMode: $this->fieldValue($page, 'uiMode'),
+        );
+    }
+
     public function settings(): ?PageSettings
     {
         $page = $this->page();

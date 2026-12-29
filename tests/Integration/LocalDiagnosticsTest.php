@@ -761,6 +761,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     /** @return iterable<string, array{string, string, string, list<string>}> */
     public static function invalidOptionsWithMismatchedKeys(): iterable
     {
+        yield 'Cart switch' => ['cart.enabled', 'off', 'configuration.cart', ['cart']];
         yield 'Cart renderer' => ['cart.renderer', 'invalid', 'configuration.cartRenderer', ['cart_html']];
         yield 'store currency' => ['settings.currency', 'XXX', 'configuration.settings', ['cart', 'checkout', 'housekeeping_recovery', 'housekeeping_deletion']];
     }

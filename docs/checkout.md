@@ -17,7 +17,7 @@ The default source is `CheckoutSource::Cart`. Cart bootstrap requires an enabled
 
 Within a request, `cart()` and `checkout()` use the same Cart identity and revision in either call order, even for an empty Cart. If another tab changes the Cart while the page renders, submission rejects the stale revision. After changing the Cart in your own code, call `checkout()` again to prepare a form for the updated selections.
 
-Configure the store currency, Stripe secret key and webhook signing secret before issuing a bootstrap. Embedded mode also requires a [publishable key](configuration.md) that matches the server key's mode. If a required setting is missing or Embedded Checkout cannot recognize the publishable key, `checkout()` throws `ConfigurationException` without issuing a Checkout attempt or creating an Order. Disabled Cart bootstrap throws `CheckoutInputException` with `CheckoutErrorCode::CART_DISABLED`.
+Configure the store currency, Stripe secret key and webhook signing secret before starting a purchase. Embedded mode also requires a [publishable key](configuration.md) that matches the server key's mode. The plugin checks these requirements when issuing a new form and again before accepting a new purchase, including a changed Direct selection. If a required setting is missing, `checkout()` throws `ConfigurationException` without issuing an attempt. A disabled Cart throws `CheckoutInputException` with `CheckoutErrorCode::CART_DISABLED` for Cart forms. Direct Checkout works independently of the Cart switch.
 
 Set the [destinations for your Checkout mode](configuration.md#store-settings) before accepting purchases. The plugin checks them on submission when preparing a new Order. Retries and browser returns use the URLs saved on the original Order.
 
@@ -125,7 +125,7 @@ That direct loop is sufficient for Cart submission data, whose values are scalar
 
 ### When a form cannot safely redirect
 
-If Checkout cannot verify the form or save its result, the POST response keeps the original HTTP status and displays a translated message with a link to the site's home page in the current language. This can happen when a session expires or the Cart changes before submission. Checkout never uses a submitted URL or the Referer header as a return destination.
+If Checkout cannot verify the form, load the required configuration or save its result, the POST response keeps the original HTTP status and displays a translated message with a link to the site's home page in the current language. This can happen when a session expires or the Cart changes before submission. Checkout never uses a submitted URL or the Referer header as a return destination.
 
 No setup is required. To match your site design, copy [the bundled error snippet](../snippets/error.php) to `site/snippets/stripe-checkout/error.php`. Kirby renders it as the entire HTML response. It receives `$error` (a `CheckoutError`). Use `esc($error->message())` to display the message and `site()->url()` for the localized home link. You can [translate the link label](translations.md) with `checkout.returnToStore`. The snippet runs on the POST endpoint, so avoid resubmitting the form or starting another Checkout from it.
 
@@ -195,6 +195,8 @@ If two submissions use the same attempt and one completes Checkout while the oth
 Embedded resume is intended for a customer who leaves Embedded Checkout for an external payment step and returns without completing Checkout. For example, a bank authorization may be cancelled or fail while the Stripe Checkout Session remains open. The return destination can then mount that same Session again so the customer can retry or choose another payment method without creating another Order or Session.
 
 On a page that already renders the original form, use the usual `checkout()` call with the same source and optional ID. To resume automatically without starting a new purchase on page load, check that form's `$checkoutBootstrap->isResuming()` first.
+
+If the store switches between Hosted and Embedded while a purchase is in progress, rendering its protected retry or resume throws `CheckoutInputException` with `CheckoutErrorCode::ATTEMPT_CONFLICT`. This prevents a second Order. Independent forms can still start purchases in the new mode.
 
 A dedicated return page can get both the source and the optional ID from the result.
 
@@ -316,6 +318,8 @@ A newly created Session returns `201`. A successful recovery returns `200` and u
 
 Once the Order and its Stripe request are saved, an unchanged submission uses those saved facts even if the price, stock or product listing changes. Recovery skips product resolution, purchase hooks, Stripe Price lookups, shipping quotes and request customization. The plugin retrieves an open Session or retries eligible creation with the original request and idempotency key. Before an Order exists, a repeated submission still goes through purchase checks.
 
+Recovery still checks the original server credential, currency and Checkout mode. A missing webhook signing secret or a broken shipping configuration can stop new purchases while an existing purchase remains recoverable. Rendering Embedded Checkout still requires a valid publishable key for Stripe.js.
+
 If the plugin cannot read a previously saved Order, it returns `persistence.order_unavailable` and keeps the original action. Once the Order is available again, the same submission can resume within the original retry window.
 
 Failures contain `ok: false` and `error.code`, translated `error.message` and independent `error.retryable`. Hosted forms and JSON use the same recovery decision. If another request has already recorded Checkout completion or ruled out retrying an uncertain creation, a late validation failure reports `retryable: false`. Never treat an error response as a payment result.
@@ -341,7 +345,7 @@ If the first submission returns `shipping.country_required` or `shipping.unavail
 
 An uncertain JSON mutation receives `checkout.session_uncertain`. When the server accepted a changed Direct selection, the returned `submissionData` identifies that purchase even if creation timed out. Hosted forms receive the error through `CheckoutBootstrap::error()`. A permitted retry uses the saved request and idempotency key without extending the deadline. `checkout.attempt_retry_expired` retains the unresolved Order and requires store guidance.
 
-If the Stripe secret key is missing at submission, Checkout returns `503` without issuing a new attempt or redirecting the Hosted form. After restoring the key, resubmit the original form to check the existing purchase.
+If the server key is missing or a new purchase lacks a required setting, Checkout returns `503` without issuing a new attempt. Hosted forms use the [error snippet](#when-a-form-cannot-safely-redirect) when configuration prevents a safe redirect. After restoring the configuration, resubmit the original form.
 
 If Stripe definitively rejects the initial Session creation request or rejects a lookup, JSON returns `502` with `checkout.session_rejected`. Hosted forms show the same translated message after redirecting back.
 

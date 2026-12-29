@@ -35,8 +35,12 @@ final class Settings
      * @param array<mixed> $customFields
      * @param array<mixed> $shippingZones
      */
-    public function __construct(array $settings, array $customFields, array $shippingZones)
-    {
+    public function __construct(
+        array $settings,
+        array $customFields,
+        array $shippingZones,
+        private readonly CheckoutSettings $checkoutSettings,
+    ) {
         if (array_keys($settings) !== array_keys(Defaults::SETTINGS)) {
             throw new LogicException('The public Settings view contains an unexpected schema.');
         }
@@ -81,13 +85,7 @@ final class Settings
 
     public function currency(): ?string
     {
-        $value = $this->settings['currency']->value();
-
-        if ($value !== null && is_string($value) === false) {
-            throw new LogicException('The resolved currency must be a string or null.');
-        }
-
-        return $value;
+        return $this->checkoutSettings->currency;
     }
 
     public function defaultRequiresShipping(): ?bool
@@ -101,15 +99,15 @@ final class Settings
         return $value;
     }
 
+    /** @internal */
+    public function checkoutSettings(): CheckoutSettings
+    {
+        return $this->checkoutSettings;
+    }
+
     public function uiMode(): UiMode
     {
-        $value = $this->settings['uiMode']->value();
-
-        if (is_string($value) === false) {
-            throw new LogicException('The resolved Checkout UI mode must be a string.');
-        }
-
-        return UiMode::from($value);
+        return $this->checkoutSettings->uiMode;
     }
 
     public function successDestination(): ?string

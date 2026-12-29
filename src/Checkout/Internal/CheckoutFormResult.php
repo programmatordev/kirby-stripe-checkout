@@ -6,6 +6,8 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use InvalidArgumentException;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutError;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
+use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 use Throwable;
 
@@ -22,6 +24,24 @@ final readonly class CheckoutFormResult
         public ?CheckoutSubmissionInput $retryInput,
         public int $expiresAt,
     ) {}
+
+    public function forForm(BrowserAttemptContext $context, string $initiatingUrl): ?self
+    {
+        if ($this->context->matchesForm($context, $initiatingUrl) === false) {
+            return null;
+        }
+
+        if ($this->context->uiMode === $context->uiMode()) {
+            return $this;
+        }
+
+        // A mode switch can discard a validation error, but cannot turn a protected retry into a second purchase.
+        if ($this->decision !== CheckoutRecoveryDecision::Fresh) {
+            throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
+        }
+
+        return null;
+    }
 
     /** @return array<string, mixed> */
     public function toArray(): array

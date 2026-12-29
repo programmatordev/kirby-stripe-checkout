@@ -9,13 +9,10 @@ use DateTimeImmutable;
 /** @internal */
 final readonly class DirectSubmissionFactory
 {
-    public function __construct(
-        private CheckoutResolver $checkoutResolver,
-        private CheckoutPreparationFactory $checkoutPreparationFactory,
-        private BrowserAttemptStore $browserAttemptStore,
-    ) {}
+    public function __construct(private BrowserAttemptStore $browserAttemptStore) {}
 
     public function create(
+        CheckoutPreparationFactory $checkoutPreparationFactory,
         CheckoutSubmissionInput $checkoutSubmissionInput,
         BrowserAttempt $browserAttempt,
         CheckoutDestinations $destinations,
@@ -23,12 +20,13 @@ final readonly class DirectSubmissionFactory
         bool $issueNewAttempt = false,
     ): CheckoutSubmission {
         $directSelection = $checkoutSubmissionInput->directSelection();
-        $shippingContext = $this->checkoutResolver->directShippingContext($directSelection->shippingCountry);
-        $newPurchase = $this->checkoutPreparationFactory->newPurchase(
+        $checkoutResolver = $checkoutPreparationFactory->resolver;
+        $shippingContext = $checkoutResolver->directShippingContext($directSelection->shippingCountry);
+        $newPurchase = $checkoutPreparationFactory->newPurchase(
             selection: $directSelection,
             browserAttemptContext: $browserAttempt->context(),
             destinations: $destinations,
-            checkoutContext: $this->checkoutResolver->directCheckoutContext($directSelection),
+            checkoutContext: $checkoutResolver->directCheckoutContext($directSelection),
             shippingContext: $shippingContext,
         );
 

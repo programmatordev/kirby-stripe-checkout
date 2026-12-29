@@ -10,6 +10,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutLineItem;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\Settings;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
@@ -35,8 +36,8 @@ final class CheckoutResolver
 
     private ?PurchaseItem $acceptedPurchaseItem = null;
 
-    /** @var array<string, StripePrice>|null */
-    private ?array $stripePrices;
+    /** @var array<string, StripePrice> */
+    private array $stripePrices = [];
 
     /**
      * These closures construct dependencies on demand:
@@ -54,16 +55,11 @@ final class CheckoutResolver
         private readonly ShippingQuotePipeline $shippingQuotes,
         private readonly ShippingCountryOptions $shippingCountryOptions,
         private readonly bool $customShippingResolver,
-        bool $reuseStripePrices = false,
-    ) {
-        // Only a Cart operation shares Price facts between selection validation and presentation.
-        $this->stripePrices = $reuseStripePrices ? [] : null;
-    }
+    ) {}
 
     public function currency(): string
     {
-        return $this->settings->currency()
-            ?? throw new ConfigurationException(ConfigurationErrorCode::REQUIRED_MISSING, 'settings.currency');
+        return $this->settings->checkoutSettings()->requireCurrency();
     }
 
     public function resolveProduct(string $reference): Product
@@ -73,13 +69,24 @@ final class CheckoutResolver
 
     public function directCheckoutContext(DirectSelection $selection): CheckoutContext
     {
+        return $this->purchaseContext($selection->items, CheckoutSource::Direct);
+    }
+
+    /** @param list<ProductRequest> $requests */
+    public function purchaseContext(array $requests, CheckoutSource $checkoutSource): CheckoutContext
+    {
+        if ($requests === []) {
+            throw new CheckoutInputException(SelectionErrorCode::INVALID);
+        }
+
         $products = [];
         $purchaseItems = [];
+        $this->stripePrices = [];
 
         // Check every selection before invoking the first purchase hook.
-        foreach ($selection->items as $request) {
+        foreach ($requests as $request) {
             $product = $products[$request->reference()] ??= $this->resolveProduct($request->reference());
-            $purchaseItems[] = PurchaseItem::select($product, $request);
+            $purchaseItems[] = PurchaseItem::select($product, $request, fromSavedCart: $checkoutSource === CheckoutSource::Cart);
         }
 
         $lineItems = [];
@@ -88,7 +95,7 @@ final class CheckoutResolver
             $lineItems[] = $this->checkoutLineItem($purchaseItem->applyHooks($this->productContext()));
         }
 
-        return $this->checkoutContext($lineItems, CheckoutSource::Direct);
+        return $this->checkoutContext($lineItems, $checkoutSource);
     }
 
     public function checkoutLineItem(PurchaseItem $purchaseItem): CheckoutLineItem
@@ -213,16 +220,6 @@ final class CheckoutResolver
         // The resolver keeps one currency and Stripe configuration for the operation, so the Price ID is sufficient as the key.
         $priceId = $reference->priceId();
 
-        if (isset($this->stripePrices[$priceId])) {
-            return $this->stripePrices[$priceId];
-        }
-
-        $stripePrice = ($this->stripePriceResolverFactory)()->resolve($reference, $this->currency());
-
-        if ($this->stripePrices !== null) {
-            $this->stripePrices[$priceId] = $stripePrice;
-        }
-
-        return $stripePrice;
+        return $this->stripePrices[$priceId] ??= ($this->stripePriceResolverFactory)()->resolve($reference, $this->currency());
     }
 }

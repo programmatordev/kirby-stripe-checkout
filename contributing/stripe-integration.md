@@ -21,6 +21,7 @@ The plugin saves one Order before requesting a Session. This gives the browser, 
 | The customer repeats the selection accepted by the submitted token | Uses the same authorized attempt and Order. |
 | The connection drops during Session creation | Uses the saved request and key if the same attempt can safely retry. |
 | The customer returns from a bank while Embedded Checkout is still open | Lets the original browser resume the existing Session. |
+| The store changes Checkout mode during a protected retry or resume | Rejects the incompatible action without issuing a fresh token. Other forms can use the new mode. |
 | The customer submits a separately issued Cart or Direct form | Starts an independent purchase, even with identical items. |
 | A webhook completes an unchanged Cart before another form is submitted | Clears the matching Cart and rejects the stale submission before contacting Stripe. |
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
+use Closure;
 use DateTimeImmutable;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
@@ -13,8 +14,9 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutSessionException;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequestContext;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
-use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
+use ProgrammatorDev\StripeCheckout\Configuration\CheckoutSettings;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
+use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
@@ -37,13 +39,15 @@ use Throwable;
 /** Creates, resumes, and repairs one persisted idempotent Checkout Session attempt. */
 final class CheckoutSessionCreator
 {
+    /** @param Closure(): CheckoutPreparationFactory $checkoutPreparationFactory */
     public function __construct(
-        private readonly Configuration $configuration,
+        private readonly CheckoutSettings $checkoutSettings,
+        private readonly StripeConfiguration $stripeConfiguration,
         private readonly SessionRequestContextFactory $requestContextFactory,
         private readonly OrderPageStore $orderPageStore,
         private readonly BrowserAttemptStore $browserAttemptStore,
         private readonly CheckoutSessionGatewayInterface $sessionGateway,
-        private readonly CheckoutPreparationFactory $checkoutPreparationFactory,
+        private readonly Closure $checkoutPreparationFactory,
         private readonly string $stripeApiVersion,
         private readonly CheckoutSessionFactory $sessionFactory = new CheckoutSessionFactory(),
     ) {}
@@ -132,19 +136,20 @@ final class CheckoutSessionCreator
                 throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
             }
 
-            $order = $this->checkoutPreparationFactory->orderCreationContext(
+            $checkoutPreparationFactory = ($this->checkoutPreparationFactory)();
+            $order = $checkoutPreparationFactory->orderCreationContext(
                 uuid: $browserAttempt->token()->orderUuid(),
                 checkoutContext: $purchase->checkoutContext,
                 cartRevision: $purchase->binding->cartRevision(),
             );
             $requestContext = $this->requestContextFactory->create(
                 order: $order,
-                configuration: $this->configuration,
+                checkoutSettings: $this->checkoutSettings,
                 createdAt: $now,
                 destinations: $purchase->destinations,
                 initiatingUrl: $browserAttempt->initiatingUrl(),
             );
-            $sessionRequest = $this->checkoutPreparationFactory->sessionRequest(
+            $sessionRequest = $checkoutPreparationFactory->sessionRequest(
                 $requestContext,
                 $purchase->initiatingShippingSnapshot,
             );
@@ -157,7 +162,7 @@ final class CheckoutSessionCreator
                 token: $browserAttempt->token(),
                 guestReference: $browserAttempt->context()->guestReference(),
                 stripeApiVersion: $this->stripeApiVersion,
-                credentialMode: $this->configuration->stripe()->secretKeyMode(),
+                credentialMode: $this->stripeConfiguration->secretKeyMode(),
                 credentialFingerprint: $this->credentialFingerprint($order),
                 createdAt: $now,
             );
@@ -301,7 +306,7 @@ final class CheckoutSessionCreator
 
         $currency = $context instanceof CheckoutContext
             ? $context->currency()->getCurrencyCode()
-            : $this->configuration->settings()->currency();
+            : $this->checkoutSettings->currency;
 
         if ($persistedOrder->currency() !== $currency) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
@@ -316,7 +321,7 @@ final class CheckoutSessionCreator
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        if ($purchase->credentialMode !== $this->configuration->stripe()->secretKeyMode()) {
+        if ($purchase->credentialMode !== $this->stripeConfiguration->secretKeyMode()) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
@@ -666,7 +671,7 @@ final class CheckoutSessionCreator
 
     private function liveMode(): ?bool
     {
-        return match ($this->configuration->stripe()->secretKeyMode()) {
+        return match ($this->stripeConfiguration->secretKeyMode()) {
             CredentialMode::Live => true,
             CredentialMode::Test => false,
             CredentialMode::Unknown => null,
@@ -675,6 +680,6 @@ final class CheckoutSessionCreator
 
     private function credentialFingerprint(OrderCreationContext $order): string
     {
-        return $this->configuration->stripe()->secretKeyFingerprint($order->pageUuid());
+        return $this->stripeConfiguration->secretKeyFingerprint($order->pageUuid());
     }
 }

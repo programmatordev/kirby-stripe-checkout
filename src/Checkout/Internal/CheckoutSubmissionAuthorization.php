@@ -35,8 +35,8 @@ final readonly class CheckoutSubmissionAuthorization
         return $this->browserAttempt->conflictsWithDirectInput($this->checkoutSubmissionInput);
     }
 
-    public function cart(): ?CartSnapshot
+    public function cart(): CartSnapshot
     {
-        return $this->cartSnapshot;
+        return $this->cartSnapshot ?? throw new \LogicException('Cart Checkout requires a submitted Cart.');
     }
 }

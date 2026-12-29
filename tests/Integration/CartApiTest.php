@@ -23,6 +23,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
@@ -1015,7 +1016,7 @@ final class CartApiTest extends KirbyTestCase
                 'tax_behavior' => 'unspecified', 'tiers_mode' => null, 'transform_quantity' => null,
                 'product' => [
                     'id' => 'prod_fixture', 'object' => 'product', 'active' => true, 'name' => 'Stripe shirt',
-                    'description' => null, 'images' => [], 'tax_code' => null,
+                    'description' => "Stripe line one\nStripe line two", 'images' => [], 'tax_code' => null,
                 ],
             ], JSON_THROW_ON_ERROR), 200, []];
         });
@@ -1045,9 +1046,23 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame('175.00', (string) $cart->subtotal()?->getAmount());
         $this->assertSame(5, $stripe->requests);
 
+        $stripe->requests = 0;
+        $selection = new DirectSelection([
+            new ProductRequest(self::uuidString($page)),
+            new ProductRequest(self::uuidString($other)),
+        ]);
+        $resolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
+        $this->assertSame('70.00', (string) $resolver->directCheckoutContext($selection)->subtotal()->getAmount());
+        $this->assertSame(1, $stripe->requests);
+
+        $stripe->amount = 4000;
+        $this->assertSame('80.00', (string) $resolver->directCheckoutContext($selection)->subtotal()->getAmount());
+        $this->assertSame(2, $stripe->requests);
+
+        $stripe->amount = 3500;
         $other->update(['stripePrice' => 'price_other']);
         $this->assertSame('150.00', (string) $this->cart()->subtotal()?->getAmount());
-        $this->assertSame(7, $stripe->requests);
+        $this->assertSame(4, $stripe->requests);
 
         $submissionData = (new StripeCheckout($this->kirby))->checkout()->submissionData();
         $stripe->active = false;
@@ -1060,8 +1075,8 @@ final class CartApiTest extends KirbyTestCase
             directSelection: null,
         );
         $acceptedAt = new DateTimeImmutable();
-        $checkoutSubmissionResolver = (new RuntimeFactory($this->kirby))->checkoutSubmissionResolver();
-        $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($checkoutSubmissionInput, $acceptedAt);
+        $checkoutSubmissionResolver = (new RuntimeFactory($this->kirby))->checkoutSubmissionResolver($checkoutSubmissionInput);
+        $checkoutSubmissionAuthorization = $checkoutSubmissionResolver->authorize($acceptedAt);
 
         try {
             $checkoutSubmissionResolver->resolve($checkoutSubmissionAuthorization, $acceptedAt);

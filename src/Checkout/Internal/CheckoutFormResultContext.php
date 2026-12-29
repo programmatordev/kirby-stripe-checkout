@@ -15,7 +15,7 @@ final readonly class CheckoutFormResultContext
 
     private function __construct(
         private CheckoutSource $checkoutSource,
-        private UiMode $uiMode,
+        public UiMode $uiMode,
         private ?string $languageCode,
         private ?string $userUuid,
         private ?string $guestReference,
@@ -38,13 +38,12 @@ final readonly class CheckoutFormResultContext
         );
     }
 
-    public function matches(BrowserAttemptContext $context, string $initiatingUrl): bool
+    public function matchesForm(BrowserAttemptContext $context, string $initiatingUrl): bool
     {
         // Cart revision belongs to exact retry authorization, not error presentation.
         // A changed cart may receive a fresh action while still showing the preceding failure.
         return $this->checkoutSource === $context->checkoutSource()
             && $this->formId === $context->formId()
-            && $this->uiMode === $context->uiMode()
             && $this->languageCode === $context->languageCode()
             && $this->userUuid === $context->userUuid()
             && $this->guestReference === $context->guestReference()

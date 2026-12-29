@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
+use Closure;
 use DateTimeImmutable;
 use Kirby\Cms\App;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
+use ProgrammatorDev\StripeCheckout\Configuration\CheckoutSettings;
 use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
@@ -25,27 +26,32 @@ use Throwable;
  */
 final readonly class CheckoutSubmissionResolver
 {
+    /**
+     * @param Closure(): Configuration $checkoutConfiguration
+     * @param Closure(): CheckoutPreparationFactory $checkoutPreparationFactory
+     */
     public function __construct(
         private App $kirby,
-        private Configuration $configuration,
+        private CheckoutSettings $checkoutSettings,
+        private Closure $checkoutConfiguration,
+        private Closure $checkoutPreparationFactory,
         private SessionRequestContextFactory $requestContextFactory,
         private BrowserAttemptStore $browserAttemptStore,
         private OrderPageStore $orderPageStore,
         private CheckoutSessionCreator $checkoutSessionCreator,
-        private CartSubmissionFactory $cartSubmissionFactory,
-        private DirectSubmissionFactory $directSubmissionFactory,
+        private CheckoutSubmissionInput $checkoutSubmissionInput,
+        private CartSubmissionFactory|DirectSubmissionFactory $submissionFactory,
     ) {}
 
-    public function authorize(
-        CheckoutSubmissionInput $checkoutSubmissionInput,
-        DateTimeImmutable $checkedAt,
-    ): CheckoutSubmissionAuthorization {
-        $cartSnapshot = $checkoutSubmissionInput->checkoutSource() === CheckoutSource::Cart
-            ? $this->cartSubmissionFactory->submittedCart($checkoutSubmissionInput->cartRevision())
+    public function authorize(DateTimeImmutable $checkedAt): CheckoutSubmissionAuthorization
+    {
+        $checkoutSubmissionInput = $this->checkoutSubmissionInput;
+        $cartSnapshot = $this->submissionFactory instanceof CartSubmissionFactory
+            ? $this->submissionFactory->submittedCart($checkoutSubmissionInput->cartRevision())
             : null;
         $browserAttemptContext = BrowserAttemptContext::capture(
             checkoutSource: $checkoutSubmissionInput->checkoutSource(),
-            uiMode: $this->configuration->settings()->uiMode(),
+            uiMode: $this->checkoutSettings->uiMode,
             languageCode: $this->kirby->languageCode(),
             userUuid: $this->kirby->user()?->uuid()?->toString(),
             csrf: (string) $this->kirby->csrf(),
@@ -90,15 +96,18 @@ final readonly class CheckoutSubmissionResolver
         }
 
         // A changed Direct selection starts a new purchase.
-        // Check destinations before looking up the original Session or any Stripe Prices.
-        $destinations = $this->requestContextFactory->destinations($this->configuration, $browserAttempt->context()->languageCode());
-        $cartSnapshot = $checkoutSubmissionAuthorization->cart();
+        // Check the store before looking up the original Session or any Stripe Prices.
+        $configuration = ($this->checkoutConfiguration)();
+        $configuration->requireNewPurchase();
+        $destinations = $this->requestContextFactory->destinations($configuration, $browserAttempt->context()->languageCode());
+        $checkoutPreparationFactory = ($this->checkoutPreparationFactory)();
 
-        if ($cartSnapshot !== null) {
-            return $this->cartSubmissionFactory->create(
+        if ($this->submissionFactory instanceof CartSubmissionFactory) {
+            return $this->submissionFactory->create(
+                checkoutPreparationFactory: $checkoutPreparationFactory,
                 checkoutSubmissionInput: $checkoutSubmissionInput,
                 browserAttemptContext: $browserAttempt->context(),
-                cartSnapshot: $cartSnapshot,
+                cartSnapshot: $checkoutSubmissionAuthorization->cart(),
                 destinations: $destinations,
                 acceptedAt: $acceptedAt,
             );
@@ -108,7 +117,8 @@ final readonly class CheckoutSubmissionResolver
             $this->assertDirectSelectionCanChange($originalPurchase, $browserAttempt);
         }
 
-        return $this->directSubmissionFactory->create(
+        return $this->submissionFactory->create(
+            checkoutPreparationFactory: $checkoutPreparationFactory,
             checkoutSubmissionInput: $checkoutSubmissionInput,
             browserAttempt: $browserAttempt,
             destinations: $destinations,

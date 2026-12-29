@@ -12,8 +12,8 @@ use Kirby\Cms\Language;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequestContext;
+use ProgrammatorDev\StripeCheckout\Configuration\CheckoutSettings;
 use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
-use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 
@@ -98,27 +98,16 @@ final class SessionRequestContextFactory
 
     public function create(
         OrderCreationContext $order,
-        Configuration $configuration,
+        CheckoutSettings $checkoutSettings,
         DateTimeImmutable $createdAt,
         CheckoutDestinations $destinations,
         ?string $initiatingUrl = null,
     ): SessionRequestContext {
-        $settings = $configuration->settings();
-
-        if ($order->uiMode() !== $settings->uiMode()) {
+        if ($order->uiMode() !== $checkoutSettings->uiMode) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        $currency = $settings->currency();
-
-        if ($currency === null) {
-            throw new ConfigurationException(
-                ConfigurationErrorCode::REQUIRED_MISSING,
-                'settings.currency',
-            );
-        }
-
-        if ($order->currency() !== $currency) {
+        if ($order->currency() !== $checkoutSettings->requireCurrency()) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 

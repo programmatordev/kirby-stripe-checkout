@@ -1598,7 +1598,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         // Exact payload mappings are tested separately in SessionRequestBuilderTest.
         $context = (new SessionRequestContextFactory($this->kirby))->create(
             order: $this->order($checkoutContext, $uuid),
-            configuration: $configuration,
+            checkoutSettings: $configuration->settings()->checkoutSettings(),
             createdAt: $now,
             destinations: CheckoutSubmissionFactory::destinations($checkoutContext->uiMode()),
             initiatingUrl: 'https://kirby-stripe-checkout.test/product',
@@ -1702,12 +1702,13 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         );
 
         return new CheckoutSessionCreator(
-            configuration: $configuration,
+            checkoutSettings: $configuration->settings()->checkoutSettings(),
+            stripeConfiguration: $configuration->stripe(),
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             orderPageStore: new OrderPageStore($this->kirby),
             browserAttemptStore: new BrowserAttemptStore($this->kirby->session()),
             sessionGateway: $gateway,
-            checkoutPreparationFactory: $checkoutPreparationFactory,
+            checkoutPreparationFactory: static fn(): CheckoutPreparationFactory => $checkoutPreparationFactory,
             stripeApiVersion: $stripeApiVersion,
         );
     }
