@@ -27,21 +27,27 @@
 - For architecture audits, map complete workflows and shared decisions first. Reconcile cross-domain findings before proposing individual fixes. Present one target covering public contracts, owners, success and failure paths, and what to keep, simplify, remove or redesign. Map fixes to it in dependency order, including behavior changes and combined verification. Obtain agreement on the target and approval for changes before editing.
 - Reopen a decision only for changed requirements, new evidence or an overlooked consequence. Explain what changed and why. A request for clarification alone leaves the decision intact.
 
-## Review passes
+## Review scope
 
-A usual review covers uncommitted changes and affected callers unless narrowed. An audit covers the agreed workflow or batch, including committed code. Apply stages 3–5 in proportion to the scope. For architecture changes, follow all five stages once per approved step. Run stages 3–5 automatically and read-only before reporting readiness.
+A usual review covers uncommitted changes and affected callers unless narrowed. An audit covers the agreed workflow or batch, including committed code. Report findings and wait for approval before fixes. During reviews add comments only on request. Read-only reviews make no edits.
+
+## Suggested review process
+
+Contributors can use their own process or adapt these stages to the change. The full sequence can help with architecture changes. For an existing implementation, consider starting at stage 3.
 
 1. **Architecture review.** Apply the [pre-implementation checks](#before-implementation). Agree on owners, dependencies, stopping points and acceptance cases.
 2. **Implementation.** Reproduce defects first. Implement the approved design, cover expected outcomes and side effects, and update affected guidance.
 3. **Architecture verification.** Trace actual calls and construction across affected domains. Distinguish removed dependencies from deferred or relocated ones. Check failed prerequisites individually. Compare outcomes and side effects across PHP, HTTP, persistence and storefronts. Explain intentional differences.
 4. **Contrarian review.** Start from the agreed contract. Make the strongest case for a simpler design, including a different call sequence or owner. Apply the [complexity check](#complexity-check) to inherited and new logic together. Recommend simplifications that preserve the required guarantees. If retaining complexity, show the supported case that needs it.
-5. **Code review.** Check correctness, ownership, dependency direction, naming and validation boundaries. Compare tests, comments, examples, documentation and any active plan with the agreed behavior. Run relevant checks and flag missing coverage or tests tied to implementation details.
+5. **Architecture reconciliation.** Identify where the two assessments agree and disagree. Check both against the same supported scenarios and evidence, including guarantees or constraints either may have overlooked. Prefer the simpler design when guarantees match. Cite the evidence for retaining complexity and flag unresolved decisions for approval.
+6. **Code review.** Check correctness, ownership, dependency direction, naming and validation boundaries. Compare tests, comments, examples, documentation and any active plan with the agreed behavior. Run relevant checks and flag missing coverage or tests tied to implementation details.
 
-For substantial architecture changes, use an independent read-only reviewer for stage 4. Give them only the contract, relevant code, callers, tests and scoped diff until they record their alternative and tradeoffs. If unavailable, perform the challenge explicitly and disclose that limitation.
+For substantial architecture changes, consider using independent read-only reviewers for stages 4 and 5.
 
-Report once, in priority order. Compare the strongest alternative against the same guarantees. Distinguish observations, code inspection and assumptions. For each finding cite affected callers, code references, triggering case, expected and actual behavior, impact, public contract changes, recommendation and combined verification. Separate defects, optional improvements and unresolved dependencies or decisions. State verification limits even when there are no findings.
+- For an independent contrarian review, share only the contract, relevant code, callers, tests and scoped diff until the reviewer records their alternative and tradeoffs.
+- For independent reconciliation, choose a third reviewer who authored neither assessment. Share the same materials and both assessments without indicating a preferred outcome.
 
-Wait for approval before fixes. Recheck only affected decisions and scenarios unless new evidence changes scope. During reviews add comments only on request. Read-only reviews make no edits.
+Consider one report in priority order. Compare the strongest alternative against the same guarantees. Distinguish observations, code inspection and assumptions. For each finding cite affected callers, code references, triggering case, expected and actual behavior, impact, public contract changes, recommendation and combined verification. Separate defects, optional improvements and unresolved dependencies or decisions. State verification limits even when there are no findings. After fixes, recheck only affected decisions and scenarios unless new evidence changes scope.
 
 ## Kirby conventions
 
