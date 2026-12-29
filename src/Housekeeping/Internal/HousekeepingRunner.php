@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Housekeeping\Internal;
 
+use Closure;
 use DateTimeImmutable;
 use Kirby\Cms\App;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutSessionException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionReconciler;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingErrorCode;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingRunOutcome;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingRunStatus;
@@ -21,13 +23,14 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 /** @internal Runs one non-overlapping housekeeping batch and persists its continuation. */
 final readonly class HousekeepingRunner
 {
+    /** @param Closure(): CheckoutSessionReconciler $checkoutSessionReconcilerFactory */
     public function __construct(
         private App $kirby,
         private OrderPageStore $orders,
         private OrderReferenceSelector $orderReferenceSelector,
         private HousekeepingStateStore $stateStore,
         private ?RetentionPolicy $retentionPolicy,
-        private CheckoutSessionReconciler $checkoutSessionReconciler,
+        private Closure $checkoutSessionReconcilerFactory,
         private int $batchSize,
     ) {}
 
@@ -84,7 +87,7 @@ final readonly class HousekeepingRunner
                 if ($error->errorCode() !== PersistenceErrorCode::ORDER_UNAVAILABLE) {
                     $orderFailed = true;
                 }
-            } catch (CheckoutSessionException|OrderDataException|OrderQueryException) {
+            } catch (CheckoutSessionException|ConfigurationException|OrderDataException|OrderQueryException) {
                 $orderFailed = true;
             }
 
@@ -155,8 +158,10 @@ final readonly class HousekeepingRunner
             return false;
         }
 
-        // Refresh the Order without acknowledging a webhook or recording a new delivery attempt.
-        $reconciliationResult = $this->checkoutSessionReconciler->reconcileResult($pageUuid, $sessionId);
+        // Local pruning and confirmed deletions can run without Stripe credentials.
+        // Only a known Session needs a read, without acknowledging an event or refreshing financial collections.
+        $checkoutSessionReconciler = ($this->checkoutSessionReconcilerFactory)();
+        $reconciliationResult = $checkoutSessionReconciler->reconcileResult($pageUuid, $sessionId);
 
         return $reconciliationResult->checkoutStatusChanged();
     }

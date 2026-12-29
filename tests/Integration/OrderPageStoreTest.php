@@ -570,6 +570,7 @@ final class OrderPageStoreTest extends KirbyTestCase
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
+            options: ['programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_dashboard'],
             users: [[
                 'id' => 'panel-admin',
                 'email' => 'panel-admin@example.com',

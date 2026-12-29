@@ -23,7 +23,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ReconciliationOutcome;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
-use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderHookDispatcher;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
@@ -570,12 +569,29 @@ final class WebhookRoutesTest extends KirbyTestCase
         (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcile($this->order->pageUuid(), 'cs_webhook');
         $before = $this->data();
         $this->provider->requests = [];
-        $stripe = new StripeConfiguration(secretKey: 'sk_live_fixture', publishableKey: null, webhookSecret: null);
-        $result = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler($stripe)->syncOrder($this->order->pageUuid());
+        $kirby = $this->kirby->clone(['options' => ['programmatordev.stripe-checkout.stripe.secretKey' => 'sk_live_fixture']]);
+        $result = (new RuntimeFactory($kirby))->checkoutSessionReconciler()->syncOrder($this->order->pageUuid());
         $this->assertSame(CheckoutErrorCode::SESSION_INCOMPATIBLE, $result->errorCode());
         $this->assertFalse($result->isRetryable());
         $this->assertSame([], $this->provider->requests);
         $this->assertSame($before, $this->data());
+    }
+
+    public function testManualSyncNeedsOnlyTheServerKeyAndLeavesWebhookHistoryAlone(): void
+    {
+        $this->assertResponse($this->send($this->event()), 204);
+        $events = $this->entries('events');
+        $this->setRefunds([$this->refund()]);
+        $kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.stripe.webhookSecret' => ' ',
+            'programmatordev.stripe-checkout.stripe.publishableKey' => false,
+            'programmatordev.stripe-checkout.housekeeping.batchSize' => 0,
+        ]]);
+        $checkoutSessionReconciler = (new RuntimeFactory($kirby))->checkoutSessionReconciler();
+
+        $this->assertSame(ReconciliationOutcome::Updated, $checkoutSessionReconciler->syncOrder($this->order->pageUuid())->outcome());
+        $this->assertSame('partial', $this->data()['refundStatus']);
+        $this->assertSame($events, $this->entries('events'));
     }
 
     public function testCheckoutAndActionReconciliationPreserveOpaquePaymentIdentities(): void
@@ -704,19 +720,52 @@ final class WebhookRoutesTest extends KirbyTestCase
 
     public function testRedeliveryAfterALostSuccessfulResponseDoesNotRepeatEffects(): void
     {
+        $this->kirby->extend(['options' => [
+            'programmatordev.stripe-checkout.stripe.publishableKey' => ' ',
+            'programmatordev.stripe-checkout.housekeeping.batchSize' => 0,
+        ]]);
         $event = OrderData::map(json_decode($this->event(), true, flags: JSON_THROW_ON_ERROR));
         $event['id'] = 'checkout.event-reference';
         $body = json_encode($event, JSON_THROW_ON_ERROR);
         // Discard the acknowledgement as if the connection failed after the canonical commit.
-        $this->send($body);
+        $this->assertResponse($this->send($body), 204);
         $committed = $this->data();
         $delivered = $this->delivered;
         $this->assertSame('paid', $committed['paymentStatus']);
+        $this->assertCount(2, $delivered);
         $this->assertResponse($this->send($body, signature: WebhookSignature::generateSignatureHeader($body, self::SECRET, time() + 1)), 204);
         $this->assertSame($committed, $this->data());
         $this->assertSame($delivered, $this->delivered);
         $this->assertCount(2, $this->provider->requests);
         $this->assertCount(1, $this->orders->orders());
+    }
+
+    public function testInvalidDeliveryRetentionKeepsThePaymentAndItsHooksTogetherUntilRedelivery(): void
+    {
+        $this->kirby->extend(['options' => [
+            'programmatordev.stripe-checkout.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 0,
+        ]]);
+        $body = $this->event();
+        $deliveries = $this->entries('lifecycleDeliveries');
+
+        $logs = $this->captureWebhookErrors(function () use ($body): void {
+            $this->assertResponse($this->send($body), 500);
+        });
+
+        $this->assertStringContainsString('configuration.value_invalid', $logs);
+        $this->assertStringNotContainsString('webhook.correlation_invalid', $logs);
+        $this->assertSame('pending', $this->entries('events')[0]['status']);
+        $this->assertSame('unpaid', $this->data()['paymentStatus']);
+        $this->assertSame($deliveries, $this->entries('lifecycleDeliveries'));
+        $this->assertSame([], $this->delivered);
+
+        $this->kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 30,
+        ]]);
+        $this->assertResponse($this->send($body), 204);
+        $this->assertSame('paid', $this->data()['paymentStatus']);
+        $this->assertSame('processed', $this->entries('events')[0]['status']);
+        $this->assertCount(3, $this->entries('lifecycleDeliveries'));
     }
 
     public function testObserverFailureRemainsAcknowledgedOnRedelivery(): void
@@ -1009,6 +1058,11 @@ final class WebhookRoutesTest extends KirbyTestCase
     public function testOutOfOrderEventsUseCurrentProviderFactsWithoutRepeatingTheTransition(): void
     {
         $this->assertResponse($this->send($this->event('checkout.session.async_payment_succeeded')), 204);
+        // A later event can be acknowledged without scheduling a new delivery.
+        $this->kirby->extend(['options' => [
+            'programmatordev.stripe-checkout.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 0,
+        ]]);
+        $deliveries = $this->entries('lifecycleDeliveries');
         /** @var array{id: string, created: int} $body */
         $body = json_decode($this->event(), true, flags: JSON_THROW_ON_ERROR);
         $body['id'] = 'evt_older';
@@ -1017,6 +1071,7 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertResponse($this->send(json_encode($body, JSON_THROW_ON_ERROR)), 204);
         $this->assertSame('paid', $this->data()['paymentStatus']);
         $this->assertSame($delivered, $this->delivered);
+        $this->assertSame($deliveries, $this->entries('lifecycleDeliveries'));
         $this->assertCount(2, $this->entries('events'));
     }
 
@@ -1066,21 +1121,13 @@ final class WebhookRoutesTest extends KirbyTestCase
 
     public function testRejectedAndFailedDeliveriesDoNotExposePrivateEvidence(): void
     {
-        $errorLog = ini_get('error_log');
-        $path = $this->environment->workspace()->root() . '/webhook-errors.log';
-        ini_set('error_log', $path);
-
-        try {
+        $logs = $this->captureWebhookErrors(function (): void {
             $this->assertResponse($this->send($this->event(), 't=1,v1=PRIVATE_SIGNATURE_CANARY'), 400);
             $this->assertResponse($this->send($this->event(pageUuid: 'page://missing')), 500);
             $this->provider->httpStatus = 400;
             $this->assertResponse($this->send($this->event()), 500);
-        } finally {
-            ini_set('error_log', $errorLog === false ? '' : $errorLog);
-        }
+        });
 
-        $logs = F::read($path);
-        $this->assertIsString($logs);
         $this->assertStringContainsString('webhook.signature_invalid', $logs);
         $this->assertStringContainsString('webhook.correlation_invalid', $logs);
         $this->assertStringNotContainsString('PRIVATE', $logs);
@@ -2355,6 +2402,25 @@ final class WebhookRoutesTest extends KirbyTestCase
         $entries = $this->data()[$field] ?? [];
 
         return $entries;
+    }
+
+    /** @param Closure(): void $deliver */
+    private function captureWebhookErrors(Closure $deliver): string
+    {
+        $errorLog = ini_get('error_log');
+        $path = $this->environment->workspace()->root() . '/webhook-errors.log';
+        ini_set('error_log', $path);
+
+        try {
+            $deliver();
+        } finally {
+            ini_set('error_log', $errorLog === false ? '' : $errorLog);
+        }
+
+        $logs = F::read($path);
+        $this->assertIsString($logs);
+
+        return $logs;
     }
 
     private function event(string $type = 'checkout.session.completed', string $owner = PluginMetadata::NAME, ?string $pageUuid = null): string

@@ -35,7 +35,6 @@ final class HousekeepingCommandTest extends KirbyTestCase
 
     public function testReportsSuccessfulEmptyRunAsJson(): void
     {
-        $this->withSecretKey();
         [$cli, $output] = $this->cli();
 
         $exitCode = HousekeepingCommand::execute($cli);
@@ -48,24 +47,28 @@ final class HousekeepingCommandTest extends KirbyTestCase
         $this->assertSame(0, $result['processedOrders']);
     }
 
-    public function testReportsConfigurationFailureWithoutPrivateDetails(): void
+    public function testInvalidBatchSizeStopsTheRunBeforeDeletion(): void
     {
+        $order = $this->createIncompleteOrder();
+        $this->kirby = $this->kirby->clone([
+            'options' => ['programmatordev.stripe-checkout.housekeeping.batchSize' => 0],
+        ]);
         [$cli, $output] = $this->cli();
 
         $exitCode = HousekeepingCommand::execute($cli);
         $result = json_decode($output->get(), true, flags: JSON_THROW_ON_ERROR);
 
         $this->assertIsArray($result);
+        $this->assertTrue($order->exists());
         $this->assertSame(4, $exitCode);
         $this->assertSame([
             'status' => 'failed',
-            'errorCode' => 'configuration.credential_missing',
+            'errorCode' => 'configuration.value_invalid',
         ], $result);
     }
 
     public function testReportsInvalidLocalStateAsRunFailure(): void
     {
-        $this->withSecretKey();
         $stateStore = new HousekeepingStateStore($this->kirby);
         $stateStore->write(new HousekeepingState());
         $statePath = $this->kirby->root('site') . '/storage/stripe-checkout/housekeeping.json';
@@ -85,7 +88,6 @@ final class HousekeepingCommandTest extends KirbyTestCase
 
     public function testReportsLockContentionWithItsOwnExitCode(): void
     {
-        $this->withSecretKey();
         [$cli, $output] = $this->cli();
 
         $exitCode = HousekeepingRunLock::run(
@@ -104,7 +106,6 @@ final class HousekeepingCommandTest extends KirbyTestCase
 
     public function testDeletionRequiresAReadableSettingsPageEvenWhenDefaultsWouldApply(): void
     {
-        $this->withSecretKey();
         $order = $this->createIncompleteOrder();
         $settingsPage = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $this->assertTrue(Dir::remove($settingsPage->root()));
@@ -121,7 +122,6 @@ final class HousekeepingCommandTest extends KirbyTestCase
 
     public function testInvalidCleanupTogglePreventsDeletion(): void
     {
-        $this->withSecretKey();
         $order = $this->createIncompleteOrder();
         $this->kirby = $this->kirby->clone([
             'options' => ['programmatordev.stripe-checkout.settings.cleanupIncompleteOrders' => 'false'],
@@ -132,14 +132,14 @@ final class HousekeepingCommandTest extends KirbyTestCase
         $result = json_decode($output->get(), true, flags: JSON_THROW_ON_ERROR);
 
         $this->assertTrue($order->exists());
-        $this->assertSame(4, $exitCode);
+        $this->assertSame(2, $exitCode);
         $this->assertIsArray($result);
-        $this->assertSame('configuration.type_invalid', $result['errorCode']);
+        $this->assertSame('housekeeping.settings_unavailable', $result['errorCode']);
+        $this->assertSame(0, $result['failedOrders']);
     }
 
-    public function testReadableSettingsPageAllowsDeletionWithDefaults(): void
+    public function testReadableSettingsPageAllowsLocalDeletionWithDefaultsWithoutStripeAccess(): void
     {
-        $this->withSecretKey();
         $order = $this->createIncompleteOrder();
         [$cli, $output] = $this->cli();
 
@@ -154,7 +154,6 @@ final class HousekeepingCommandTest extends KirbyTestCase
 
     public function testReportsPartialRunWithItsOwnExitCode(): void
     {
-        $this->withSecretKey();
         $order = $this->createIncompleteOrder();
         $order->version('latest')->update(['subtotal' => 'invalid'], 'default');
         [$cli, $output] = $this->cli();
@@ -189,19 +188,6 @@ final class HousekeepingCommandTest extends KirbyTestCase
             checkoutAttempt: CheckoutAttemptFactory::create(order: $context, createdAt: $createdAt),
             createdAt: $createdAt,
         );
-    }
-
-    private function withSecretKey(): void
-    {
-        $this->kirby = $this->kirby->clone([
-            'options' => [
-                'programmatordev.stripe-checkout' => [
-                    'stripe' => [
-                        'secretKey' => 'sk_test_housekeeping',
-                    ],
-                ],
-            ],
-        ]);
     }
 
     /** @return array{CLI, Buffer} */

@@ -15,6 +15,10 @@ final class AffectedOperation
 
     public const HOUSEKEEPING = 'housekeeping';
 
+    public const HOUSEKEEPING_RECOVERY = 'housekeeping_recovery';
+
+    public const HOUSEKEEPING_DELETION = 'housekeeping_deletion';
+
     public const ORDER_SYNC = 'order_sync';
 
     public const PANEL = 'panel';
@@ -23,11 +27,16 @@ final class AffectedOperation
 
     public const WEBHOOK = 'webhook';
 
+    public const RETENTION_POLICY_OPERATIONS = [
+        self::HOUSEKEEPING_RECOVERY,
+        self::HOUSEKEEPING_DELETION,
+    ];
+
     public const STRIPE_SERVER_OPERATIONS = [
         self::CHECKOUT,
         self::WEBHOOK,
         self::ORDER_SYNC,
-        self::HOUSEKEEPING,
+        self::HOUSEKEEPING_RECOVERY,
         self::REMOTE_DIAGNOSTICS,
     ];
 }

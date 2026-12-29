@@ -2,7 +2,9 @@
 
 Use this guide when changing how the plugin works with Stripe. It distinguishes Stripe's requirements and recommendations from choices the plugin makes for Kirby stores. For setup, start with [Checkout](../docs/checkout.md) and [Stripe webhooks](../docs/webhooks.md).
 
-## Browser credentials
+## Stripe credentials
+
+The [Stripe PHP SDK rejects whitespace in a server key](https://github.com/stripe/stripe-php/blob/v23.1.0/lib/BaseStripeClient.php#L506-L510) when constructing the client. The plugin checks this when resolving the key so Diagnostics and Panel actions can report the same error before a client is needed. Housekeeping can then continue local cleanup if a Session lookup fails.
 
 [Stripe reserves secret and restricted keys for server-side use](https://docs.stripe.com/keys). Embedded Checkout passes a key to Stripe.js, so the plugin accepts only a recognized test or live publishable key and rejects a known mode mismatch before issuing an attempt. It rejects whitespace within the value to prevent a second credential pasted alongside the key from reaching the browser. Diagnostics reports the problem without displaying the key. Hosted Checkout never sends a key to the browser.
 
@@ -60,7 +62,9 @@ A missing ID does not prove that Stripe rejected the request. Preserve Orders wi
 
 Stripe [requires the original request body for signature verification](https://docs.stripe.com/webhooks/signature). Deliveries can [arrive out of order](https://docs.stripe.com/webhooks#event-ordering) or [repeat](https://docs.stripe.com/webhooks#handle-duplicate-events).
 
-The plugin verifies the signature with the Stripe SDK, correlates supported events with an existing Order and retrieves current Stripe data. It records processed Event IDs and checks for actual state changes before dispatching lifecycle hooks. This prevents a late event from undoing a newer payment result and a repeated delivery from triggering the same work again.
+The plugin verifies the signature with the endpoint signing secret and the Stripe SDK. It uses [server credentials for API reads](https://docs.stripe.com/api/authentication). Manual sync and housekeeping recovery read Stripe directly, so they need no signing secret. All three workflows work independently of the browser key.
+
+The plugin correlates supported events with an existing Order and retrieves current Stripe data. It records processed Event IDs and checks for actual state changes before dispatching lifecycle hooks. This prevents a late event from undoing a newer payment result and a repeated delivery from triggering the same work again.
 
 Stripe [requires a prompt successful response](https://docs.stripe.com/webhooks#quickly-return-a-2xx-response) before work that could time out. The plugin reconciles synchronously. For a new event that changes an Order, it saves the change before acknowledging delivery because there is no durable background queue to finish the work later. This adds latency and can lead to redelivery if the request times out.
 

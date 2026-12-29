@@ -4,7 +4,7 @@ This guide covers the configuration behavior available in the current package. P
 
 ## Stripe credentials
 
-Protected Checkout operations need a server key, and the [signed webhook endpoint](webhooks.md) also needs its signing secret. Configure them with the nested plugin option in `site/config/config.php`:
+Protected Checkout operations need a server key without spaces or line breaks. The [signed webhook endpoint](webhooks.md) also needs its signing secret. Configure both in `site/config/config.php`.
 
 ```php
 <?php
@@ -299,11 +299,11 @@ Housekeeping work limits and lifecycle payload retention are separate, PHP-only 
 ],
 ```
 
-`batchSize` is an integer from 1 to 100. `lifecycleDeliveryPayloadRetentionDays` is a positive integer, defaulting to 30. These values are shown read-only in Diagnostics, not exposed as merchant Settings or editable Page fields. They do not start a scheduler; housekeeping invocation remains external to plugin configuration.
+`batchSize` accepts integers from 1 to 100 and defaults to 25. An invalid size prevents a housekeeping run from starting. Order creation, webhooks and manual sync work independently of the batch size.
 
-Developers can retain payloads longer by setting `lifecycleDeliveryPayloadRetentionDays` to a larger value, such as `90`. The configured period applies to every new delivery regardless of whether its hook succeeds or fails; existing deliveries keep their original deadlines.
+`lifecycleDeliveryPayloadRetentionDays` accepts positive integers and defaults to 30. Set it to `90` to keep new delivery payloads for 90 days. The plugin saves the deadline with each new delivery. If this option is invalid, an Order change that needs a new delivery cannot be saved. Correct the option and retry the operation.
 
-Every saved lifecycle delivery receives a fixed deadline when it is created locally, regardless of hook type. Pending and failed deliveries cannot be retried at or after that deadline, even before physical cleanup runs. Retries do not extend the deadline, and changing the PHP option affects new deliveries only. The one-shot order-deletion notification remains non-retryable.
+Existing deadlines stay fixed through configuration changes and retries. Pending and failed deliveries cannot be retried at or after their deadline, even before physical cleanup runs. The one-shot order-deletion notification remains non-retryable.
 
 The option limits retention of the full lifecycle snapshot, not the delivery record or the order. When invoked, cleanup preserves every saved payload until its original retention deadline, defaulting to 30 days from local delivery creation, and removes expired payloads regardless of pending, delivered or failed status. Successful delivery does not shorten retention or make the hook retryable. Order-deletion switches do not disable lifecycle payload pruning, including on paid orders. Sanitized delivery metadata remains for diagnostics and deduplication; a delivery without its payload cannot be retried.
 
@@ -317,7 +317,9 @@ php /path/to/kirby/vendor/bin/kirby stripe-checkout:housekeeping
 
 The command prints a JSON outcome with selected and processed Order counts, pruned lifecycle deliveries, deleted Orders, recovered Orders, failed Orders and a stable error code when applicable. One invocation processes its full selected batch of at most `batchSize` Orders. It saves continuation after each processed Order, so a later invocation resumes safely. Stripe recovery uses the same request and retry behavior as the plugin's other Stripe operations.
 
-If the Settings Page is missing, housekeeping can still prune expired lifecycle payloads. It skips Order recovery and automatic deletion, even when retention settings are supplied in PHP. The run reports `partial_failure` with `housekeeping.settings_unavailable`, so `failedOrders` can be zero. Restore the Settings Page and run housekeeping again. A readable Page with no retention overrides uses the normal defaults.
+Housekeeping prunes expired payloads by their saved deadlines. Only Orders that need a Session lookup require Stripe access. If the server key is unavailable or Stripe cannot confirm a Session, housekeeping keeps that Order, counts one failure and continues with the remaining Orders. A run that needs no Stripe reads can succeed without a key.
+
+If the Settings Page is missing, unreadable or has invalid effective settings, housekeeping still prunes expired payloads. It skips recovery and automatic deletion, even when PHP supplies retention settings. The run reports `partial_failure` with `housekeeping.settings_unavailable`. This affects the run as a whole, so `failedOrders` can be zero. Restore the Page or correct the settings and run housekeeping again. A readable Page with no retention overrides uses the normal defaults.
 
 Configure an external scheduler to invoke the command. A daily run is a reasonable default for a small store:
 
@@ -333,7 +335,7 @@ Run it more frequently when the store regularly creates more Orders than `batchS
 | `1` | The pass or its local state failed. |
 | `2` | The pass completed with failed Orders or an unavailable retention policy. |
 | `3` | Another housekeeping invocation already holds the lock. |
-| `4` | Effective plugin configuration is invalid or incomplete. |
+| `4` | The configured batch size could not be resolved. No Orders were processed. |
 
 Cron owns cadence. Without a cron entry or direct invocation, housekeeping does not run. The plugin does not add a request hook, worker, queue or internal scheduler, and it cannot detect whether the host configured cron.
 

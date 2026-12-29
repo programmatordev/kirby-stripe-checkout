@@ -330,15 +330,24 @@ final class StripeCheckoutArea
 
         // This validated Order value controls presentation only.
         // The operational request reloads the Order and rechecks eligibility on submit.
-        $disabled = $stripeCheckoutSessionId === null;
+        $unavailableReason = self::syncUnavailableReason($kirby, $stripeCheckoutSessionId !== null);
 
         return new ViewButton(
-            dialog: $disabled ? null : 'stripe-checkout/orders/' . rawurlencode($orderId) . '/sync',
-            disabled: $disabled,
+            dialog: $unavailableReason === null ? 'stripe-checkout/orders/' . rawurlencode($orderId) . '/sync' : null,
+            disabled: $unavailableReason !== null,
             icon: 'refresh',
             text: 'programmatordev.stripe-checkout.orders.actions.sync',
-            title: $disabled ? 'programmatordev.stripe-checkout.orders.actions.syncUnavailable' : null,
+            title: $unavailableReason === null ? null : Catalogue::PREFIX . $unavailableReason,
         );
+    }
+
+    private static function syncUnavailableReason(App $kirby, bool $hasStripeCheckoutSession): ?string
+    {
+        return match (true) {
+            $hasStripeCheckoutSession === false => 'orders.actions.syncUnavailable',
+            (new RuntimeFactory($kirby))->hasStripeServerKey() === false => 'orders.actions.syncServerUnavailable',
+            default => null,
+        };
     }
 
     private static function retryLifecycleDeliveryButton(App $kirby, ?string $orderId, bool $hasRetryableLifecycleDelivery): ?ViewButton
@@ -414,7 +423,7 @@ final class StripeCheckoutArea
         PluginPermissions::require($kirby, 'diagnostics.read');
         PluginPermissions::require($kirby, 'housekeeping.run');
 
-        if ((new RuntimeFactory($kirby))->hasStripeServerKey() === false) {
+        if ((new RuntimeFactory($kirby))->hasValidHousekeepingBatchSize() === false) {
             throw new KirbyException(
                 message: self::translate('housekeeping.actions.runUnavailable'),
                 httpCode: self::HTTP_CONFLICT,
@@ -471,9 +480,11 @@ final class StripeCheckoutArea
         PluginPermissions::require($kirby, 'orders.read');
         PluginPermissions::require($kirby, 'orders.reconcile');
 
-        if (self::hasStripeCheckoutSession($kirby, $orderId) === false) {
+        $unavailableReason = self::syncUnavailableReason($kirby, self::hasStripeCheckoutSession($kirby, $orderId));
+
+        if ($unavailableReason !== null) {
             throw new KirbyException(
-                message: self::translate('orders.actions.syncUnavailable'),
+                message: self::translate($unavailableReason),
                 httpCode: self::HTTP_CONFLICT,
             );
         }

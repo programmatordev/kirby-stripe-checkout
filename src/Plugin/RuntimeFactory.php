@@ -99,7 +99,7 @@ final class RuntimeFactory
 
     private ?Settings $settings = null;
 
-    private ?StripeConfiguration $stripeConfiguration = null;
+    private ?StripeConfiguration $stripeServerConfiguration = null;
 
     private ?Configuration $checkoutConfiguration = null;
 
@@ -108,6 +108,8 @@ final class RuntimeFactory
     private ?CheckoutPreparationFactory $checkoutPreparationFactory = null;
 
     private ?CheckoutSessionCreator $checkoutSessionCreator = null;
+
+    private ?CheckoutSessionReconciler $checkoutSessionReconciler = null;
 
     private ?StripeClient $stripeClient = null;
 
@@ -125,9 +127,11 @@ final class RuntimeFactory
         );
     }
 
-    public function stripeConfiguration(): StripeConfiguration
+    public function stripeServerConfiguration(): StripeConfiguration
     {
-        return $this->stripeConfiguration ??= $this->configurationResolver->stripe($this->kirby->options());
+        return $this->stripeServerConfiguration ??= new StripeConfiguration(
+            secretKey: $this->configurationResolver->stripeSecretKey($this->kirby->options()),
+        );
     }
 
     /** @return array<string, string> */
@@ -240,7 +244,10 @@ final class RuntimeFactory
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'content.uuid');
         }
 
-        return $this->checkoutConfiguration ??= new Configuration(settings: $this->settings(), stripe: $this->stripeConfiguration());
+        return $this->checkoutConfiguration ??= new Configuration(
+            settings: $this->settings(),
+            stripe: $this->configurationResolver->stripe($this->kirby->options()),
+        );
     }
 
     public function cart(): ?Cart
@@ -354,7 +361,7 @@ final class RuntimeFactory
     public function stripePriceCatalogue(): PriceCatalogue
     {
         $provider = $this->configuredStripePriceProvider();
-        $stripe = $this->stripeConfiguration();
+        $stripe = $this->stripeServerConfiguration();
 
         // Partition by credentials and currency so key rotation cannot reuse another account's or mode's last-good catalogue.
         return new PriceCatalogue(
@@ -381,7 +388,7 @@ final class RuntimeFactory
 
     public function taxCodeCatalogue(): TaxCodeCatalogue
     {
-        $stripe = $this->stripeConfiguration();
+        $stripe = $this->stripeServerConfiguration();
 
         return new TaxCodeCatalogue(
             cache: $this->kirby->cache('programmatordev.stripe-checkout.taxCodes'),
@@ -457,59 +464,63 @@ final class RuntimeFactory
     }
 
     /** Reconciliation uses the saved Order and can run when current storefront settings are invalid. */
-    public function checkoutSessionReconciler(?StripeConfiguration $stripe = null): CheckoutSessionReconciler
+    public function checkoutSessionReconciler(): CheckoutSessionReconciler
     {
-        // The signed HTTP edge has already resolved these credentials for verification.
-        // Reuse that immutable value within the operation instead of validating configuration twice.
-        $stripe ??= $this->stripeConfiguration();
-
-        $client = (new StripeApiClientFactory())->create($stripe, App::plugin(PluginMetadata::NAME)?->version());
-
-        return new CheckoutSessionReconciler(
-            orders: new OrderPageStore($this->kirby),
-            retriever: new CheckoutSessionRetriever(new StripeApiCheckoutSessionGateway($client)),
-            credentialMode: $stripe->secretKeyMode(),
-            refundRetriever: new RefundRetriever(
-                new StripeApiRefundGateway($client),
-            ),
-            disputeRetriever: new DisputeRetriever(new StripeApiDisputeGateway($client)),
+        return $this->checkoutSessionReconciler ??= new CheckoutSessionReconciler(
+            orders: $this->orderPageStore(),
+            retriever: new CheckoutSessionRetriever($this->checkoutSessionGateway()),
+            credentialMode: $this->stripeServerConfiguration()->secretKeyMode(),
+            refundRetriever: new RefundRetriever(new StripeApiRefundGateway($this->stripeClient())),
+            disputeRetriever: new DisputeRetriever(new StripeApiDisputeGateway($this->stripeClient())),
         );
     }
 
     public function housekeepingRunner(): HousekeepingRunner
     {
-        $options = $this->kirby->options();
-        $housekeeping = $this->configurationResolver->housekeeping($options);
-        $pageSettings = (new StripeCheckoutPageStore($this->kirby))->settings();
-        // Defaults are valid on a readable Settings Page. A missing Page cannot authorize retention work.
-        $retentionPolicy = $pageSettings === null
-            ? null
-            : new RetentionPolicy($this->configurationResolver->settings($options, $pageSettings));
-        $orders = new OrderPageStore($this->kirby);
-
-        // Housekeeping establishes Checkout/payment outcomes only;
-        // full refund and dispute refresh remains the explicit order-sync operation.
-        $checkoutSessionReconciler = new CheckoutSessionReconciler(
-            orders: $orders,
-            retriever: new CheckoutSessionRetriever($this->checkoutSessionGateway()),
-            credentialMode: $this->stripeConfiguration()->secretKeyMode(),
-        );
+        $batchSize = $this->configurationResolver->housekeepingBatchSize($this->kirby->options());
+        $orders = $this->orderPageStore();
 
         return new HousekeepingRunner(
             kirby: $this->kirby,
             orders: $orders,
             orderReferenceSelector: new OrderReferenceSelector($orders),
             stateStore: new HousekeepingStateStore($this->kirby),
-            retentionPolicy: $retentionPolicy,
-            checkoutSessionReconciler: $checkoutSessionReconciler,
-            batchSize: $housekeeping->batchSize(),
+            retentionPolicy: $this->retentionPolicy(),
+            checkoutSessionReconcilerFactory: $this->checkoutSessionReconciler(...),
+            batchSize: $batchSize,
         );
+    }
+
+    private function retentionPolicy(): ?RetentionPolicy
+    {
+        try {
+            $pageSettings = (new StripeCheckoutPageStore($this->kirby))->settings();
+
+            // Only a readable Settings Page can authorize deletion, including when defaults apply.
+            return $pageSettings === null
+                ? null
+                : new RetentionPolicy($this->configurationResolver->settings($this->kirby->options(), $pageSettings));
+        } catch (ConfigurationException) {
+            // Invalid Settings must never activate deletion defaults. The runner can still prune by saved deadline.
+            return null;
+        }
+    }
+
+    public function hasValidHousekeepingBatchSize(): bool
+    {
+        try {
+            $this->configurationResolver->housekeepingBatchSize($this->kirby->options());
+
+            return true;
+        } catch (ConfigurationException) {
+            return false;
+        }
     }
 
     public function hasStripeServerKey(): bool
     {
         try {
-            return $this->stripeConfiguration()->hasSecretKey();
+            return $this->stripeServerConfiguration()->hasSecretKey();
         } catch (ConfigurationException) {
             return false;
         }
@@ -517,7 +528,7 @@ final class RuntimeFactory
 
     public function remoteDiagnostics(): RemoteDiagnostics
     {
-        $stripe = $this->stripeConfiguration();
+        $stripe = $this->stripeServerConfiguration();
 
         return new RemoteDiagnostics(
             gateway: new StripeApiDiagnosticsGateway($this->stripeClient()),
@@ -532,7 +543,7 @@ final class RuntimeFactory
     {
         // An SDK upgrade can change the expected webhook API version while the Stripe configuration stays the same.
         $scope = $this->hasStripeServerKey()
-            ? $this->stripeConfiguration()->secretKeyFingerprint('diagnostics:' . ApiVersion::CURRENT . ':' . WebhookRoutes::url($this->kirby))
+            ? $this->stripeServerConfiguration()->secretKeyFingerprint('diagnostics:' . ApiVersion::CURRENT . ':' . WebhookRoutes::url($this->kirby))
             : null;
 
         return new DiagnosticReportStore(
@@ -595,7 +606,7 @@ final class RuntimeFactory
 
     private function configuredStripePriceProvider(): ?PriceProviderInterface
     {
-        $stripe = $this->stripeConfiguration();
+        $stripe = $this->stripeServerConfiguration();
         $secretKey = $stripe->secretKey();
 
         return $secretKey === null
@@ -609,7 +620,7 @@ final class RuntimeFactory
             return $this->stripeClient;
         }
 
-        $configuration = $this->stripeConfiguration();
+        $configuration = $this->checkoutConfiguration?->stripe() ?? $this->stripeServerConfiguration();
         $version = App::plugin(PluginMetadata::NAME)?->version();
 
         return $this->stripeClient = (new StripeApiClientFactory())->create(

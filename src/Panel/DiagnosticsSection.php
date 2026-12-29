@@ -90,6 +90,7 @@ final class DiagnosticsSection
         $runtime = new RuntimeFactory($kirby);
         $remoteReport = $runtime->diagnosticReportStore()->read();
         $isStripeServerConfigured = $runtime->hasStripeServerKey();
+        $housekeepingAction = self::housekeepingAction($kirby, $runtime);
         $attentionItems = [];
         $groups = [
             'operations' => [],
@@ -108,6 +109,7 @@ final class DiagnosticsSection
                 kirby: $kirby,
                 check: $check,
                 isStripeServerConfigured: $isStripeServerConfigured,
+                housekeepingDialog: $housekeepingAction['dialog'] ?? null,
             );
 
             if ($needsAttention) {
@@ -162,7 +164,7 @@ final class DiagnosticsSection
         $sections[] = self::section(
             name: 'operations',
             items: $groups['operations'],
-            action: self::housekeepingAction($kirby, $isStripeServerConfigured),
+            action: $housekeepingAction,
         );
         $sections[] = self::section('system', $groups['system']);
         $sections[] = self::section('environment', $groups['environment']);
@@ -182,6 +184,7 @@ final class DiagnosticsSection
         DiagnosticCheck $check,
         bool $isStripeServerConfigured,
         string $idPrefix = '',
+        ?string $housekeepingDialog = null,
     ): array {
         $context = $check->context();
 
@@ -207,7 +210,7 @@ final class DiagnosticsSection
                 : self::translate('diagnostics.' . self::baseCheckCode($check)),
             message: self::template('diagnostics.' . $check->messageKey(), $context),
             status: $check->status(),
-            buttons: self::checkButtons($kirby, $check, $isStripeServerConfigured),
+            buttons: self::checkButtons($kirby, $check, $isStripeServerConfigured, $housekeepingDialog),
         );
 
         if ($check->code() === 'housekeepingRun' && $check->status() === DiagnosticStatus::Pass) {
@@ -220,13 +223,13 @@ final class DiagnosticsSection
     }
 
     /** @return DiagnosticAction|null */
-    private static function housekeepingAction(App $kirby, bool $isStripeServerConfigured): ?array
+    private static function housekeepingAction(App $kirby, RuntimeFactory $runtimeFactory): ?array
     {
         if (PluginPermissions::allows($kirby, 'housekeeping.run') === false) {
             return null;
         }
 
-        $disabled = $isStripeServerConfigured === false;
+        $disabled = $runtimeFactory->hasValidHousekeepingBatchSize() === false;
 
         return [
             'dialog' => $disabled ? null : 'stripe-checkout/housekeeping/run',
@@ -511,6 +514,7 @@ final class DiagnosticsSection
         App $kirby,
         DiagnosticCheck $check,
         bool $isStripeServerConfigured,
+        ?string $housekeepingDialog,
     ): array {
         if (self::needsAttention($check) === false) {
             return [];
@@ -530,7 +534,12 @@ final class DiagnosticsSection
                 && in_array($check->messageKey(), ['stripeWebhook.missing', 'stripeWebhook.incomplete', 'stripeWebhook.duplicate'], true) => self::stripeWebhooksButton(),
             $check->code() === 'events'
                 && $check->messageKey() === 'events.failed' => self::ordersButton($kirby, OrderAttentionFilter::FailedEvents),
-            $check->code() === 'housekeepingRun' => self::housekeepingButton($kirby, $isStripeServerConfigured),
+            $check->code() === 'housekeepingRun' && $housekeepingDialog !== null => [[
+                'dialog' => $housekeepingDialog,
+                'icon' => 'refresh',
+                'title' => self::translate('housekeeping.actions.run'),
+                'variant' => 'filled',
+            ]],
             $check->code() === 'lifecycle'
                 && $check->messageKey() === 'lifecycle.failed' => self::ordersButton($kirby, OrderAttentionFilter::FailedHooks),
             $check->code() === 'prices' => self::catalogueRefreshButton(
@@ -574,24 +583,6 @@ final class DiagnosticsSection
             'icon' => 'refresh',
             'successMessage' => self::translate($successMessage),
             'title' => self::translate($label),
-            'variant' => 'filled',
-        ]];
-    }
-
-    /** @return list<DiagnosticItemButton> */
-    private static function housekeepingButton(App $kirby, bool $isStripeServerConfigured): array
-    {
-        if (
-            PluginPermissions::allows($kirby, 'housekeeping.run') === false
-            || $isStripeServerConfigured === false
-        ) {
-            return [];
-        }
-
-        return [[
-            'dialog' => 'stripe-checkout/housekeeping/run',
-            'icon' => 'refresh',
-            'title' => self::translate('housekeeping.actions.run'),
             'variant' => 'filled',
         ]];
     }

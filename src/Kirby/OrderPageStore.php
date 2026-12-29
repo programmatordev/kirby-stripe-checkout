@@ -16,6 +16,7 @@ use Kirby\Uuid\Uuids;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutAttempt;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SavedPurchase;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\LifecycleNotification;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
@@ -151,9 +152,11 @@ final class OrderPageStore
                 'isDraft' => true,
                 'content' => [...$fields, ...OrderSerializer::encode($data)],
             ]));
-        } catch (Throwable $error) {
+        } catch (ConfigurationException|OrderStorageException $error) {
+            throw $error;
+        } catch (Throwable) {
             // Never adopt a colliding order, including a valid-looking record.
-            throw $error instanceof OrderStorageException ? $error : new OrderStorageException(PersistenceErrorCode::WRITE_FAILED);
+            throw new OrderStorageException(PersistenceErrorCode::WRITE_FAILED);
         }
 
         // The Order Page commit captures and verifies the final native creation content, including defaults and before-hook edits, before returning.
@@ -471,10 +474,10 @@ final class OrderPageStore
                 $entries = $after['lifecycleDeliveries'] ?? [];
                 $revision = HookDeliveryLedger::nextRevision($entries);
                 $types = [];
-                /** @var array<string, mixed> $options */
-                $options = $this->kirby->options();
-                // New deliveries capture current PHP policy; existing entries keep their original deadlines.
-                $housekeeping = (new ConfigurationResolver())->housekeeping($options);
+                // Retries and pruning use the saved deadline. Only new deliveries need the current setting.
+                $lifecycleDeliveryPayloadRetentionDays = (new ConfigurationResolver())->lifecycleDeliveryPayloadRetentionDays(
+                    $this->kirby->options(),
+                );
 
                 foreach ($transitionNotifications as $notification) {
                     $type = $notification->type();
@@ -493,7 +496,7 @@ final class OrderPageStore
                         triggerId: $triggerId,
                         nextAction: $notification->nextAction(),
                     );
-                    $entries[] = HookDeliveryLedger::pending($event, $housekeeping->lifecycleDeliveryPayloadRetentionDays());
+                    $entries[] = HookDeliveryLedger::pending($event, $lifecycleDeliveryPayloadRetentionDays);
                     $deliveryIds[] = $event->deliveryId();
                 }
 

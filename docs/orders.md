@@ -321,7 +321,7 @@ Manual reconciliation does not schedule automatic retries or increment existing 
 
 All required provider reads must succeed before a combined local update. A complete empty financial list clears that collection and its summary; a failed or unread list cannot clear saved facts. No-cost or pre-payment Sessions without a PaymentIntent require no financial list request. Existing payment success and completed Checkout remain protected from stale observations, and a missing or contradictory established PaymentIntent cannot be used to erase financial facts.
 
-An order without a saved Session is ineligible for this operation; recovery is separate. An authenticated Panel request can invoke it for a role with `orders.read` and `orders.reconcile`; its button and result presentation are added with the later order view. There is no public mutation route.
+Manual sync requires a saved Checkout Session and a Stripe server key. A Panel user with `orders.read` and `orders.reconcile` can run it even if the storefront settings, publishable key or webhook signing secret need repair. Sync never creates a Stripe event or increments an existing event's attempt count.
 
 ### Event values
 

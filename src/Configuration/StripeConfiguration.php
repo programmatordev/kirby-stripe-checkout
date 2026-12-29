@@ -19,9 +19,9 @@ final class StripeConfiguration
         #[SensitiveParameter]
         private readonly ?string $secretKey,
         #[SensitiveParameter]
-        private readonly ?string $publishableKey,
+        private readonly ?string $publishableKey = null,
         #[SensitiveParameter]
-        private readonly ?string $webhookSecret,
+        private readonly ?string $webhookSecret = null,
     ) {}
 
     public function secretKey(): ?string
@@ -59,11 +59,6 @@ final class StripeConfiguration
         }
 
         return $this->publishableKey;
-    }
-
-    public function webhookSecret(): ?string
-    {
-        return $this->webhookSecret;
     }
 
     public function hasSecretKey(): bool

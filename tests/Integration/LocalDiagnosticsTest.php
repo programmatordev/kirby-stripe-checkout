@@ -276,7 +276,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $attention = array_column($sections['attention']['items'], null, 'id');
 
         $this->assertSame(
-            'Partially completed at 2026-11-15 12:56 UTC. The Settings page was unavailable. Last success —',
+            'Partially completed at 2026-11-15 12:56 UTC. Cleanup settings were unavailable or invalid. Last success —',
             $attention['housekeepingRun']['info'],
         );
     }
@@ -369,7 +369,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(DiagnosticStatus::Pass, $checks['configuration']->status());
         $this->assertSame(DiagnosticStatus::Warning, $checks['secretKey']->status());
         $this->assertSame(
-            ['checkout', 'webhook', 'order_sync', 'housekeeping', 'remote_diagnostics'],
+            ['checkout', 'webhook', 'order_sync', 'housekeeping_recovery', 'remote_diagnostics'],
             $checks['secretKey']->affectedOperations(),
         );
         $this->assertSame(DiagnosticStatus::Pass, $checks['publishableKey']->status());
@@ -482,7 +482,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(DiagnosticStatus::Fail, $checks['configuration.settings']->status());
         $this->assertSame('configuration.type_invalid', $checks['configuration.settings']->context()['code']);
         $this->assertSame(DiagnosticStatus::Pass, $checks['secretKey']->status());
-        $this->assertSame(['cart', 'checkout', 'housekeeping'], $checks['configuration.settings']->affectedOperations());
+        $this->assertSame(['cart', 'checkout', 'housekeeping_recovery', 'housekeeping_deletion'], $checks['configuration.settings']->affectedOperations());
         $this->assertSame(DiagnosticStatus::Pass, $checks['hubPage']->status());
         $this->assertSame(DiagnosticStatus::NotVerifiable, $checks['currency']->status());
         $this->assertArrayNotHasKey('defaultRequiresShipping', $checks);
@@ -589,6 +589,8 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     public static function malformedOptionGroups(): iterable
     {
         yield 'Cart' => [['cart' => false], 'cart', ['cart']];
+        yield 'Stripe' => [['stripe' => false], 'stripe', ['checkout', 'webhook', 'order_sync', 'housekeeping_recovery', 'remote_diagnostics']];
+        yield 'housekeeping' => [['housekeeping' => false], 'housekeeping', ['checkout', 'webhook', 'order_sync', 'housekeeping']];
         yield 'plugin' => [false, 'programmatordev.stripe-checkout', ['cart', 'checkout', 'webhook', 'order_sync', 'housekeeping', 'remote_diagnostics']];
     }
 
@@ -611,6 +613,58 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame($path, $failure->context()['path']);
         $this->assertSame($affectedOperations, $failure->affectedOperations());
         $this->assertSame(DiagnosticStatus::Pass, $report->check('hubPage')?->status());
+    }
+
+    public function testDiagnosticsDistinguishBatchSizeFromSchedulingNewDeliveries(): void
+    {
+        $kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.housekeeping.batchSize' => 0,
+            'programmatordev.stripe-checkout.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 0,
+        ]]);
+        $checks = $this->checks((new LocalDiagnostics($kirby))->report());
+
+        $this->assertSame('housekeeping.batchSize', $checks['configuration.housekeeping']->context()['path']);
+        $this->assertSame(['housekeeping'], $checks['configuration.housekeeping']->affectedOperations());
+        $retention = $checks['configuration.lifecycleDeliveryPayloadRetentionDays'];
+        $this->assertSame('housekeeping.lifecycleDeliveryPayloadRetentionDays', $retention->context()['path']);
+        $this->assertSame(['checkout', 'webhook', 'order_sync', 'housekeeping_recovery'], $retention->affectedOperations());
+    }
+
+    public function testInvalidServerKeyDoesNotHideMissingCheckoutDestinations(): void
+    {
+        $kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.settings.priceSource' => 'stripe',
+            'programmatordev.stripe-checkout.settings.currency' => 'EUR',
+            'programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_one two',
+        ]]);
+        $kirby->impersonate('kirby');
+        $checks = $this->checks((new LocalDiagnostics($kirby))->report());
+
+        $this->assertSame('stripe.secretKey', $checks['configuration.secretKey']->context()['path']);
+        $this->assertSame(DiagnosticStatus::NotVerifiable, $checks['secretKey']->status());
+        $this->assertArrayNotHasKey('prices', $checks);
+        $this->assertSame('destination.missing', $checks['successDestination']->messageKey());
+        $this->assertSame('destination.missing', $checks['cancelDestination']->messageKey());
+    }
+
+    public function testInvalidBrowserAndSigningKeysDoNotHideTheServerKeyOrExposeCredentials(): void
+    {
+        $kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_private',
+            'programmatordev.stripe-checkout.stripe.publishableKey' => ' pk_test_private',
+            'programmatordev.stripe-checkout.stripe.webhookSecret' => ' whsec_private',
+        ]]);
+        $report = (new LocalDiagnostics($kirby))->report();
+        $checks = $this->checks($report);
+
+        $this->assertSame(DiagnosticStatus::Pass, $checks['secretKey']->status());
+        $this->assertSame(DiagnosticStatus::NotVerifiable, $checks['publishableKey']->status());
+        $this->assertSame(DiagnosticStatus::NotVerifiable, $checks['webhookSecret']->status());
+        $this->assertSame(['checkout'], $checks['configuration.publishableKey']->affectedOperations());
+        $this->assertSame(['checkout', 'webhook'], $checks['configuration.webhookSecret']->affectedOperations());
+        $this->assertStringNotContainsString('private', json_encode($report->toArray(), JSON_THROW_ON_ERROR));
+        $sections = array_column(DiagnosticsSection::response($kirby)['sections'], null, 'name');
+        $this->assertSame('stripe-checkout/diagnostics/run', $sections['stripe']['action']['dialog'] ?? null);
     }
 
     public function testDiagnosticsDistinguishCartPricingFromOrderNumberFormatting(): void
@@ -650,7 +704,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame('cart.renderer', $renderer?->context()['path']);
         $this->assertSame(['cart_html'], $renderer->affectedOperations());
         $this->assertSame('settings.shippingZones.0.scope', $settings?->context()['path']);
-        $this->assertSame(['cart', 'checkout', 'housekeeping'], $settings->affectedOperations());
+        $this->assertSame(['cart', 'checkout', 'housekeeping_recovery', 'housekeeping_deletion'], $settings->affectedOperations());
         $this->assertSame(DiagnosticStatus::NotVerifiable, $report->check('currency')?->status());
 
         $response = DiagnosticsSection::response($kirby);
@@ -707,7 +761,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     public static function invalidOptionsWithMismatchedKeys(): iterable
     {
         yield 'Cart renderer' => ['cart.renderer', 'invalid', 'configuration.cartRenderer', ['cart_html']];
-        yield 'store currency' => ['settings.currency', 'XXX', 'configuration.settings', ['cart', 'checkout', 'housekeeping']];
+        yield 'store currency' => ['settings.currency', 'XXX', 'configuration.settings', ['cart', 'checkout', 'housekeeping_recovery', 'housekeeping_deletion']];
     }
 
     /** @param list<string> $affectedOperations */
@@ -750,6 +804,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
         $this->assertSame('cart.renderer', $checks['configuration.cartRenderer']->context()['path']);
         $this->assertSame('hubPage.missing', $checks['hubPage']->messageKey());
+        $this->assertSame(['housekeeping_recovery', 'housekeeping_deletion'], $checks['hubPage']->affectedOperations());
     }
 
     public function testReportsConfiguredCommerceDefaultsLocally(): void
@@ -849,7 +904,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
         $runtime = new RuntimeFactory($this->kirby);
-        $stripe = $runtime->stripeConfiguration();
+        $stripe = $runtime->stripeServerConfiguration();
         $this->kirby->cache('programmatordev.stripe-checkout.taxCodes')->set(
             $stripe->secretKeyFingerprint('tax-codes'),
             [
@@ -958,7 +1013,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(DiagnosticStatus::Fail, $checks['hubPage']->status());
         $this->assertSame('persistence.model_mismatch', $checks['hubPage']->context()['code']);
         $this->assertSame('stripe-checkout', $checks['hubPage']->context()['path']);
-        $this->assertSame(['panel', 'cart', 'checkout', 'housekeeping'], $checks['hubPage']->affectedOperations());
+        $this->assertSame(['panel', 'cart', 'checkout', 'housekeeping_recovery', 'housekeeping_deletion'], $checks['hubPage']->affectedOperations());
     }
 
     public function testReportsFailedEvents(): void

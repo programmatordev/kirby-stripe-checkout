@@ -11,7 +11,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\ReconciliationEvent;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
-use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeSnapshot;
@@ -47,15 +46,12 @@ final class WebhookEndpoint
     public function respond(): Response
     {
         try {
-            /** @var array<string, mixed> $options */
-            $options = $this->kirby->options();
-            $stripe = (new ConfigurationResolver())->stripe($options);
-            $secret = $stripe->webhookSecret();
-        } catch (ConfigurationException) {
-            return $this->response(self::HTTP_INTERNAL_SERVER_ERROR, WebhookErrorCode::PROCESSING_UNAVAILABLE);
+            $webhookSecret = (new ConfigurationResolver())->stripeWebhookSecret($this->kirby->options());
+        } catch (ConfigurationException $error) {
+            return $this->response(self::HTTP_INTERNAL_SERVER_ERROR, $error->errorCode());
         }
 
-        if ($secret === null) {
+        if ($webhookSecret === null) {
             return $this->response(self::HTTP_SERVICE_UNAVAILABLE, WebhookErrorCode::PROCESSING_UNAVAILABLE);
         }
 
@@ -80,7 +76,7 @@ final class WebhookEndpoint
         try {
             // Keep Stripe's five-minute replay tolerance and support for overlapping v1 signatures.
             // https://docs.stripe.com/webhooks#preventing-replay-attacks
-            $event = Webhook::constructEvent($body, $signature, $secret);
+            $event = Webhook::constructEvent($body, $signature, $webhookSecret);
         } catch (Throwable) {
             return $this->response(self::HTTP_BAD_REQUEST, WebhookErrorCode::SIGNATURE_INVALID);
         } finally {
@@ -88,7 +84,7 @@ final class WebhookEndpoint
         }
 
         try {
-            $httpStatus = $this->process($event, $stripe);
+            $httpStatus = $this->process($event);
         } catch (Throwable) {
             return $this->response(self::HTTP_INTERNAL_SERVER_ERROR, WebhookErrorCode::PROCESSING_UNAVAILABLE);
         }
@@ -96,7 +92,7 @@ final class WebhookEndpoint
         return $this->response($httpStatus, $httpStatus === self::HTTP_BAD_REQUEST ? WebhookErrorCode::PAYLOAD_INVALID : null);
     }
 
-    private function process(Event $event, StripeConfiguration $stripe): int
+    private function process(Event $event): int
     {
         $data = $event->toArray();
         $id = $data['id'] ?? null;
@@ -130,11 +126,11 @@ final class WebhookEndpoint
         }
 
         if (in_array($type, ReconciliationEvent::REFUND_TYPES, true)) {
-            return $this->processRefund($event, $stripe);
+            return $this->processRefund($event);
         }
 
         if (in_array($type, ReconciliationEvent::DISPUTE_TYPES, true)) {
-            return $this->processDispute($event, $stripe);
+            return $this->processDispute($event);
         }
 
         $metadata = $object['metadata'] ?? [];
@@ -182,20 +178,20 @@ final class WebhookEndpoint
                 return $this->failure($event, $pageUuid, self::HTTP_INTERNAL_SERVER_ERROR);
             }
 
-            (new RuntimeFactory($this->kirby))->checkoutSessionReconciler($stripe)->reconcile($pageUuid, $sessionId, $event);
+            (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcile($pageUuid, $sessionId, $event);
 
             return self::HTTP_NO_CONTENT;
         } catch (Throwable $error) {
-            return $this->failure($event, $pageUuid, $this->httpStatusForFailure($error));
+            return $this->processingFailure($event, $pageUuid, $error);
         }
     }
 
-    private function processRefund(Event $event, StripeConfiguration $stripe): int
+    private function processRefund(Event $event): int
     {
         $pageUuid = null;
 
         try {
-            $reconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler($stripe);
+            $reconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
             $correlation = $reconciler->refundCorrelation($event);
 
             if ($correlation === null) {
@@ -207,16 +203,16 @@ final class WebhookEndpoint
 
             return self::HTTP_NO_CONTENT;
         } catch (Throwable $error) {
-            return $this->failure($event, $pageUuid, $this->httpStatusForFailure($error));
+            return $this->processingFailure($event, $pageUuid, $error);
         }
     }
 
-    private function processDispute(Event $event, StripeConfiguration $stripe): int
+    private function processDispute(Event $event): int
     {
         $pageUuid = null;
 
         try {
-            $reconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler($stripe);
+            $reconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
             $correlation = $reconciler->disputeCorrelation($event);
 
             if ($correlation === null) {
@@ -228,29 +224,28 @@ final class WebhookEndpoint
 
             return self::HTTP_NO_CONTENT;
         } catch (Throwable $error) {
-            return $this->failure($event, $pageUuid, $this->httpStatusForFailure($error));
+            return $this->processingFailure($event, $pageUuid, $error);
         }
     }
 
-    private function httpStatusForFailure(Throwable $error): int
+    private function processingFailure(Event $event, ?string $pageUuid, Throwable $error): int
     {
         if ($error instanceof ConfigurationException) {
-            return $error->errorCode() === ConfigurationErrorCode::CREDENTIAL_MISSING
+            // Invalid payload retention can block the Order write after event correlation succeeds.
+            // Preserve the configuration error so the store can correct it before redelivery.
+            $httpStatus = $error->errorCode() === ConfigurationErrorCode::CREDENTIAL_MISSING
                 ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_INTERNAL_SERVER_ERROR;
+
+            return $this->failure($event, $pageUuid, $httpStatus, $error->errorCode());
         }
 
-        if ($error instanceof CheckoutSessionException) {
-            return $error->isRetryable() ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_INTERNAL_SERVER_ERROR;
-        }
+        $retryable = ($error instanceof CheckoutSessionException || $error instanceof OrderStorageException)
+            && $error->isRetryable();
 
-        if ($error instanceof OrderStorageException) {
-            return $error->isRetryable() ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_INTERNAL_SERVER_ERROR;
-        }
-
-        return self::HTTP_INTERNAL_SERVER_ERROR;
+        return $this->failure($event, $pageUuid, $retryable ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_INTERNAL_SERVER_ERROR);
     }
 
-    private function failure(Event $event, ?string $pageUuid, int $httpStatus): int
+    private function failure(Event $event, ?string $pageUuid, int $httpStatus, ?string $errorCode = null): int
     {
         // A concurrent processor may have committed before this processor failed or lost its response.
         // Acknowledge that durable outcome; Stripe retries every non-2xx response, including 400/500.
@@ -259,7 +254,7 @@ final class WebhookEndpoint
             return self::HTTP_NO_CONTENT;
         }
 
-        $errorCode = $httpStatus === self::HTTP_SERVICE_UNAVAILABLE ? WebhookErrorCode::PROCESSING_UNAVAILABLE : WebhookErrorCode::CORRELATION_INVALID;
+        $errorCode ??= $httpStatus === self::HTTP_SERVICE_UNAVAILABLE ? WebhookErrorCode::PROCESSING_UNAVAILABLE : WebhookErrorCode::CORRELATION_INVALID;
         error_log('Stripe Checkout: ' . $errorCode);
 
         return $httpStatus;

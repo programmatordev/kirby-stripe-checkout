@@ -25,6 +25,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Diagnostics\LocalDiagnostics;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderHookDispatcher;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
@@ -52,6 +53,22 @@ use RuntimeException;
 
 final class OrderHookDispatcherTest extends KirbyTestCase
 {
+    public function testInvalidDeliveryRetentionPreventsOrderCreationBeforeWriting(): void
+    {
+        $this->restart([], options: [
+            'programmatordev.stripe-checkout.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 0,
+        ]);
+
+        try {
+            $this->createOrder();
+            $this->fail('Expected invalid delivery retention to prevent Order creation.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame('housekeeping.lifecycleDeliveryPayloadRetentionDays', $error->path());
+        }
+
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+    }
+
     public function testRetentionConfigurationChangesOnlyNewDeliveriesAndCleanupUsesEachSavedDeadline(): void
     {
         $calls = 0;
@@ -60,7 +77,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
                 $calls++;
                 throw new RuntimeException('Intentional listener failure');
             },
-        ]);
+        ], options: ['programmatordev.stripe-checkout.housekeeping.batchSize' => 0]);
         $page = $this->createOrder();
         $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
@@ -789,6 +806,9 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $page = $this->createOrder();
         $entry = $this->entries($page)[0];
         $deliveryId = OrderData::string(OrderData::map($entry['event'])['deliveryId']);
+        $this->kirby->extend(['options' => [
+            'programmatordev.stripe-checkout.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 0,
+        ]]);
         $result = (new OrderHookDispatcher($this->kirby))->retryFailed(self::uuidString($page), $deliveryId);
         $page = (new OrderPageStore($this->kirby))->requirePage($page->id());
         $this->assertTrue($result->isDelivered());
@@ -797,6 +817,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         $this->assertNull($user);
         $this->assertSame(2, $calls);
         $this->assertSame(2, $this->entries($page)[0]['attempts']);
+        $this->assertSame($entry['expiresAt'], $this->entries($page)[0]['expiresAt']);
         $this->assertSame('Manual retry', $page->content('default')->data()['note']);
     }
 

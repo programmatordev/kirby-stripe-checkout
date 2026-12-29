@@ -76,7 +76,7 @@ final readonly class RemoteDiagnostics
                     AffectedOperation::CHECKOUT,
                     AffectedOperation::WEBHOOK,
                     AffectedOperation::ORDER_SYNC,
-                    AffectedOperation::HOUSEKEEPING,
+                    AffectedOperation::HOUSEKEEPING_RECOVERY,
                 ],
             );
         }

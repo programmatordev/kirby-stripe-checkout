@@ -28,7 +28,6 @@ use SensitiveParameter;
 final class ConfigurationResolver
 {
     private const PREFIX = 'programmatordev.stripe-checkout';
-    private const STRIPE_KEYS = ['publishableKey', 'secretKey', 'webhookSecret'];
 
     public function __construct(
         private readonly StripeCurrencyRegistry $currencies = new StripeCurrencyRegistry(),
@@ -64,18 +63,10 @@ final class ConfigurationResolver
     }
 
     /** @param array<mixed> $options */
-    public function housekeeping(#[SensitiveParameter] array $options): HousekeepingConfiguration
+    public function housekeepingBatchSize(#[SensitiveParameter] array $options): int
     {
         $this->validateGroup($options, 'housekeeping');
         $batchSize = $this->optionWithDefault($options, 'housekeeping', 'batchSize', Defaults::HOUSEKEEPING_BATCH_SIZE);
-
-        // Payload retention bounds hook replay, not delivery metadata or merchant-configured order deletion.
-        $lifecycleDeliveryPayloadRetentionDays = $this->optionWithDefault(
-            $options,
-            'housekeeping',
-            'lifecycleDeliveryPayloadRetentionDays',
-            Defaults::LIFECYCLE_DELIVERY_PAYLOAD_RETENTION_DAYS,
-        );
 
         if (is_int($batchSize) === false) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'housekeeping.batchSize');
@@ -85,6 +76,20 @@ final class ConfigurationResolver
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'housekeeping.batchSize');
         }
 
+        return $batchSize;
+    }
+
+    /** @param array<mixed> $options */
+    public function lifecycleDeliveryPayloadRetentionDays(#[SensitiveParameter] array $options): int
+    {
+        $this->validateGroup($options, 'housekeeping');
+        $lifecycleDeliveryPayloadRetentionDays = $this->optionWithDefault(
+            $options,
+            'housekeeping',
+            'lifecycleDeliveryPayloadRetentionDays',
+            Defaults::LIFECYCLE_DELIVERY_PAYLOAD_RETENTION_DAYS,
+        );
+
         if (is_int($lifecycleDeliveryPayloadRetentionDays) === false) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'housekeeping.lifecycleDeliveryPayloadRetentionDays');
         }
@@ -93,10 +98,7 @@ final class ConfigurationResolver
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'housekeeping.lifecycleDeliveryPayloadRetentionDays');
         }
 
-        return new HousekeepingConfiguration(
-            batchSize: $batchSize,
-            lifecycleDeliveryPayloadRetentionDays: $lifecycleDeliveryPayloadRetentionDays,
-        );
+        return $lifecycleDeliveryPayloadRetentionDays;
     }
 
     /** @param array<mixed> $options */
@@ -240,36 +242,58 @@ final class ConfigurationResolver
             && preg_match('/^[A-Za-z][A-Za-z0-9_-]*$/D', $value) === 1;
     }
 
-    /**
-     * Provider reads of saved orders must not depend on editable storefront settings.
-     *
-     * @param array<mixed> $options
-     */
+    /** @param array<mixed> $options */
     public function stripe(#[SensitiveParameter] array $options): StripeConfiguration
     {
-        $this->validateGroup($options, 'stripe');
-        $credentials = [];
+        return new StripeConfiguration(
+            secretKey: $this->stripeSecretKey($options),
+            publishableKey: $this->stripePublishableKey($options),
+            webhookSecret: $this->stripeWebhookSecret($options),
+        );
+    }
 
-        foreach (self::STRIPE_KEYS as $key) {
-            $path = 'stripe.' . $key;
-            $value = A::get($options, self::PREFIX . '.' . $path);
+    /** @param array<mixed> $options */
+    public function stripeSecretKey(#[SensitiveParameter] array $options): ?string
+    {
+        $secretKey = $this->stripeCredential($options, 'secretKey');
 
-            if ($value !== null && is_string($value) === false) {
-                throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, $path);
-            }
-
-            if ($value !== null && ($value === '' || trim($value) !== $value)) {
-                throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
-            }
-
-            $credentials[$key] = $value;
+        // The SDK rejects whitespace during client construction. Diagnostics must detect it without building a client.
+        // https://github.com/stripe/stripe-php/blob/v23.1.0/lib/BaseStripeClient.php#L506-L510
+        if ($secretKey !== null && preg_match('/\s/', $secretKey) === 1) {
+            throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'stripe.secretKey');
         }
 
-        return new StripeConfiguration(
-            secretKey: $credentials['secretKey'],
-            publishableKey: $credentials['publishableKey'],
-            webhookSecret: $credentials['webhookSecret'],
-        );
+        return $secretKey;
+    }
+
+    /** @param array<mixed> $options */
+    public function stripePublishableKey(#[SensitiveParameter] array $options): ?string
+    {
+        return $this->stripeCredential($options, 'publishableKey');
+    }
+
+    /** @param array<mixed> $options */
+    public function stripeWebhookSecret(#[SensitiveParameter] array $options): ?string
+    {
+        return $this->stripeCredential($options, 'webhookSecret');
+    }
+
+    /** @param array<mixed> $options */
+    private function stripeCredential(#[SensitiveParameter] array $options, string $key): ?string
+    {
+        $this->validateGroup($options, 'stripe');
+        $path = 'stripe.' . $key;
+        $value = A::get($options, self::PREFIX . '.' . $path);
+
+        if ($value !== null && is_string($value) === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, $path);
+        }
+
+        if ($value !== null && ($value === '' || trim($value) !== $value)) {
+            throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
+        }
+
+        return $value;
     }
 
     /**

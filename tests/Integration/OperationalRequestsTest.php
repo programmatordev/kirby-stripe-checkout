@@ -9,6 +9,7 @@ use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
 use Kirby\Exception\Exception as KirbyException;
 use Kirby\Panel\Panel;
+use Kirby\Panel\Ui\Button\ViewButton;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -31,6 +32,7 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderNumberFormatter;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Order\OrderErrorCode;
+use ProgrammatorDev\StripeCheckout\Panel\OperationalRequests;
 use ProgrammatorDev\StripeCheckout\Panel\StripeCheckoutArea;
 use ProgrammatorDev\StripeCheckout\Plugin\PluginMetadata;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
@@ -498,6 +500,46 @@ final class OperationalRequestsTest extends KirbyTestCase
         ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
     }
 
+    public function testOrderSyncRequiresOnlyTheServerKeyForASavedSession(): void
+    {
+        $this->restartRequest(
+            permissions: [
+                'orders.read' => true,
+                'orders.reconcile' => true,
+            ],
+            pluginOptions: ['stripe' => []],
+        );
+        $createdAt = new DateTimeImmutable();
+        $this->createOpenOrder($createdAt);
+        $webhookCheckoutClient = new WebhookCheckoutClient('page://' . self::ORDER_ID, $createdAt->getTimestamp());
+        ApiRequestor::setHttpClient($webhookCheckoutClient);
+        /** @var array{'page.stripeCheckoutOrderSync': callable(string, string): ?ViewButton} $buttons */
+        $buttons = $this->kirby->load()->areas()['stripe-checkout']['buttons'];
+        $syncButton = $buttons['page.stripeCheckoutOrderSync'];
+        $button = $syncButton(self::ORDER_ID, 'cs_webhook');
+        $this->assertNotNull($button);
+        $this->assertTrue($button->disabled);
+        $this->assertNull($button->dialog());
+
+        try {
+            StripeCheckoutArea::syncOrderDialog($this->kirby, self::ORDER_ID);
+            $this->fail('A missing server key must block confirmation.');
+        } catch (KirbyException $error) {
+            $this->assertSame(409, $error->getHttpCode());
+            $this->assertSame($button->title(), $error->getMessage());
+        }
+
+        $response = OperationalRequests::syncOrder($this->kirby, self::ORDER_ID);
+        $this->assertSame(ConfigurationErrorCode::CREDENTIAL_MISSING, $response['error']['code'] ?? null);
+        $this->assertSame([], $webhookCheckoutClient->requests);
+
+        $this->kirby->extend(['options' => ['programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_sync']]);
+        $this->assertSame(self::SYNC_PATH, $syncButton(self::ORDER_ID, 'cs_webhook')?->dialog());
+        $this->assertSame('k-text-dialog', StripeCheckoutArea::syncOrderDialog($this->kirby, self::ORDER_ID)['component']);
+        $response = OperationalRequests::syncOrder($this->kirby, self::ORDER_ID);
+        $this->assertSame('updated', $response['result']['outcome'] ?? null);
+    }
+
     public function testOrderSyncReturnsTheCommittedOutcome(): void
     {
         $this->restartRequest([
@@ -942,7 +984,7 @@ final class OperationalRequestsTest extends KirbyTestCase
                 'housekeeping.run' => true,
             ],
             method: 'GET',
-            pluginOptions: ['stripe' => []],
+            pluginOptions: ['housekeeping' => ['batchSize' => 0]],
         );
         $response = Panel::router('dialogs/' . self::HOUSEKEEPING_PATH);
         $this->assertNotNull($response);
@@ -955,8 +997,9 @@ final class OperationalRequestsTest extends KirbyTestCase
             'diagnostics.read' => true,
             'housekeeping.run' => true,
         ];
-        $this->restartRequest($permissions);
+        $this->restartRequest($permissions, pluginOptions: ['stripe' => []]);
 
+        $this->assertSame('k-text-dialog', StripeCheckoutArea::housekeepingDialog($this->kirby)['component']);
         $this->assertSame([
             'message' => 'Housekeeping completed.',
         ], StripeCheckoutArea::submitHousekeepingDialog($this->kirby));
@@ -1122,11 +1165,34 @@ final class OperationalRequestsTest extends KirbyTestCase
         ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
     }
 
+    public function testHousekeepingRechecksBatchSizeBeforeRunningAConfirmedAction(): void
+    {
+        $this->restartRequest([
+            'diagnostics.read' => true,
+            'housekeeping.run' => true,
+        ]);
+        $order = $this->createOrder(new DateTimeImmutable('-8 days'));
+        $this->assertSame('k-text-dialog', StripeCheckoutArea::housekeepingDialog($this->kirby)['component']);
+
+        $this->kirby->extend(['options' => ['programmatordev.stripe-checkout.housekeeping.batchSize' => 0]]);
+        $response = OperationalRequests::runHousekeeping($this->kirby);
+        $this->assertSame(409, $response['code']);
+        $this->assertSame(ConfigurationErrorCode::VALUE_INVALID, $response['error']['code'] ?? null);
+        $this->assertTrue($order->exists());
+
+        try {
+            StripeCheckoutArea::housekeepingDialog($this->kirby);
+            $this->fail('An invalid batch size must block confirmation.');
+        } catch (KirbyException $error) {
+            $this->assertSame(409, $error->getHttpCode());
+        }
+    }
+
     public function testHousekeepingReturnsASafeConfigurationFailure(): void
     {
         $this->restartRequest(
             permissions: ['housekeeping.run' => true],
-            pluginOptions: ['stripe' => []],
+            pluginOptions: ['housekeeping' => ['batchSize' => 0]],
         );
 
         $response = Panel::router(self::HOUSEKEEPING_PATH);
@@ -1138,7 +1204,7 @@ final class OperationalRequestsTest extends KirbyTestCase
             'status' => 'failed',
             'result' => null,
             'error' => [
-                'code' => ConfigurationErrorCode::CREDENTIAL_MISSING,
+                'code' => ConfigurationErrorCode::VALUE_INVALID,
                 'retryable' => false,
             ],
         ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
@@ -1166,7 +1232,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         $response = StripeCheckoutArea::submitHousekeepingDialog($this->kirby);
 
         $this->assertTrue($order->exists());
-        $this->assertSame('Order recovery and automatic deletion were skipped because the Settings page was unavailable.', $response['message']);
+        $this->assertSame('Order recovery and automatic deletion were skipped because the cleanup settings were unavailable or invalid.', $response['message']);
     }
 
     public function testHousekeepingReturnsPartialFailuresAsCompletedBatchOutcomes(): void

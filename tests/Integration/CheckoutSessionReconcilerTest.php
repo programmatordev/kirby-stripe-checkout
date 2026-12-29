@@ -1239,7 +1239,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             orderReferenceSelector: new OrderReferenceSelector($this->store),
             stateStore: new HousekeepingStateStore($this->kirby),
             retentionPolicy: new RetentionPolicy((new ConfigurationResolver())->settings([])),
-            checkoutSessionReconciler: $checkoutSessionReconciler,
+            checkoutSessionReconcilerFactory: static fn(): CheckoutSessionReconciler => $checkoutSessionReconciler,
             batchSize: 1,
         );
     }

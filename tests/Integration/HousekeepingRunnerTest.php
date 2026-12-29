@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use DateTimeImmutable;
 use Kirby\Data\Yaml;
 use Kirby\Filesystem\Dir;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionReconciler;
@@ -26,14 +27,12 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
-use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailure;
-use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailureType;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionGatewayInterface;
-use ProgrammatorDev\StripeCheckout\Stripe\Checkout\Exception\CheckoutSessionGatewayException;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\OrderFixture;
-use RuntimeException;
+use ProgrammatorDev\StripeCheckout\Test\Support\Stripe\WebhookCheckoutClient;
+use Stripe\ApiRequestor;
 
 final class HousekeepingRunnerTest extends KirbyTestCase
 {
@@ -71,9 +70,6 @@ final class HousekeepingRunnerTest extends KirbyTestCase
 
     public function testMissingSettingsPageDoesNotBlockPruningByStoredDeadline(): void
     {
-        $this->kirby = $this->kirby->clone([
-            'options' => ['programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_housekeeping'],
-        ]);
         $store = new OrderPageStore($this->kirby);
         $order = $this->createOrder($store, 'order-alpha', new DateTimeImmutable('-8 days'));
         $this->expireDeliveryPayload($store, $order, new DateTimeImmutable());
@@ -89,17 +85,49 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->assertNotNull($this->delivery($store, $store->requirePage($order->id()))['payloadPrunedAt']);
     }
 
-    public function testProviderFailureDoesNotBlockIndependentConfirmedDeletion(): void
+    public function testInvalidSettingsStillAllowPruningByTheOriginalDeadline(): void
     {
         $store = new OrderPageStore($this->kirby);
-        $createdAt = (new DateTimeImmutable())->modify('-8 days');
-        $this->createOrder($store, 'order-alpha', $createdAt);
+        $order = $this->createOrder($store, 'order-alpha', new DateTimeImmutable('-8 days'));
+        $this->expireDeliveryPayload($store, $order, new DateTimeImmutable());
+        $kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.settings.currency' => 'INVALID',
+            'programmatordev.stripe-checkout.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 0,
+        ]]);
+
+        $outcome = (new RuntimeFactory($kirby))->housekeepingRunner()->run()->toArray();
+
+        $this->assertSame(HousekeepingErrorCode::SETTINGS_UNAVAILABLE, $outcome['errorCode']);
+        $this->assertSame(0, $outcome['failedOrders']);
+        $this->assertSame(0, $outcome['deletedOrders']);
+        $this->assertSame(1, $outcome['prunedDeliveries']);
+        $this->assertNotNull($this->delivery($store, $store->requirePage($order->id()))['payloadPrunedAt']);
+    }
+
+    /** @return iterable<string, array{?string, int}> */
+    public static function unavailableRecovery(): iterable
+    {
+        yield 'missing server key' => [null, 0];
+        yield 'malformed server key' => ['sk_test_one two', 0];
+        yield 'failed Stripe read' => ['sk_test_housekeeping', 1];
+    }
+
+    #[DataProvider('unavailableRecovery')]
+    public function testUnavailableRecoveryAllowsPruningAndIndependentDeletion(?string $secretKey, int $expectedReads): void
+    {
+        $this->kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.stripe.secretKey' => $secretKey,
+        ]]);
+        $store = new OrderPageStore($this->kirby);
+        $createdAt = new DateTimeImmutable('-8 days');
+        $order = $this->createOrder($store, 'order-alpha', $createdAt);
+        $this->expireDeliveryPayload($store, $order, new DateTimeImmutable());
         $this->createOrder($store, 'order-bravo', $createdAt);
         $store->update('page://order-alpha', static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'checkoutOpenedAt' => $data['createdAt'],
-            'stripeCheckoutSessionId' => 'open-session',
+            'stripeCheckoutSessionId' => 'cs_webhook',
             'stripeShippingRateIds' => [],
         ]);
         $store->update('page://order-bravo', static fn(array $data): array => [
@@ -109,28 +137,27 @@ final class HousekeepingRunnerTest extends KirbyTestCase
             'stripeCheckoutSessionId' => 'opaque-session',
             'stripeShippingRateIds' => [],
         ]);
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->once())->method('retrieveForReconciliation')->with('open-session')->willThrowException(
-            new CheckoutSessionGatewayException(
-                new CheckoutSessionFailure(CheckoutSessionFailureType::Unavailable, true),
-                new RuntimeException('PRIVATE_PROVIDER_FAILURE'),
-            ),
-        );
-        $outcome = $this->runner(store: $store, gateway: $gateway)->run();
+        $webhookCheckoutClient = new WebhookCheckoutClient('page://order-alpha', $createdAt->getTimestamp());
+        $webhookCheckoutClient->httpStatus = 503;
+        ApiRequestor::setHttpClient($webhookCheckoutClient);
 
+        $outcome = (new RuntimeFactory($this->kirby))->housekeepingRunner()->run();
+
+        $this->assertCount($expectedReads, $webhookCheckoutClient->requests);
         $this->assertSame(HousekeepingRunStatus::PartialFailure, $outcome->status());
         $outcomeData = $outcome->toArray();
         $this->assertSame('partial_failure', $outcomeData['status']);
         $this->assertSame(2, $outcomeData['selectedOrders']);
         $this->assertSame(2, $outcomeData['processedOrders']);
-        $this->assertSame(0, $outcomeData['prunedDeliveries']);
+        $this->assertSame(1, $outcomeData['prunedDeliveries']);
         $this->assertSame(1, $outcomeData['deletedOrders']);
         $this->assertSame(0, $outcomeData['recoveredOrders']);
         $this->assertSame(1, $outcomeData['failedOrders']);
         $this->assertSame(HousekeepingErrorCode::PARTIAL_FAILURE, $outcomeData['errorCode']);
-        $this->assertNotNull($store->order('page://order-alpha'));
+        $this->assertSame('open', $store->orderData('page://order-alpha')['checkoutStatus'] ?? null);
+        $this->assertNotNull($this->delivery($store, $store->requirePage($order->id()))['payloadPrunedAt']);
         $this->assertNull($store->order('page://order-bravo'));
-        $this->assertStringNotContainsString('PRIVATE_PROVIDER_FAILURE', OrderData::json((new HousekeepingStateStore($this->kirby))->read()->toArray()));
+        $this->assertStringNotContainsString('PRIVATE_PROVIDER_CANARY', OrderData::json((new HousekeepingStateStore($this->kirby))->read()->toArray()));
     }
 
     public function testDeletesAnAbandonedCreationWithoutContactingStripe(): void
@@ -158,7 +185,7 @@ final class HousekeepingRunnerTest extends KirbyTestCase
             'programmatordev.stripe-checkout' => ['settings' => $settings],
         ]);
         $retentionPolicy = new RetentionPolicy($resolvedSettings);
-        $reconciler = new CheckoutSessionReconciler(
+        $checkoutSessionReconciler = new CheckoutSessionReconciler(
             orders: $store,
             retriever: new CheckoutSessionRetriever($gateway),
             credentialMode: CredentialMode::Test,
@@ -170,7 +197,7 @@ final class HousekeepingRunnerTest extends KirbyTestCase
             orderReferenceSelector: new OrderReferenceSelector($store),
             stateStore: new HousekeepingStateStore($this->kirby),
             retentionPolicy: $retentionPolicy,
-            checkoutSessionReconciler: $reconciler,
+            checkoutSessionReconcilerFactory: static fn(): CheckoutSessionReconciler => $checkoutSessionReconciler,
             batchSize: $batchSize,
         );
     }

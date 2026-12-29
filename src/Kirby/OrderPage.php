@@ -146,13 +146,12 @@ final class OrderPage extends ProtectedOrderPage
                     ARRAY_FILTER_USE_KEY,
                 ));
                 $event = HookDeliveryLedger::event($data, $customFields, LifecycleEventType::OrderCreated, 1);
-                /** @var array<string, mixed> $options */
-                $options = $page->kirby()->options();
-                // Resolve only PHP housekeeping policy: historical order work must not depend on today's storefront Settings.
-                $housekeeping = (new ConfigurationResolver())->housekeeping($options);
+                $lifecycleDeliveryPayloadRetentionDays = (new ConfigurationResolver())->lifecycleDeliveryPayloadRetentionDays(
+                    $page->kirby()->options(),
+                );
                 $creationData = [
                     ...$data,
-                    'lifecycleDeliveries' => [HookDeliveryLedger::pending($event, $housekeeping->lifecycleDeliveryPayloadRetentionDays())],
+                    'lifecycleDeliveries' => [HookDeliveryLedger::pending($event, $lifecycleDeliveryPayloadRetentionDays)],
                 ];
                 // Add intent in memory so the native callback persists the order and its final creation snapshot together, not in two writes.
                 $page->version('latest')->update(['lifecycleDeliveries' => Yaml::encode($creationData['lifecycleDeliveries'])], 'default');

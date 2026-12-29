@@ -98,8 +98,10 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertNotNull($housekeepingAction);
         $this->assertTrue($stripeAction['disabled']);
         $this->assertNull($stripeAction['dialog']);
-        $this->assertTrue($housekeepingAction['disabled']);
-        $this->assertNull($housekeepingAction['dialog']);
+        $this->assertFalse($housekeepingAction['disabled']);
+        $this->assertSame('stripe-checkout/housekeeping/run', $housekeepingAction['dialog']);
+        $attention = array_column($sections['attention']['items'], null, 'id');
+        $this->assertSame($housekeepingAction['dialog'], $attention['housekeepingRun']['buttons'][0]['dialog'] ?? null);
 
         $this->restartWithPermissions([
             'settings.read' => false,
@@ -109,6 +111,7 @@ final class PanelAreaTest extends KirbyTestCase
         ], [
             'programmatordev.stripe-checkout' => [
                 'stripe' => ['secretKey' => 'sk_test_panel_diagnostics'],
+                'housekeeping' => ['batchSize' => 0],
             ],
         ]);
         $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
@@ -118,9 +121,10 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertNotNull($housekeepingAction);
         $this->assertFalse($stripeAction['disabled']);
         $this->assertSame('stripe-checkout/diagnostics/run', $stripeAction['dialog']);
-        $this->assertFalse($housekeepingAction['disabled']);
-        $this->assertSame('stripe-checkout/housekeeping/run', $housekeepingAction['dialog']);
-        $this->assertArrayNotHasKey('theme', $housekeepingAction);
+        $this->assertTrue($housekeepingAction['disabled']);
+        $this->assertNull($housekeepingAction['dialog']);
+        $attention = array_column($sections['attention']['items'], null, 'id');
+        $this->assertSame([], $attention['housekeepingRun']['buttons']);
     }
 
     public function testHousekeepingSectionActionRequiresItsPermission(): void
@@ -134,6 +138,8 @@ final class PanelAreaTest extends KirbyTestCase
         $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
 
         $this->assertNull($sections['operations']['action']);
+        $attention = array_column($sections['attention']['items'], null, 'id');
+        $this->assertSame([], $attention['housekeepingRun']['buttons']);
     }
 
     public function testLifecycleRetryButtonIsHiddenWithoutRetryPermission(): void

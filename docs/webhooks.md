@@ -52,7 +52,9 @@ Use the server key for the same account and mode as the destination. Keep both s
 
 The endpoint verifies the original request bytes with the Stripe SDK and its default five-minute timestamp tolerance. Keep the server clock accurate and preserve the body and `Stripe-Signature` header through any proxy. Stripe can include overlapping signatures during secret rotation. See [Stripe's signature guidance](https://docs.stripe.com/webhooks/signature).
 
-For a supported plugin-owned event, the saved order reference identifies the purchase. The reconciler retrieves current Stripe resources and commits validated payment and Checkout facts together. A browser return is not proof of payment. An older event therefore cannot overwrite a newer payment result merely because it arrives later.
+For a supported plugin-owned event, the saved order reference identifies the purchase. The reconciler uses the server key to retrieve current Stripe resources and commits validated payment and Checkout facts together. The publishable key is unnecessary for this work. A browser return is not proof of payment. An older event therefore cannot overwrite a newer payment result merely because it arrives later.
+
+When a payment change triggers a lifecycle hook, the plugin saves the change and its delivery together. An invalid [payload retention period](configuration.md#order-retention) leaves the prior payment intact and returns `500`. Correct the option before Stripe retries or you resend the event.
 
 When a webhook completes Checkout before the customer returns, the webhook leaves browser session state untouched. The plugin [checks for completion](checkout.md#browser-returns) locally and clears only the unchanged Cart for the same browser and actor without another Stripe request.
 

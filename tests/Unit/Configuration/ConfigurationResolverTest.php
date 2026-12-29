@@ -95,42 +95,23 @@ final class ConfigurationResolverTest extends TestCase
         yield 'negative days' => ['incompleteOrderRetentionDays', '-1'];
     }
 
-    public function testHousekeepingIsPhpOnlyAndValidatesIntegerBounds(): void
+    public function testBatchSizeAndDeliveryRetentionResolveIndependently(): void
     {
-        $resolver = new ConfigurationResolver();
-        $defaults = $resolver->housekeeping([]);
-        $this->assertSame(25, $defaults->batchSize());
-        $this->assertSame(30, $defaults->lifecycleDeliveryPayloadRetentionDays());
-        $configured = $resolver->housekeeping([
+        $configurationResolver = new ConfigurationResolver();
+        $this->assertSame(25, $configurationResolver->housekeepingBatchSize([]));
+        $this->assertSame(30, $configurationResolver->lifecycleDeliveryPayloadRetentionDays([]));
+        $this->assertSame(100, $configurationResolver->housekeepingBatchSize([
             self::PREFIX . '.housekeeping.batchSize' => 100,
+            self::PREFIX . '.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 0,
+        ]));
+        $this->assertSame(14, $configurationResolver->lifecycleDeliveryPayloadRetentionDays([
+            self::PREFIX . '.housekeeping.batchSize' => 0,
             self::PREFIX . '.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 14,
-        ]);
-        $this->assertSame(100, $configured->batchSize());
-        $this->assertSame(14, $configured->lifecycleDeliveryPayloadRetentionDays());
-        $invalid = [
-            ['batchSize' => 0],
-            ['batchSize' => 101],
-            ['batchSize' => 2.5],
-            ['batchSize' => true],
-            ['lifecycleDeliveryPayloadRetentionDays' => 0],
-            ['lifecycleDeliveryPayloadRetentionDays' => null],
-            ['lifecycleDeliveryPayloadRetentionDays' => '30'],
-            ['lifecycleDeliveryPayloadRetentionDays' => 1.5],
-        ];
-
-        foreach ($invalid as $values) {
-            try {
-                $resolver->housekeeping([self::PREFIX => ['housekeeping' => $values]]);
-                $this->fail('Expected invalid housekeeping options to be rejected.');
-            } catch (ConfigurationException $error) {
-                $this->assertSame('housekeeping.' . array_key_first($values), $error->path());
-            }
-        }
-
-        $this->assertSame(2, $resolver->housekeeping([
+        ]));
+        $this->assertSame(2, $configurationResolver->housekeepingBatchSize([
             self::PREFIX => ['housekeeping' => ['batchSize' => 1]],
             self::PREFIX . '.housekeeping.batchSize' => 2,
-        ])->batchSize());
+        ]));
     }
 
     #[DataProvider('invalidRetentionSettings')]
@@ -890,6 +871,38 @@ final class ConfigurationResolverTest extends TestCase
             'configuration.value_invalid',
             'products.fields.images',
         ];
+        $invalidBatchSizes = [
+            'zero' => [0, 'configuration.value_invalid'],
+            'over the limit' => [101, 'configuration.value_invalid'],
+            'fractional' => [2.5, 'configuration.type_invalid'],
+            'boolean' => [true, 'configuration.type_invalid'],
+        ];
+
+        foreach ($invalidBatchSizes as $case => [$value, $errorCode]) {
+            yield 'housekeeping batch size is ' . $case => [
+                $configurationResolver->housekeepingBatchSize(...),
+                [self::PREFIX => ['housekeeping' => ['batchSize' => $value]]],
+                $errorCode,
+                'housekeeping.batchSize',
+            ];
+        }
+
+        $invalidRetentionDays = [
+            'zero' => [0, 'configuration.value_invalid'],
+            'null' => [null, 'configuration.type_invalid'],
+            'a string' => ['30', 'configuration.type_invalid'],
+            'fractional' => [1.5, 'configuration.type_invalid'],
+        ];
+
+        foreach ($invalidRetentionDays as $case => [$value, $errorCode]) {
+            yield 'delivery payload retention is ' . $case => [
+                $configurationResolver->lifecycleDeliveryPayloadRetentionDays(...),
+                [self::PREFIX => ['housekeeping' => ['lifecycleDeliveryPayloadRetentionDays' => $value]]],
+                $errorCode,
+                'housekeeping.lifecycleDeliveryPayloadRetentionDays',
+            ];
+        }
+
         yield 'credential has wrong type' => [
             $configurationResolver->stripe(...),
             [self::PREFIX => ['stripe' => ['secretKey' => false]]],
@@ -899,6 +912,12 @@ final class ConfigurationResolverTest extends TestCase
         yield 'blank credential is invalid' => [
             $configurationResolver->stripe(...),
             [self::PREFIX => ['stripe' => ['secretKey' => '']]],
+            'configuration.value_invalid',
+            'stripe.secretKey',
+        ];
+        yield 'server key contains whitespace' => [
+            $configurationResolver->stripe(...),
+            [self::PREFIX => ['stripe' => ['secretKey' => 'sk_test_one two']]],
             'configuration.value_invalid',
             'stripe.secretKey',
         ];

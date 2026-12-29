@@ -81,13 +81,12 @@ final class LocalDiagnostics
         $options = $this->kirby->options();
         $errors = [];
         $settings = null;
-        $stripe = null;
 
         // Report the Page separately so an invalid PHP override cannot make a readable Page look corrupt.
         try {
             $pageSettings = (new StripeCheckoutPageStore($this->kirby))->settings();
             $hubPage = $pageSettings === null
-                ? $this->check('hubPage', DiagnosticStatus::Warning, 'hubPage.missing')
+                ? $this->check('hubPage', DiagnosticStatus::Warning, 'hubPage.missing', affectedOperations: AffectedOperation::RETENTION_POLICY_OPERATIONS)
                 : $this->check('hubPage', DiagnosticStatus::Pass, 'hubPage.ready');
 
             try {
@@ -100,15 +99,31 @@ final class LocalDiagnostics
                 AffectedOperation::PANEL,
                 AffectedOperation::CART,
                 AffectedOperation::CHECKOUT,
-                AffectedOperation::HOUSEKEEPING,
+                ...AffectedOperation::RETENTION_POLICY_OPERATIONS,
             ]);
         }
 
-        try {
-            $stripe = $runtimeFactory->stripeConfiguration();
-        } catch (ConfigurationException $error) {
-            $errors['stripe'] = $error;
+        // A malformed browser or signing key must not hide a usable server key.
+        $credentialResolvers = [
+            'secretKey' => fn() => $runtimeFactory->stripeServerConfiguration()->secretKey(),
+            'publishableKey' => fn() => $configurationResolver->stripePublishableKey($options),
+            'webhookSecret' => fn() => $configurationResolver->stripeWebhookSecret($options),
+        ];
+        $credentials = [];
+
+        foreach ($credentialResolvers as $key => $resolve) {
+            try {
+                $credentials[$key] = $resolve();
+            } catch (ConfigurationException $error) {
+                $errors[$key] = $error;
+            }
         }
+
+        $stripe = new StripeConfiguration(
+            secretKey: $credentials['secretKey'] ?? null,
+            publishableKey: $credentials['publishableKey'] ?? null,
+            webhookSecret: $credentials['webhookSecret'] ?? null,
+        );
 
         // Resolve the same options as their callers without executing store callbacks.
         $sections = [
@@ -117,7 +132,8 @@ final class LocalDiagnostics
             'products' => $configurationResolver->products(...),
             'shipping' => $configurationResolver->shippingResolver(...),
             'orders' => $configurationResolver->orderNumberFormatter(...),
-            'housekeeping' => $configurationResolver->housekeeping(...),
+            'housekeeping' => $configurationResolver->housekeepingBatchSize(...),
+            'lifecycleDeliveryPayloadRetentionDays' => $configurationResolver->lifecycleDeliveryPayloadRetentionDays(...),
             'translations' => $configurationResolver->translations(...),
         ];
 
@@ -135,7 +151,7 @@ final class LocalDiagnostics
             $checks[] = $this->check('configuration', DiagnosticStatus::Pass, 'configuration.ready');
         }
 
-        $checks = [...$checks, $hubPage, ...$this->credentialChecks($stripe, $settings)];
+        $checks = [...$checks, $hubPage, ...$this->credentialChecks($stripe, $settings, $errors)];
         $checks[] = match (true) {
             $settings === null => $this->check('currency', DiagnosticStatus::NotVerifiable, 'setting.unknown'),
             $settings->currency() === null => $this->check(
@@ -147,16 +163,19 @@ final class LocalDiagnostics
             default => $this->check('currency', DiagnosticStatus::Pass, 'setting.ready'),
         };
 
-        if ($settings === null || $stripe === null) {
+        if ($settings === null) {
             return $checks;
         }
 
-        if ($settings->usesLocalTaxCodes()) {
-            $checks[] = $this->taxCodes($runtimeFactory);
-        }
+        // Catalogue caches are scoped to the server key. Destinations can still be checked with an unknown mode.
+        if (isset($errors['secretKey']) === false) {
+            if ($settings->usesLocalTaxCodes()) {
+                $checks[] = $this->taxCodes($runtimeFactory);
+            }
 
-        if ($settings->priceSource() === PriceSource::Stripe) {
-            $checks[] = $this->prices($runtimeFactory, $settings->currency());
+            if ($settings->priceSource() === PriceSource::Stripe) {
+                $checks[] = $this->prices($runtimeFactory, $settings->currency());
+            }
         }
 
         return [...$checks, ...$this->destinationChecks($settings, $stripe->secretKeyMode())];
@@ -174,59 +193,72 @@ final class LocalDiagnostics
             if ($error->errorCode() === ConfigurationErrorCode::ROOT_INVALID) {
                 return [$this->failure('configuration', $error, affectedOperations: [
                     AffectedOperation::CART,
-                    ...AffectedOperation::STRIPE_SERVER_OPERATIONS,
+                    AffectedOperation::CHECKOUT,
+                    AffectedOperation::WEBHOOK,
+                    AffectedOperation::ORDER_SYNC,
+                    AffectedOperation::HOUSEKEEPING,
+                    AffectedOperation::REMOTE_DIAGNOSTICS,
                 ])];
             }
 
             $affectedOperations = match ($section) {
-                'settings' => [AffectedOperation::CART, AffectedOperation::CHECKOUT, AffectedOperation::HOUSEKEEPING],
-                'stripe' => AffectedOperation::STRIPE_SERVER_OPERATIONS,
+                'settings' => [AffectedOperation::CART, AffectedOperation::CHECKOUT, ...AffectedOperation::RETENTION_POLICY_OPERATIONS],
+                'secretKey' => AffectedOperation::STRIPE_SERVER_OPERATIONS,
+                'publishableKey' => [AffectedOperation::CHECKOUT],
+                'webhookSecret' => [AffectedOperation::CHECKOUT, AffectedOperation::WEBHOOK],
                 'cart' => [AffectedOperation::CART],
                 'cartRenderer' => [AffectedOperation::CART_HTML],
                 'products', 'shipping' => [AffectedOperation::CART, AffectedOperation::CHECKOUT],
                 'orders' => [AffectedOperation::CHECKOUT],
-                'housekeeping' => [AffectedOperation::HOUSEKEEPING],
+                'housekeeping' => $error->path() === 'housekeeping'
+                    ? [AffectedOperation::CHECKOUT, AffectedOperation::WEBHOOK, AffectedOperation::ORDER_SYNC, AffectedOperation::HOUSEKEEPING]
+                    : [AffectedOperation::HOUSEKEEPING],
+                'lifecycleDeliveryPayloadRetentionDays' => [
+                    AffectedOperation::CHECKOUT,
+                    AffectedOperation::WEBHOOK,
+                    AffectedOperation::ORDER_SYNC,
+                    AffectedOperation::HOUSEKEEPING_RECOVERY,
+                ],
                 default => [],
             };
 
-            // A malformed Cart group blocks the whole Cart. Report it once, before the narrower renderer check.
+            // Several independent options can fail because of the same malformed group.
             $failures[$error->path()] ??= $this->failure('configuration.' . $section, $error, affectedOperations: $affectedOperations);
         }
 
         return array_values($failures);
     }
 
-    /** @return list<DiagnosticCheck> */
-    private function credentialChecks(?StripeConfiguration $stripe, ?Settings $settings): array
+    /**
+     * @param array<string, ConfigurationException> $errors
+     * @return list<DiagnosticCheck>
+     */
+    private function credentialChecks(StripeConfiguration $stripe, ?Settings $settings, array $errors): array
     {
-        if ($stripe === null) {
-            $checks = [];
-
-            foreach (['secretKey', 'publishableKey', 'webhookSecret'] as $id) {
-                $checks[] = $this->check($id, DiagnosticStatus::NotVerifiable, 'credential.unknown');
-            }
-
-            return $checks;
-        }
-
-        $checks = [];
-        $checks[] = $this->credential(
-            code: 'secretKey',
-            configured: $stripe->hasSecretKey(),
-            mode: $stripe->secretKeyMode(),
-            affectedOperations: AffectedOperation::STRIPE_SERVER_OPERATIONS,
-        );
-        $checks[] = $this->publishableKey($stripe, $settings);
-        $checks[] = $stripe->hasWebhookSecret()
-            ? $this->check('webhookSecret', DiagnosticStatus::Pass, 'webhookSecret.configured')
-            : $this->check(
-                code: 'webhookSecret',
-                status: DiagnosticStatus::Warning,
-                messageKey: 'credential.missing',
-                affectedOperations: [AffectedOperation::CHECKOUT, AffectedOperation::WEBHOOK],
-            );
-
-        return $checks;
+        // Invalid options are already reported by path. Do not also describe them as missing.
+        return [
+            isset($errors['secretKey'])
+                ? $this->check('secretKey', DiagnosticStatus::NotVerifiable, 'credential.unknown')
+                : $this->credential(
+                    code: 'secretKey',
+                    configured: $stripe->hasSecretKey(),
+                    mode: $stripe->secretKeyMode(),
+                    affectedOperations: AffectedOperation::STRIPE_SERVER_OPERATIONS,
+                ),
+            isset($errors['publishableKey'])
+                ? $this->check('publishableKey', DiagnosticStatus::NotVerifiable, 'credential.unknown')
+                : $this->publishableKey($stripe, $settings),
+            match (true) {
+                isset($errors['webhookSecret']) => $this->check('webhookSecret', DiagnosticStatus::NotVerifiable, 'credential.unknown'),
+                $stripe->hasWebhookSecret() => $this->check('webhookSecret', DiagnosticStatus::Pass, 'webhookSecret.configured'),
+                default => $this->check(
+                    code: 'webhookSecret',
+                    status: DiagnosticStatus::Warning,
+                    messageKey: 'credential.missing',
+                    affectedOperations: [AffectedOperation::CHECKOUT, AffectedOperation::WEBHOOK],
+                ),
+            },
+        ];
     }
 
     private function publishableKey(StripeConfiguration $stripe, ?Settings $settings): DiagnosticCheck
