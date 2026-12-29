@@ -49,12 +49,13 @@ final class CheckoutSessionReconciler
     public function syncOrder(string $pageUuid): ReconciliationResult
     {
         try {
-            $data = $this->orders->orderData($pageUuid);
+            $storedOrder = $this->orders->readOrder($pageUuid);
 
-            if ($data === null) {
+            if ($storedOrder === null) {
                 return ReconciliationResult::failed(PersistenceErrorCode::ORDER_UNAVAILABLE);
             }
 
+            $data = $storedOrder->data;
             $sessionId = $data['stripeCheckoutSessionId'] ?? null;
 
             if ($sessionId === null) {
@@ -66,10 +67,9 @@ final class CheckoutSessionReconciler
             }
 
             return $this->reconcileOrder(
-                pageUuid: $pageUuid,
+                storedOrder: $storedOrder,
                 sessionId: OrderData::string($sessionId),
                 trigger: null,
-                baseline: $data,
                 refreshFinancials: true,
             );
         } catch (CheckoutSessionException $error) {
@@ -91,13 +91,15 @@ final class CheckoutSessionReconciler
      */
     public function reconcile(string $pageUuid, string $sessionId, ?Event $event = null): OrderPage
     {
-        return $this->reconcileResult($pageUuid, $sessionId, $event)->orderPageOrFail();
+        $storedOrder = $this->orders->readOrder($pageUuid) ?? throw new OrderDataException();
+
+        return $this->reconcileResult($storedOrder, $sessionId, $event)->orderPageOrFail();
     }
 
     /** Reconciles current provider state while retaining transient facts needed by the immediate caller. */
-    public function reconcileResult(string $pageUuid, string $sessionId, ?Event $event = null): ReconciliationResult
+    public function reconcileResult(StoredOrder $storedOrder, string $sessionId, ?Event $event = null): ReconciliationResult
     {
-        $data = $this->orders->orderData($pageUuid) ?? throw new OrderDataException();
+        $data = $storedOrder->data;
         $observation = null;
 
         if ($this->matchesCredentialMode($data) === false) {
@@ -135,10 +137,9 @@ final class CheckoutSessionReconciler
         }
 
         return $this->reconcileOrder(
-            pageUuid: $pageUuid,
+            storedOrder: $storedOrder,
             sessionId: $sessionId,
             trigger: $trigger,
-            baseline: $data,
             observation: $observation,
         );
     }
@@ -162,108 +163,76 @@ final class CheckoutSessionReconciler
         }
 
         return $this->reconcileOrder(
-            pageUuid: OrderData::pageUuid($data['uuid']),
+            storedOrder: $storedOrder,
             sessionId: $sessionId,
             trigger: null,
-            baseline: $data,
         );
     }
 
-    public function refundCorrelation(Event $event): ?RefundCorrelation
+    public function financialCorrelation(Event $event): RefundCorrelation|DisputeCorrelation|null
     {
         try {
-            return ($this->refundRetriever ?? throw new OrderDataException())->correlate($event, $this->credentialMode);
+            $retriever = in_array($event->type, ReconciliationEvent::REFUND_TYPES, true)
+                ? $this->refundRetriever
+                : $this->disputeRetriever;
+
+            return ($retriever ?? throw new OrderDataException())->correlate($event, $this->credentialMode);
         } catch (OrderDataException $error) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE, previous: $error);
         }
     }
 
-    public function reconcileRefund(RefundCorrelation $correlation): OrderPage
+    public function reconcileFinancialEvent(RefundCorrelation|DisputeCorrelation $correlation): OrderPage
     {
         try {
-            $data = $this->orders->orderData($correlation->pageUuid) ?? throw new OrderDataException();
-            $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
+            $storedOrder = $this->orders->readOrder($correlation->pageUuid) ?? throw new OrderDataException();
+            $data = $storedOrder->data;
+            $resource = $correlation instanceof RefundCorrelation ? $correlation->refund : $correlation->dispute;
 
-            if (($checkoutAttempt['credentialMode'] ?? null) !== $this->credentialMode->value) {
+            if ($this->matchesCredentialMode($data) === false) {
                 throw new OrderDataException();
             }
 
-            if (isset($data['stripePaymentIntentId']) && $data['stripePaymentIntentId'] !== $correlation->refund->stripePaymentIntentId()) {
+            if (isset($data['stripePaymentIntentId']) && $data['stripePaymentIntentId'] !== $resource->stripePaymentIntentId()) {
                 throw new OrderDataException();
             }
 
-            if ($data['currency'] !== $correlation->refund->amount()->getCurrency()->getCurrencyCode()) {
+            if ($data['currency'] !== $resource->amount()->getCurrency()->getCurrencyCode()) {
                 throw new OrderDataException();
             }
-
-            $sessionId = isset($data['stripeCheckoutSessionId']) ? OrderData::string($data['stripeCheckoutSessionId']) : null;
 
             return $this->reconcileOrder(
-                pageUuid: $correlation->pageUuid,
-                sessionId: $sessionId,
+                storedOrder: $storedOrder,
+                sessionId: OrderData::nullableString($data['stripeCheckoutSessionId'] ?? null),
                 trigger: $correlation->trigger,
-                baseline: $data,
-                refundCorrelation: $correlation,
+                financialCorrelation: $correlation,
             )->orderPageOrFail();
         } catch (OrderDataException $error) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE, previous: $error);
         }
     }
 
-    public function disputeCorrelation(Event $event): ?DisputeCorrelation
-    {
-        try {
-            return ($this->disputeRetriever ?? throw new OrderDataException())->correlate($event, $this->credentialMode);
-        } catch (OrderDataException $error) {
-            throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE, previous: $error);
-        }
-    }
-
-    public function reconcileDispute(DisputeCorrelation $correlation): OrderPage
-    {
-        try {
-            $data = $this->orders->orderData($correlation->pageUuid) ?? throw new OrderDataException();
-            $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
-
-            if (($checkoutAttempt['credentialMode'] ?? null) !== $this->credentialMode->value) {
-                throw new OrderDataException();
-            }
-
-            if (isset($data['stripePaymentIntentId']) && $data['stripePaymentIntentId'] !== $correlation->dispute->stripePaymentIntentId()) {
-                throw new OrderDataException();
-            }
-
-            if ($data['currency'] !== $correlation->dispute->amount()->getCurrency()->getCurrencyCode()) {
-                throw new OrderDataException();
-            }
-
-            $sessionId = isset($data['stripeCheckoutSessionId']) ? OrderData::string($data['stripeCheckoutSessionId']) : null;
-
-            return $this->reconcileOrder(
-                pageUuid: $correlation->pageUuid,
-                sessionId: $sessionId,
-                trigger: $correlation->trigger,
-                baseline: $data,
-                disputeCorrelation: $correlation,
-            )->orderPageOrFail();
-        } catch (OrderDataException $error) {
-            throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE, previous: $error);
-        }
-    }
-
-    /** @param array<string, mixed> $baseline */
     private function reconcileOrder(
-        string $pageUuid,
+        StoredOrder $storedOrder,
         ?string $sessionId,
         ?ReconciliationEvent $trigger,
-        array $baseline,
         ?CheckoutSessionObservation $observation = null,
-        ?RefundCorrelation $refundCorrelation = null,
-        ?DisputeCorrelation $disputeCorrelation = null,
+        RefundCorrelation|DisputeCorrelation|null $financialCorrelation = null,
         bool $refreshFinancials = false,
     ): ReconciliationResult {
-        // Attempts belong to a specific provider Event, not manual refreshes or conflict re-reads.
+        $baseline = $storedOrder->data;
+        $pageUuid = OrderData::pageUuid($baseline['uuid']);
+
+        // Only a fully correlated, processed Event can skip the write lock.
+        // Another request can still finish between this read and the locked attempt below.
         if ($trigger !== null) {
+            /** @var list<array<string, mixed>> $entries */
+            $entries = $baseline['events'] ?? [];
+
+            if (StripeEventLedger::isComplete($entries, $trigger)) {
+                return ReconciliationResult::committed(orderPage: $storedOrder->orderPage, updated: false, checkoutStatusChanged: false);
+            }
+
             $recordAttempt = static function (array $data) use ($trigger): array {
                 /** @var array<string, mixed> $data */
                 /** @var list<array<string, mixed>> $entries */
@@ -292,7 +261,7 @@ final class CheckoutSessionReconciler
         try {
             if ($sessionId === null) {
                 // Parent ownership already identifies this order; record lookup failures in its Event ledger too.
-                $paymentIntentId = $refundCorrelation?->refund->stripePaymentIntentId() ?? $disputeCorrelation?->dispute->stripePaymentIntentId() ?? throw new OrderDataException();
+                $paymentIntentId = $trigger->stripePaymentIntentId ?? throw new OrderDataException();
                 $sessionId = $this->retriever->sessionForPaymentIntent($paymentIntentId)
                     ?? throw new CheckoutSessionException(CheckoutErrorCode::SESSION_UNAVAILABLE, retryable: true);
             }
@@ -310,10 +279,12 @@ final class CheckoutSessionReconciler
                 }
 
                 // Null means a family was not read; preserve its saved collection independently of the other family.
-                $refunds = $refundCorrelation === null ? null
-                    : ($this->refundRetriever ?? throw new OrderDataException())->retrieve($refundCorrelation, $observation);
-                $disputes = $disputeCorrelation === null ? null
-                    : ($this->disputeRetriever ?? throw new OrderDataException())->retrieve($disputeCorrelation, $observation);
+                $refunds = $financialCorrelation instanceof RefundCorrelation
+                    ? ($this->refundRetriever ?? throw new OrderDataException())->retrieve($financialCorrelation, $observation)
+                    : null;
+                $disputes = $financialCorrelation instanceof DisputeCorrelation
+                    ? ($this->disputeRetriever ?? throw new OrderDataException())->retrieve($financialCorrelation, $observation)
+                    : null;
 
                 if ($refreshFinancials) {
                     $paymentIntentId = $observation->payment()->stripePaymentIntentId();

@@ -146,13 +146,13 @@ final readonly class HousekeepingRunner
             return false;
         }
 
-        $data = $this->orders->orderData($pageUuid);
+        $storedOrder = $this->orders->readOrder($pageUuid);
 
-        if ($data === null) {
+        if ($storedOrder === null) {
             return false;
         }
 
-        $sessionId = $this->retentionPolicy->sessionIdForRecovery($data, $checkedAt);
+        $sessionId = $this->retentionPolicy->sessionIdForRecovery($storedOrder->data, $checkedAt);
 
         if ($sessionId === null) {
             return false;
@@ -161,7 +161,7 @@ final readonly class HousekeepingRunner
         // Local pruning and confirmed deletions can run without Stripe credentials.
         // Only a known Session needs a read, without acknowledging an event or refreshing financial collections.
         $checkoutSessionReconciler = ($this->checkoutSessionReconcilerFactory)();
-        $reconciliationResult = $checkoutSessionReconciler->reconcileResult($pageUuid, $sessionId);
+        $reconciliationResult = $checkoutSessionReconciler->reconcileResult($storedOrder, $sessionId);
 
         return $reconciliationResult->checkoutStatusChanged();
     }

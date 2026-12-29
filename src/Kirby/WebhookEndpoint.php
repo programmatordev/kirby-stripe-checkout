@@ -125,12 +125,8 @@ final class WebhookEndpoint
             return self::HTTP_BAD_REQUEST;
         }
 
-        if (in_array($type, ReconciliationEvent::REFUND_TYPES, true)) {
-            return $this->processRefund($event);
-        }
-
-        if (in_array($type, ReconciliationEvent::DISPUTE_TYPES, true)) {
-            return $this->processDispute($event);
+        if (in_array($type, ReconciliationEvent::FINANCIAL_TYPES, true)) {
+            return $this->processFinancialEvent($event);
         }
 
         $metadata = $object['metadata'] ?? [];
@@ -147,13 +143,14 @@ final class WebhookEndpoint
         $pageUuid = is_string($pageUuid) ? $pageUuid : null;
 
         try {
-            $data = $pageUuid === null ? null : $this->orders->orderData($pageUuid);
+            $storedOrder = $pageUuid === null ? null : $this->orders->readOrder($pageUuid);
 
-            if ($data === null) {
+            if ($storedOrder === null) {
                 return $this->failure($event, $pageUuid, self::HTTP_INTERNAL_SERVER_ERROR);
             }
 
             if ($type === Event::PAYMENT_INTENT_REQUIRES_ACTION) {
+                $data = $storedOrder->data;
                 $sessionId = $data['stripeCheckoutSessionId'] ?? null;
 
                 // An early action needs the saved Session backlink, not completion or a pending-payment transition.
@@ -178,7 +175,7 @@ final class WebhookEndpoint
                 return $this->failure($event, $pageUuid, self::HTTP_INTERNAL_SERVER_ERROR);
             }
 
-            (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcile($pageUuid, $sessionId, $event);
+            (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcileResult($storedOrder, $sessionId, $event);
 
             return self::HTTP_NO_CONTENT;
         } catch (Throwable $error) {
@@ -186,41 +183,20 @@ final class WebhookEndpoint
         }
     }
 
-    private function processRefund(Event $event): int
+    private function processFinancialEvent(Event $event): int
     {
         $pageUuid = null;
 
         try {
             $reconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
-            $correlation = $reconciler->refundCorrelation($event);
+            $correlation = $reconciler->financialCorrelation($event);
 
             if ($correlation === null) {
                 return self::HTTP_NO_CONTENT;
             }
 
             $pageUuid = $correlation->pageUuid;
-            $reconciler->reconcileRefund($correlation);
-
-            return self::HTTP_NO_CONTENT;
-        } catch (Throwable $error) {
-            return $this->processingFailure($event, $pageUuid, $error);
-        }
-    }
-
-    private function processDispute(Event $event): int
-    {
-        $pageUuid = null;
-
-        try {
-            $reconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
-            $correlation = $reconciler->disputeCorrelation($event);
-
-            if ($correlation === null) {
-                return self::HTTP_NO_CONTENT;
-            }
-
-            $pageUuid = $correlation->pageUuid;
-            $reconciler->reconcileDispute($correlation);
+            $reconciler->reconcileFinancialEvent($correlation);
 
             return self::HTTP_NO_CONTENT;
         } catch (Throwable $error) {

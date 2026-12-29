@@ -29,6 +29,7 @@ use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\OrderReferenceSelector;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderHookDispatcher;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\OrderWriteLock;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEvent;
@@ -201,9 +202,12 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $gateway = $this->gateway($this->record('complete', 'paid', 'succeeded'));
         $reconciler = $this->reconciler($gateway);
         $event = $this->event();
-        $reconciler->reconcile($this->order->pageUuid(), 'cs_current', $event);
+        $page = $reconciler->reconcile($this->order->pageUuid(), 'cs_current', $event);
         $before = $this->data();
-        $reconciler->reconcile($this->order->pageUuid(), 'cs_current', $event);
+
+        // A processed Event needs no new write, even if another writer holds the lock.
+        OrderWriteLock::run($this->kirby, $page->id(), fn() => $reconciler->reconcile($this->order->pageUuid(), 'cs_current', $event));
+
         $this->assertSame($before, $this->data());
         $this->assertCount(1, $gateway->reconciliationRetrievals);
         $reconciler->reconcile($this->order->pageUuid(), 'cs_current', $this->event('checkout.session.async_payment_succeeded', 'evt_other'));
