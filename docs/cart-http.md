@@ -192,7 +192,7 @@ Failures contain `error.code` and a translated `error.message`, plus `field`, `i
 | 409 | Stale revision: `cart.revision_conflict` |
 | 415 | Unsupported body content type: `request.unsupported_media_type` |
 | 422 | Invalid selection/quantity, line limit, unavailable product or incomplete configuration |
-| 503 | Stripe Price retrieval temporarily unavailable: `product.resolution_unavailable` |
+| 503 | Product lookup, Stripe Price retrieval or a purchase hook temporarily failed: `product.resolution_unavailable` |
 | 500 | Unexpected failure: `internal.error` |
 
 Validation codes include `selection.invalid`, `selection.quantity_invalid`, `selection.line_limit_exceeded`, `shipping.country_invalid`, `product.unavailable`, `product.invalid` and `configuration.not_ready`. Unknown, draft and otherwise unavailable products deliberately share a non-disclosing error. Cart/line read errors retain the PHP API's `cart.*` codes. Method/representation rejections have an empty body.

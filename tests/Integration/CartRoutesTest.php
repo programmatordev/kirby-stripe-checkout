@@ -557,6 +557,19 @@ final class CartRoutesTest extends KirbyTestCase
         $this->assertTrue($this->cart()->isEmpty());
     }
 
+    public function testCustomProductResolverFailureReportsTemporaryUnavailabilityWithoutAddingTheItem(): void
+    {
+        $this->restart(['products' => [
+            'resolver' => static fn(): never => throw new RuntimeException('Private catalogue error'),
+        ]]);
+
+        $response = $this->send('POST', '/items', ['reference' => 'shirt']);
+
+        $this->assertSame(503, $response->code());
+        $this->assertSame('product.resolution_unavailable', $this->data($response, 'error.code'));
+        $this->assertTrue($this->cart()->isEmpty());
+    }
+
     public function testMissingAndDraftProductsAreUnavailable(): void
     {
         $draft = $this->kirby->site()->createChild([

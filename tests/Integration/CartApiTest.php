@@ -957,7 +957,8 @@ final class CartApiTest extends KirbyTestCase
         $this->kirby->impersonate(null);
         $state->fail = true;
         $invalid = $this->cart();
-        $this->assertSame('Este produto ou as opções escolhidas já não estão disponíveis.', $invalid->errors()[0]->message());
+        $this->assertSame('cart.provider_unavailable', $invalid->errors()[0]->code());
+        $this->assertSame('A informação do produto está temporariamente indisponível. Tente novamente.', $invalid->errors()[0]->message());
         $this->assertStringNotContainsString('secret_token', serialize($invalid->errors()));
         $invalid->clear();
         $this->assertTrue($invalid->isEmpty());

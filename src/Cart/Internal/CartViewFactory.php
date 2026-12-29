@@ -168,6 +168,7 @@ final class CartViewFactory
             $error instanceof ProductException => match ($error->errorCode()) {
                 ProductErrorCode::CURRENCY_MISSING => CartErrorCode::CONFIGURATION_INVALID,
                 ProductErrorCode::STRIPE_PRICE_UNAVAILABLE,
+                ProductErrorCode::RESOLVER_FAILED,
                 ProductErrorCode::PURCHASE_HOOK_FAILED => CartErrorCode::PROVIDER_UNAVAILABLE,
                 ProductErrorCode::REQUEST_INVALID => CartErrorCode::SELECTION_INVALID,
                 default => CartErrorCode::PRODUCT_UNAVAILABLE,
