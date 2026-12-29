@@ -2233,6 +2233,20 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
     }
 
+    public function testCartCheckoutRejectsAReplacementProductBeforeCreatingAnOrder(): void
+    {
+        $reference = 'product';
+        $this->restart(options: ['products' => ['resolver' => static function () use (&$reference): Product {
+            return new Product($reference, 'Shirt', false, new Price(Money::of('16', 'EUR')));
+        }]]);
+        $body = $this->submission(CheckoutSource::Cart);
+        $reference = 'replacement';
+
+        $this->assertError($this->send($body), 409, 'product.unavailable', false);
+        $this->assertCount(0, $this->requests);
+        $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
+    }
+
     public function testMalformedDirectCountryIsRejectedBeforeAndAfterBinding(): void
     {
         $body = $this->submission();

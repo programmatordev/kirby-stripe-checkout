@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Stripe\Price;
 
+use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
+use ProgrammatorDev\StripeCheckout\Product\ProductErrorCode;
+use Stripe\ErrorObject;
+use Stripe\Exception\InvalidRequestException;
 use Stripe\Price;
 use Stripe\Product;
 use Stripe\StripeClient;
@@ -44,9 +48,17 @@ final class StripeApiPriceProvider implements PriceProviderInterface
 
     public function retrieve(string $priceId): PriceRecord
     {
-        $price = $this->client->prices->retrieve($priceId, [
-            'expand' => ['product'],
-        ]);
+        try {
+            $price = $this->client->prices->retrieve($priceId, [
+                'expand' => ['product'],
+            ]);
+        } catch (InvalidRequestException $error) {
+            if ($error->getStripeCode() === ErrorObject::CODE_RESOURCE_MISSING) {
+                throw new InvalidProductException(ProductErrorCode::STRIPE_PRICE_INELIGIBLE, $error);
+            }
+
+            throw $error;
+        }
 
         return $this->record($price);
     }

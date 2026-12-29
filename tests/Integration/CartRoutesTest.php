@@ -880,6 +880,27 @@ final class CartRoutesTest extends KirbyTestCase
         $this->assertSame($requests, $state->requests, 'Clearing must not contact Stripe, even during an outage.');
     }
 
+    public function testMissingStripePriceIsUnavailableRatherThanRetryable(): void
+    {
+        $this->restart([
+            'settings' => ['priceSource' => 'stripe'],
+            'stripe' => ['secretKey' => 'sk_test_fixture'],
+        ]);
+        $page = $this->product()->update(['stripePrice' => 'price_removed']);
+        $client = $this->createMock(ClientInterface::class);
+        $client->method('request')->willReturn([json_encode(['error' => [
+            'type' => 'invalid_request_error',
+            'code' => 'resource_missing',
+            'message' => 'No such price',
+        ]], JSON_THROW_ON_ERROR), 404, []]);
+        ApiRequestor::setHttpClient($client);
+
+        $response = $this->send('POST', '/items', ['reference' => $page->id()]);
+        $this->assertSame(422, $response->code());
+        $this->assertSame('product.unavailable', $this->data($response, 'error.code'));
+        $this->assertTrue($this->cart()->isEmpty());
+    }
+
     private function product(): Page
     {
         return $this->kirby->site()->createChild(['slug' => 'shirt', 'template' => 'default', 'content' => ['title' => 'Shirt', 'price' => '16.00']])->changeStatus('unlisted');

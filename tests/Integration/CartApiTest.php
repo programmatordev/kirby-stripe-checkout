@@ -808,6 +808,14 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame('cart.product_unavailable', $cart->errors()[0]->code());
         $this->assertNull($cart->items()[0]->product());
         $this->assertSame($original->revision(), $cart->revision());
+
+        try {
+            $cart->update($cart->items()[0]->id(), 2);
+            $this->fail('A quantity update cannot substitute a different product.');
+        } catch (CartException $error) {
+            $this->assertSame('cart.product_unavailable', $error->errorCode());
+            $this->assertSame($original->revision(), $cart->revision());
+        }
     }
 
     public function testMissingCurrencyProducesAnErrorInsteadOfAFalseZeroSubtotal(): void

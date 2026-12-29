@@ -35,7 +35,7 @@ Each domain owns its codes. Common examples are:
 
 These namespaces are relative to `ProgrammatorDev\StripeCheckout`. Other domain classes follow the same `*ErrorCode` naming pattern.
 
-An error can be mapped to a safer code at a public boundary. For example, unavailable Tax Code catalogue data is `tax.catalogue_unavailable` during product resolution, but Cart presents it as `CartErrorCode::PROVIDER_UNAVAILABLE`. Compare the code returned by the API you are using.
+An error can be mapped to a safer code at a public boundary. For example, the Cart API reports a missing Stripe Price as `product.unavailable` and a temporary lookup failure as `product.resolution_unavailable`. Compare the code returned by the API you are using.
 
 Translation keys remain literal strings; use the existing keys when [overriding messages](translations.md). Stripe-owned codes and provider statuses also remain strings. Constants list the plugin's own codes, not every error Stripe or custom integration code can return.
 

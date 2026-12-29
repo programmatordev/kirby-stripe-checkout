@@ -10,6 +10,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestData;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ProductRequestNormalizer;
+use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
@@ -236,7 +237,7 @@ final class ProductRequestDataTest extends TestCase
             new StripePriceReference('price_fixture'),
         ));
 
-        $this->expectException(CheckoutInputException::class);
+        $this->expectException(InvalidProductException::class);
         $requestNormalizer->withQuantity(new ProductRequest('canonical-product'), 2);
     }
 

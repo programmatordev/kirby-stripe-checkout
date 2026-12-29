@@ -40,9 +40,9 @@ final class ProductRequestNormalizer
         return new ProductRequest($product->reference(), $request->quantity(), $request->selectedOptions());
     }
 
-    public function acceptCartRequest(Product $product, ProductRequest $request): ProductRequest
+    public function acceptCartRequest(Product $product, ProductRequest $request, bool $fromSavedCart = false): ProductRequest
     {
-        $purchaseItem = PurchaseItem::select($product, $request);
+        $purchaseItem = PurchaseItem::select($product, $request, $fromSavedCart);
 
         if ($this->acceptCartPurchase !== null) {
             ($this->acceptCartPurchase)($purchaseItem);
@@ -64,6 +64,8 @@ final class ProductRequestNormalizer
     {
         $product = $this->resolveProduct($existing->reference());
 
-        return $this->acceptCartRequest($product, new ProductRequest($existing->reference(), $quantity, $existing->selectedOptions()));
+        $request = new ProductRequest($existing->reference(), $quantity, $existing->selectedOptions());
+
+        return $this->acceptCartRequest($product, $request, fromSavedCart: true);
     }
 }

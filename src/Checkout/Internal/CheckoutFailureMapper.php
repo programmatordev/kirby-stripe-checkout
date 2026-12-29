@@ -143,7 +143,7 @@ final readonly class CheckoutFailureMapper
     {
         return match ($failure->errorCode()) {
             ProductErrorCode::REQUEST_INVALID, ProductErrorCode::SELECTED_OPTIONS_INVALID => SelectionErrorCode::INVALID,
-            ProductErrorCode::NOT_FOUND, ProductErrorCode::UNAVAILABLE, ProductErrorCode::VARIANT_UNAVAILABLE,
+            ProductErrorCode::NOT_FOUND, ProductErrorCode::RESOLVER_CHANGED_REQUEST, ProductErrorCode::UNAVAILABLE, ProductErrorCode::VARIANT_UNAVAILABLE,
             ProductErrorCode::STRIPE_PRICE_INELIGIBLE, ProductErrorCode::STRIPE_PRODUCT_INELIGIBLE => ProductErrorCode::UNAVAILABLE,
             ProductErrorCode::STRIPE_PRICE_UNAVAILABLE, ProductErrorCode::RESOLVER_FAILED, ProductErrorCode::PURCHASE_HOOK_FAILED => ProductErrorCode::RESOLUTION_UNAVAILABLE,
             ProductErrorCode::PRICE_SOURCE_MISMATCH => ProductErrorCode::PRICE_SOURCE_MISMATCH,
