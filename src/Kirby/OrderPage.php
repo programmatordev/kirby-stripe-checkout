@@ -136,7 +136,7 @@ final class OrderPage extends ProtectedOrderPage
                 $data = OrderSerializer::decode($content, $page->intendedTemplate()->name(), $page->slug());
 
                 // Valid data is not necessarily unchanged data: native hooks may edit custom fields, but cannot replace the purchase facts.
-                if (OrderSerializer::hash($data) !== OrderSerializer::hash($initialData)) {
+                if (OrderData::normalize($data) !== OrderData::normalize($initialData)) {
                     throw new OrderStorageException(PersistenceErrorCode::VERIFY_FAILED);
                 }
 
@@ -176,7 +176,7 @@ final class OrderPage extends ProtectedOrderPage
 
         // Include the frozen delivery record in verification.
         // Later custom-field edits are allowed, but must not rewrite the initial event's snapshot.
-        if (OrderSerializer::hash($store->data($page)) !== OrderSerializer::hash($creationData)) {
+        if (OrderData::normalize($store->data($page)) !== OrderData::normalize($creationData)) {
             throw new OrderStorageException(PersistenceErrorCode::VERIFY_FAILED);
         }
 

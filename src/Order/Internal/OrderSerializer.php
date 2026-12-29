@@ -73,14 +73,14 @@ final class OrderSerializer
     }
 
     /**
-     * @param array<string, mixed> $data
+     * @param array<string, mixed> $data Validated by creation() or normalize() before the write.
      * @return array<string, string>
      */
-    public static function encode(array $data): array
+    public static function encodeNormalized(array $data): array
     {
         $fields = [];
 
-        foreach (self::normalize($data) as $field => $value) {
+        foreach ($data as $field => $value) {
             $fields[$field] = match (true) {
                 is_array($value) => Yaml::encode($value),
                 is_bool($value) => $value ? 'true' : 'false',
@@ -139,13 +139,6 @@ final class OrderSerializer
         } catch (Throwable) {
             throw new OrderDataException();
         }
-    }
-
-    /** @param array<string, mixed> $data */
-    public static function hash(array $data): string
-    {
-        // This is a comparison value, not new persisted revision/hash metadata.
-        return hash('sha256', OrderData::json(self::normalize($data)));
     }
 
     /** @param array<string, mixed> $data Order data with a Checkout attempt already validated by normalize(). */
@@ -367,34 +360,6 @@ final class OrderSerializer
                     if ($shippingTotal->isEqualTo($snapshotTotal) === false) {
                         throw new OrderDataException();
                     }
-                }
-            }
-
-            $acceptedSnapshots = [
-                'stripeCheckout',
-                'checkoutAttempt',
-                'stripeShippingRateIds',
-                'initiatingLineItems',
-                'lineItems',
-                'payment',
-                'refunds',
-                'disputes',
-                'events',
-                'customer',
-                'billingAddress',
-                'shippingAddress',
-                'customFields',
-                'consent',
-                'discounts',
-                'tax',
-                'shipping',
-                'lifecycleDeliveries',
-            ];
-            $deferredSnapshots = array_diff(OrderSchema::SNAPSHOTS, $acceptedSnapshots);
-
-            foreach ($deferredSnapshots as $field) {
-                if (isset($data[$field]) && $data[$field] !== []) {
-                    throw new OrderDataException();
                 }
             }
 

@@ -170,6 +170,19 @@ final class OrderData
     }
 
     /**
+     * Ledger activity alone neither ages the Order nor invalidates an in-flight Stripe read.
+     *
+     * @param array<string, mixed> $before
+     * @param array<string, mixed> $after
+     */
+    public static function sameOrderFacts(array $before, array $after): bool
+    {
+        unset($before['events'], $before['lifecycleDeliveries'], $after['events'], $after['lifecycleDeliveries']);
+
+        return self::normalize($before) === self::normalize($after);
+    }
+
+    /**
      * Copies references away, sorts maps, and preserves meaningful list order.
      * The depth limit also rejects recursive PHP arrays without invoking objects.
      */

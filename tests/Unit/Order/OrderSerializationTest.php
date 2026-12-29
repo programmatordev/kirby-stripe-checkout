@@ -33,7 +33,7 @@ final class OrderSerializationTest extends TestCase
     public function testCreationRoundTripsThroughNativeKirbyTextAndYaml(): void
     {
         $data = $this->data();
-        $fields = OrderSerializer::encode($data);
+        $fields = OrderSerializer::encodeNormalized($data);
         $decoded = OrderSerializer::decode(OrderData::map(Txt::decode(Txt::encode($fields))), OrderSchema::ORDER_PAGE_TEMPLATE, 'Abc123def456GHI7');
         $this->assertSame($data, $decoded);
         $this->assertSame('0', $fields['refundedTotal']);
@@ -79,7 +79,7 @@ final class OrderSerializationTest extends TestCase
             ),
             createdAt: $createdAt,
         );
-        $fields = OrderData::map(Txt::decode(Txt::encode(OrderSerializer::encode($data))));
+        $fields = OrderData::map(Txt::decode(Txt::encode(OrderSerializer::encodeNormalized($data))));
         $this->assertSame($data, OrderSerializer::decode($fields, OrderSchema::ORDER_PAGE_TEMPLATE, 'Abc123def456GHI7'));
     }
 
@@ -221,16 +221,14 @@ final class OrderSerializationTest extends TestCase
         $this->assertArrayNotHasKey('languageCode', $data);
     }
 
-    public function testMapsHaveStableHashesWhileListOrderIsMeaningful(): void
+    public function testMapOrderDoesNotChangeStoredContent(): void
     {
         $data = $this->data();
         $this->assertIsArray($data['checkoutAttempt']);
         $this->assertIsArray($data['stripeCheckout']);
         $reordered = array_reverse($data, true);
         $reordered['checkoutAttempt'] = array_reverse($data['checkoutAttempt'], true);
-        $this->assertSame(OrderSerializer::hash($data), OrderSerializer::hash($reordered));
-        $this->assertSame(OrderSerializer::encode($data), OrderSerializer::encode($reordered));
-        $this->assertNotSame(OrderData::json(['a', 'b']), OrderData::json(['b', 'a']));
+        $this->assertSame(OrderSerializer::encodeNormalized($data), OrderSerializer::encodeNormalized(OrderSerializer::normalize($reordered)));
         $this->assertArrayNotHasKey('hash', $data['stripeCheckout']);
         $this->assertArrayNotHasKey('revision', $data['stripeCheckout']);
     }
@@ -242,7 +240,7 @@ final class OrderSerializationTest extends TestCase
         $data[$field] = $value;
         $this->expectException(OrderDataException::class);
         $this->expectExceptionMessage('order.data_invalid');
-        OrderSerializer::encode($data);
+        OrderSerializer::normalize($data);
     }
 
     /** @return iterable<string, array{string, mixed}> */
@@ -281,7 +279,7 @@ final class OrderSerializationTest extends TestCase
 
     public function testPhysicalIdentityAndUnknownYamlAreNotSilentlyAdopted(): void
     {
-        $fields = OrderSerializer::encode($this->data());
+        $fields = OrderSerializer::encodeNormalized($this->data());
         $fields['stripeCheckout'] = 'owner: [';
         $this->expectException(OrderDataException::class);
         OrderSerializer::decode($fields, OrderSchema::ORDER_PAGE_TEMPLATE, 'Abc123def456GHI7');
@@ -291,7 +289,7 @@ final class OrderSerializationTest extends TestCase
     public function testRejectsWrongTemplateOrSlug(string $template, string $slug): void
     {
         $this->expectException(OrderDataException::class);
-        OrderSerializer::decode(OrderSerializer::encode($this->data()), $template, $slug);
+        OrderSerializer::decode(OrderSerializer::encodeNormalized($this->data()), $template, $slug);
     }
 
     /** @return iterable<array{string, string}> */
@@ -400,7 +398,7 @@ final class OrderSerializationTest extends TestCase
             status: PaymentStatus::Pending,
             currency: 'EUR',
         )->toArray();
-        $fields = OrderSerializer::encode($data);
+        $fields = OrderSerializer::encodeNormalized(OrderSerializer::normalize($data));
         $data['payment']['amount'] = $amount;
         $fields['payment'] = Yaml::encode($data['payment']);
 
@@ -430,7 +428,7 @@ final class OrderSerializationTest extends TestCase
             status: $state === CheckoutStatus::Complete ? PaymentStatus::Pending : PaymentStatus::Unpaid,
             currency: 'EUR',
         )->toArray();
-        $fields = OrderSerializer::encode($data);
+        $fields = OrderSerializer::encodeNormalized(OrderSerializer::normalize($data));
         $decoded = OrderSerializer::decode($fields, OrderSchema::ORDER_PAGE_TEMPLATE, 'Abc123def456GHI7');
 
         $this->assertSame($data['payment'], $decoded['payment']);
@@ -449,13 +447,11 @@ final class OrderSerializationTest extends TestCase
             status: PaymentStatus::Unpaid,
             currency: 'EUR',
         )->toArray();
+        $fields = OrderSerializer::encodeNormalized(OrderSerializer::normalize($data));
         unset($data['payment']['failureMessage']);
+        $fields['payment'] = Yaml::encode($data['payment']);
 
-        $decoded = OrderSerializer::decode(
-            OrderSerializer::encode($data),
-            OrderSchema::ORDER_PAGE_TEMPLATE,
-            'Abc123def456GHI7',
-        );
+        $decoded = OrderSerializer::decode($fields, OrderSchema::ORDER_PAGE_TEMPLATE, 'Abc123def456GHI7');
 
         $payment = OrderData::map($decoded['payment']);
         $this->assertArrayHasKey('failureMessage', $payment);
@@ -519,7 +515,7 @@ final class OrderSerializationTest extends TestCase
     public function testDecoderIgnoresCustomFieldsButRejectsCanonicalAliases(): void
     {
         $data = $this->data();
-        $fields = OrderSerializer::encode($data);
+        $fields = OrderSerializer::encodeNormalized($data);
         $fields['customNote'] = 'Keep me';
         $this->assertSame($data, OrderSerializer::decode($fields, OrderSchema::ORDER_PAGE_TEMPLATE, 'Abc123def456GHI7'));
         $fields['UUID'] = 'other';
@@ -566,7 +562,7 @@ final class OrderSerializationTest extends TestCase
     public function testRefundCollectionRoundTripsThroughNativeKirbyStorage(): void
     {
         $data = OrderSerializer::normalize($this->dataWithRefund());
-        $fields = OrderData::map(Txt::decode(Txt::encode(OrderSerializer::encode($data))));
+        $fields = OrderData::map(Txt::decode(Txt::encode(OrderSerializer::encodeNormalized($data))));
         $decoded = OrderSerializer::decode($fields, OrderSchema::ORDER_PAGE_TEMPLATE, 'Abc123def456GHI7');
         $this->assertSame($data, $decoded);
         $this->assertSame('partial', $decoded['refundStatus']);

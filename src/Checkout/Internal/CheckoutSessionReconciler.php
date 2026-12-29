@@ -397,7 +397,7 @@ final class CheckoutSessionReconciler
             // A webhook may have completed Checkout while we were reading Stripe.
             $checkoutStatusChanged = $before['checkoutStatus'] !== $after['checkoutStatus'];
             // Manual sync also reports changes to other details and action-only deliveries.
-            $updated = $this->commerceHash($before) !== $this->commerceHash($after) || $notifications !== [];
+            $updated = $notifications !== [] || OrderData::sameOrderFacts($before, $after) === false;
 
             return $notifications;
         };
@@ -442,7 +442,7 @@ final class CheckoutSessionReconciler
             return $data;
         }
 
-        if ($this->commerceHash($baseline) !== $this->commerceHash($data)) {
+        if (OrderData::sameOrderFacts($baseline, $data) === false) {
             throw new ReconciliationConflictException();
         }
 
@@ -523,15 +523,6 @@ final class CheckoutSessionReconciler
             credentialMode: $this->credentialMode,
             association: isset($data['stripeCheckoutSessionId']) ? CheckoutSessionAssociation::fromOrderData($data, $request) : null,
         );
-    }
-
-    /** @param array<string, mixed> $data */
-    private function commerceHash(array $data): string
-    {
-        // Concurrent ledger attempts alone do not invalidate the provider observation.
-        unset($data['events'], $data['lifecycleDeliveries']);
-
-        return OrderSerializer::hash($data);
     }
 
     private function recordFailure(string $pageUuid, ?ReconciliationEvent $trigger, CheckoutSessionException $error): void

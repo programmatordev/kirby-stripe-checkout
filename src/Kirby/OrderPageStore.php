@@ -160,7 +160,7 @@ final class OrderPageStore
                 'slug' => $uuid,
                 'template' => OrderSchema::ORDER_PAGE_TEMPLATE,
                 'isDraft' => true,
-                'content' => [...$fields, ...OrderSerializer::encode($data)],
+                'content' => [...$fields, ...OrderSerializer::encodeNormalized($data)],
             ]));
         } catch (ConfigurationException|OrderStorageException $error) {
             throw $error;
@@ -448,12 +448,7 @@ final class OrderPageStore
             // Exclude the provisional validation time from change detection while preserving the caller's explicit timestamp.
             $after['updatedAt'] = $updatedAt;
 
-            $bookkeeping = [
-                'lifecycleDeliveries' => true,
-                'events' => true,
-            ];
-            $orderChanged = OrderData::normalize(array_diff_key($before, $bookkeeping))
-                !== OrderData::normalize(array_diff_key($after, $bookkeeping));
+            $orderChanged = OrderData::sameOrderFacts($before, $after) === false;
 
             // Provider Event bookkeeping and hook attempts/results are not new commerce observations.
             // Keep their timestamps in the ledger without aging the order or its page cache.
@@ -514,13 +509,13 @@ final class OrderPageStore
                 $after = OrderSerializer::normalize($after);
             }
 
-            $this->persist($page, [...$content, ...OrderSerializer::encode($after)], 'default');
+            $this->persist($page, [...$content, ...OrderSerializer::encodeNormalized($after)], 'default');
 
             // Kirby keeps the original model at its pre-write state.
             // Reload the draft to verify the persisted content.
             $updated = $this->requireDraft($page->id());
 
-            if (OrderSerializer::hash($this->data($updated)) !== OrderSerializer::hash($after)) {
+            if (OrderData::normalize($this->data($updated)) !== OrderData::normalize($after)) {
                 throw new OrderStorageException(PersistenceErrorCode::VERIFY_FAILED);
             }
 
