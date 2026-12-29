@@ -108,16 +108,6 @@ final readonly class CheckoutPreparationFactory
         SessionRequestContext $context,
         ?InitiatingShippingSnapshot $initiatingShipping,
     ): SessionRequest {
-        foreach ($context->order()->lineItems() as $lineItem) {
-            $taxCode = $lineItem->taxCode();
-
-            if ($taxCode !== null) {
-                // Frozen local classifications are checked before a new attempt is persisted.
-                // Exact saved retries bypass request preparation entirely.
-                $this->resolver->validateTaxCode($taxCode);
-            }
-        }
-
         $request = $this->requestBuilder->build($context, $initiatingShipping);
 
         return $this->requestCustomizer->customize($context, $request);

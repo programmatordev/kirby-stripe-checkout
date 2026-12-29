@@ -99,13 +99,11 @@ For Kirby products, `taxCode()` returns the product default. Each variant can ov
 
 If you use a custom resolver, pass the effective `TaxCode` to each `ProductVariant` when `$context->settings()->usesLocalTaxCodes()` is true. For example, use `taxCode: $variantTaxCode ?? $productTaxCode` to inherit the product default. Passing `null` leaves classification to Stripe's account preset, even if the product has its own code.
 
-Reading `taxCode()` checks the ID against the last successfully cached Stripe catalogue. Cart and Checkout check only the selected item's code before purchase hooks run. An outdated code on another variant won't block the purchase. Exporting all variants with `toArray()` checks every exported code.
-
-These checks never fetch or refresh the catalogue. A missing catalogue raises `tax.catalogue_unavailable` when a code needs checking. Malformed or unknown codes raise `tax.code_invalid`.
+Cart and Checkout use the selected Tax Code ID even if the Panel catalogue is empty or out of date. Stripe validates the code when creating the Checkout Session. A rejected code needs correcting on the product or variant.
 
 Authorized Panel access loads the catalogue initially and refreshes it after 30 days. Failed automatic refreshes wait 24 hours before retrying; the picker also has an explicit refresh button. Missing saved codes stay visible with a warning, never silently replaced. There is no Settings shortlist or additional setup step. The variant field/column appears only for Automatic Tax with Kirby prices; switching settings preserves dormant values.
 
-`TaxCode::requiresPerformanceLocation()` returns `true` or `false` when requirement metadata is attached, or `null` when it is unknown. Checking catalogue membership leaves ID-only values unchanged and does not inspect the Session request filter.
+`TaxCode::requiresPerformanceLocation()` returns `true` or `false` when requirement metadata is attached, or `null` when it is unknown.
 
 With Automatic Tax enabled, the initiating order freezes the effective local classification and the Session request maps it to the inline Stripe Product. Retrying an uncertain request reuses that exact request instead of rereading edited product fields. See [Automatic Tax configuration](configuration.md#automatic-tax-configuration) and [Stripe's product tax-code guide](https://docs.stripe.com/tax/products-prices-tax-codes-tax-behavior).
 
@@ -166,7 +164,7 @@ if ($variant !== null) {
 
 `matchVariant()` returns `null` for incomplete, unknown or disabled combinations. A matching variant exposes the effective display price and shipping requirement. Its SKU remains `null` when absent. Use `$product->variants()` to list all combinations, including disabled ones.
 
-`taxCode()` returns the effective validated `TaxCode` when Automatic Tax and Kirby prices are enabled, or `null` when no code is configured or local classification is inactive. The built-in Kirby resolver applies the product code to empty variant codes. Stripe Prices retain their Stripe Product classification instead.
+`taxCode()` returns the effective `TaxCode` when Automatic Tax and Kirby prices are enabled, or `null` when no code is configured or local classification is inactive. The built-in Kirby resolver applies the product code to empty variant codes. Stripe Prices retain their Stripe Product classification instead.
 
 To convert a particular Kirby field directly, use its field handle. This also works for a translated field or a mapped handle such as `variants`.
 
@@ -282,7 +280,7 @@ Cart and Checkout use the first eight distinct HTTP(S) URLs in gallery order, fo
 
 Set the store price source to Stripe, choose the store currency, and configure a Stripe server key that can read Prices and Products. The `stripe-checkout-price` field then opens a searchable, single-value picker containing eligible active one-time Prices in that currency.
 
-Provider IDs are retained as opaque references. A saved ID is not proof that a Price exists or is eligible: preparing Checkout retrieves the exact Price and verifies its Product, currency and supported pricing behavior. Product tax classifications still require exact catalogue membership when Automatic Tax uses Kirby prices.
+Provider IDs are retained as opaque references. A saved ID is not proof that a Price exists or is eligible: preparing Checkout retrieves the exact Price and verifies its Product, currency and supported pricing behavior.
 
 The picker lists Stripe Products first, with their first image and number of eligible Prices. Choose a Product to see its Prices, identified by the optional nickname, amount, and currency. The saved field keeps showing the Product and Price summary after the Page reloads, but stores only the scalar `price_...` ID.
 

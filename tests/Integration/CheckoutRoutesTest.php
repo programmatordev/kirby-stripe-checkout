@@ -62,6 +62,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingOption;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\StripeCheckout;
+use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
 use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
@@ -289,6 +290,34 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(201, $this->send($body)->code());
         $this->assertSame(['post', 'get', 'get', 'get', 'post'], array_column($this->requests, 'method'));
         $this->assertCount(2, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    public function testStripeCanRejectAnUncachedTaxCodeAfterThePurchaseIsSaved(): void
+    {
+        $this->restart(options: [
+            'settings' => ['automaticTax' => true],
+            'cache' => ['taxCodes' => false],
+            'products' => ['resolver' => static fn(string $reference): Product => new Product(
+                reference: $reference,
+                name: 'Course',
+                requiresShipping: false,
+                price: new Price(Money::of('16', 'EUR')),
+                description: "Part one\nPart two",
+                taxCode: new TaxCode('txcd_removed'),
+            )],
+        ]);
+        $body = $this->submission();
+        $this->providerStatus = 400;
+        $this->assertError($this->send($body), 502, 'checkout.session_rejected', false);
+
+        $data = $this->orderData($body);
+        $this->assertSame('creation_failed', $data['checkoutStatus']);
+        $line = OrderData::map(OrderData::list($data['initiatingLineItems'])[0]);
+        $this->assertSame("Part one\nPart two", $line['description']);
+        $this->assertSame('txcd_removed', $line['taxCode']);
+        $lineItem = OrderData::map(OrderData::list($this->requests[0]['parameters']['line_items'])[0]);
+        $priceData = OrderData::map($lineItem['price_data']);
+        $this->assertSame('txcd_removed', OrderData::map($priceData['product_data'])['tax_code']);
     }
 
     #[DataProvider('uiModes')]

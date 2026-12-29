@@ -16,7 +16,6 @@ use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\ShippingCountryOptions;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Product\Internal\GuardedProductResolver;
-use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Product\ProductResolutionContext;
@@ -28,7 +27,6 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\PriceResolver;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
-use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 
 /** @internal Resolves one operation's product, price and shipping facts without persistence. */
 final class CheckoutResolver
@@ -53,7 +51,6 @@ final class CheckoutResolver
         private readonly Closure $productContextFactory,
         private readonly GuardedProductResolver $productResolver,
         private readonly Closure $stripePriceResolverFactory,
-        private readonly ?TaxCodeValidator $taxCodeValidator,
         private readonly ShippingQuotePipeline $shippingQuotes,
         private readonly ShippingCountryOptions $shippingCountryOptions,
         private readonly bool $customShippingResolver,
@@ -204,11 +201,6 @@ final class CheckoutResolver
             shippingZones: $this->settings->shippingZones(),
             customShippingResolver: $this->customShippingResolver,
         );
-    }
-
-    public function validateTaxCode(TaxCode $taxCode): void
-    {
-        $this->taxCodeValidator?->validate($taxCode);
     }
 
     private function productContext(): ProductResolutionContext

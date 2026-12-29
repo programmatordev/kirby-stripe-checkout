@@ -7,7 +7,6 @@ namespace ProgrammatorDev\StripeCheckout\Product;
 use Closure;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
-use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 
 /**
@@ -152,18 +151,6 @@ final class ProductOptions
         $options = clone $this;
         $options->variants = array_map(
             static fn(ProductVariant $variant): ProductVariant => $variant->withStripePriceResolver($resolver),
-            $this->variants,
-        );
-
-        return $options;
-    }
-
-    /** @internal */
-    public function withTaxCodeValidator(TaxCodeValidator $validator): self
-    {
-        $options = clone $this;
-        $options->variants = array_map(
-            static fn(ProductVariant $variant): ProductVariant => $variant->withTaxCodeValidator($validator),
             $this->variants,
         );
 

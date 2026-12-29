@@ -27,7 +27,6 @@ final class GuardedProductResolver implements ProductResolverInterface
     public function __construct(
         private readonly ProductResolverInterface $resolver,
         private readonly Closure $stripePriceResolver,
-        private readonly ?TaxCodeValidator $taxCodeValidator,
     ) {}
 
     public function resolve(
@@ -48,11 +47,8 @@ final class GuardedProductResolver implements ProductResolverInterface
             $variant->validatePriceSource($context);
         }
 
-        // A stale Tax Code on another variant must not block reading or buying the selected one.
-        return match (true) {
-            $context->priceSource() === PriceSource::Stripe => $product->withStripePriceResolver($this->stripePriceResolver),
-            $this->taxCodeValidator !== null => $product->withTaxCodeValidator($this->taxCodeValidator),
-            default => $product,
-        };
+        return $context->priceSource() === PriceSource::Stripe
+            ? $product->withStripePriceResolver($this->stripePriceResolver)
+            : $product;
     }
 }

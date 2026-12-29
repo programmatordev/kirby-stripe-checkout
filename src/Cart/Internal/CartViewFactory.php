@@ -23,7 +23,6 @@ use ProgrammatorDev\StripeCheckout\Shipping\Exception\ShippingException;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuoteStatus;
-use ProgrammatorDev\StripeCheckout\Tax\TaxErrorCode;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 use Throwable;
 
@@ -163,8 +162,7 @@ final class CartViewFactory
             $error instanceof MoneyException => CartErrorCode::AMOUNT_INVALID,
             $error instanceof ProductException => match ($error->errorCode()) {
                 ProductErrorCode::STRIPE_PRICE_UNAVAILABLE,
-                ProductErrorCode::PURCHASE_HOOK_FAILED,
-                TaxErrorCode::CATALOGUE_UNAVAILABLE => CartErrorCode::PROVIDER_UNAVAILABLE,
+                ProductErrorCode::PURCHASE_HOOK_FAILED => CartErrorCode::PROVIDER_UNAVAILABLE,
                 ProductErrorCode::REQUEST_INVALID => CartErrorCode::SELECTION_INVALID,
                 default => CartErrorCode::PRODUCT_UNAVAILABLE,
             },

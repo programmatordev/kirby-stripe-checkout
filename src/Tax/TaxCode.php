@@ -59,7 +59,6 @@ final readonly class TaxCode
 
     /**
      * Reports attached catalogue facts, not current membership or tax readiness.
-     * Product and variant taxCode() reads check membership independently, even when this is true.
      */
     public function isConfirmed(): bool
     {

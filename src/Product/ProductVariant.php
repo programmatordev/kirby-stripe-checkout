@@ -7,7 +7,6 @@ namespace ProgrammatorDev\StripeCheckout\Product;
 use Closure;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Internal\HasProductPrice;
-use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
 use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
@@ -16,8 +15,6 @@ use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 final class ProductVariant
 {
     use HasProductPrice;
-
-    private ?TaxCodeValidator $taxCodeValidator = null;
 
     private string $id;
 
@@ -100,18 +97,7 @@ final class ProductVariant
 
     public function taxCode(): ?TaxCode
     {
-        $this->taxCodeValidator?->validate($this->taxCode);
-
         return $this->taxCode;
-    }
-
-    /** @internal */
-    public function withTaxCodeValidator(TaxCodeValidator $validator): self
-    {
-        $variant = clone $this;
-        $variant->taxCodeValidator = $validator;
-
-        return $variant;
     }
 
     /**

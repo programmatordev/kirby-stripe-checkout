@@ -98,6 +98,8 @@ Issue refunds and respond to disputes in Stripe. Subscribe to the corresponding 
 
 Stripe [validates API parameters](https://docs.stripe.com/api/errors) and determines which [dynamic payment methods](https://docs.stripe.com/payments/payment-methods/dynamic-payment-methods) are eligible. The plugin leaves those decisions to Stripe by default.
 
+The Panel uses the cached [Tax Code catalogue](https://docs.stripe.com/tax/products-prices-tax-codes-tax-behavior) for selection and warnings. Checkout submits the selected code to Stripe even when the cache is empty. A [missing resource](https://docs.stripe.com/error-codes#resource_missing) when retrieving a specific Price makes that product unavailable. Temporary lookup failures remain retryable.
+
 The plugin checks the facts it needs to keep the Order accurate. For example, a request customization may narrow payment methods, but it cannot change the accepted quantity or remove the Order reference. Stripe could accept such a request even though the resulting Session would no longer match the Order.
 
 When adding a check, identify the supported input or response that would break a plugin guarantee. Check what Kirby, the SDK and Stripe already enforce, then validate any remaining requirement at the boundary that owns it. See [request validation boundaries](../docs/session-requests.md#validation-boundaries).

@@ -78,7 +78,7 @@ final readonly class StripePrice
         $this->productId = $productId;
         $this->unitPrice = $unitPrice;
         $this->taxBehavior = $taxBehavior;
-        $this->description = ProductData::optionalString($description, 5000);
+        $this->description = ProductData::description($description);
         $this->images = $this->validateImages($images);
         $this->nickname = ProductData::optionalString($nickname, 500);
 

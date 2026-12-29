@@ -10,7 +10,6 @@ use Kirby\Cms\Files;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductException;
 use ProgrammatorDev\StripeCheckout\Product\Internal\HasProductPrice;
-use ProgrammatorDev\StripeCheckout\Product\Internal\TaxCodeValidator;
 use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
@@ -23,8 +22,6 @@ use Throwable;
 final class Product
 {
     use HasProductPrice;
-
-    private ?TaxCodeValidator $taxCodeValidator = null;
 
     private string $reference;
 
@@ -59,7 +56,7 @@ final class Product
         $this->reference = ProductData::reference($reference);
         $this->sourcePrice = $price;
         $this->name = ProductData::name($name);
-        $this->description = ProductData::optionalString($description, 5000);
+        $this->description = ProductData::description($description);
         $this->sku = $productOptions->options() === [] ? ProductData::optionalString($sku, 500) : null;
 
         $this->images = $images?->filter('type', 'image') ?? new Files();
@@ -83,20 +80,7 @@ final class Product
 
     public function taxCode(): ?TaxCode
     {
-        $this->taxCodeValidator?->validate($this->taxCode);
-
         return $this->taxCode;
-    }
-
-    /** @internal */
-    public function withTaxCodeValidator(TaxCodeValidator $validator): self
-    {
-        // A custom resolver can reuse a Product. Keep the catalogue snapshot local to this operation.
-        $product = clone $this;
-        $product->taxCodeValidator = $validator;
-        $product->productOptions = $this->productOptions->withTaxCodeValidator($validator);
-
-        return $product;
     }
 
     /** @return list<ProductOption> */

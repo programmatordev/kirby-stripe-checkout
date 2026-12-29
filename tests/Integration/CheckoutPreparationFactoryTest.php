@@ -36,14 +36,6 @@ use Stripe\HttpClient\ClientInterface;
 
 final class CheckoutPreparationFactoryTest extends KirbyTestCase
 {
-    public function testInactiveTaxValidationNeedsNoProductContextOrProvider(): void
-    {
-        $runtime = new RuntimeFactory($this->kirby);
-        $this->assertNull($runtime->settings()->currency());
-
-        $runtime->checkoutResolver()->validateTaxCode(new TaxCode('txcd_99999999'));
-    }
-
     public function testMixedPurchaseUsesOneResolutionForShippingAndOrderFacts(): void
     {
         $productCalls = [];
