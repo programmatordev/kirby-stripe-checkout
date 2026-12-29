@@ -266,7 +266,7 @@ final class CheckoutSessionReconciler
                     ?? throw new CheckoutSessionException(CheckoutErrorCode::SESSION_UNAVAILABLE, retryable: true);
             }
 
-            // Read Stripe outside the Order lock. Only a conflicting commerce update repeats the read.
+            // Read Stripe outside the Order lock. Repeat the read only if another writer changed the Order facts.
             for ($attempt = 0; $attempt < self::MAX_RECONCILIATION_ATTEMPTS; $attempt++) {
                 if ($attempt > 0) {
                     $baseline = $this->orderPageStore->orderData($orderPageUuid) ?? throw new OrderDataException();
@@ -299,7 +299,7 @@ final class CheckoutSessionReconciler
 
                     // No-cost and pre-payment Sessions can have no PaymentIntent to query financial collections for.
                     if ($paymentIntentId !== null) {
-                        // Both lists must complete before the protected write; a read failure leaves commerce facts unchanged.
+                        // Fetch both lists before writing so a failed read leaves the Order unchanged.
                         $refundCollection = ($this->refundRetriever ?? throw new OrderDataException())->retrieve(
                             refundCorrelation: null,
                             checkoutSessionObservation: $checkoutSessionObservation,

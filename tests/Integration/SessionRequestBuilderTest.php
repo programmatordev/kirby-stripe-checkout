@@ -383,7 +383,7 @@ final class SessionRequestBuilderTest extends KirbyTestCase
             ),
         );
         $parameters = $this
-            ->build($this->checkout(ProductFixture::lineItem($product, selectedOptions: [
+            ->build($this->checkoutContext(ProductFixture::lineItem($product, selectedOptions: [
                 'format' => 'printed',
                 'language' => 'portuguese',
             ])))
@@ -733,7 +733,7 @@ final class SessionRequestBuilderTest extends KirbyTestCase
             taxCode: $taxCode,
         );
 
-        return $this->checkout(
+        return $this->checkoutContext(
             ProductFixture::lineItem($product, quantity: 2),
             $languageCode,
             $uiMode,
@@ -750,7 +750,7 @@ final class SessionRequestBuilderTest extends KirbyTestCase
             new StripePriceReference('price_standard'),
         );
 
-        return $this->checkout(
+        return $this->checkoutContext(
             ProductFixture::lineItem($product, stripePrice: new StripePrice(
                 priceId: 'price_standard',
                 productId: 'prod_standard',
@@ -762,13 +762,13 @@ final class SessionRequestBuilderTest extends KirbyTestCase
         );
     }
 
-    private function checkout(
-        CheckoutLineItem $lineItem,
+    private function checkoutContext(
+        CheckoutLineItem $checkoutLineItem,
         ?string $languageCode = null,
         UiMode $uiMode = UiMode::Hosted,
     ): CheckoutContext {
         return new CheckoutContext(
-            items: [$lineItem],
+            items: [$checkoutLineItem],
             languageCode: $languageCode,
             locale: 'pt_PT',
             userUuid: null,

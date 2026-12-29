@@ -27,9 +27,9 @@ final class ProductFixture
         array $selectedOptions = [],
         ?StripePrice $stripePrice = null,
     ): CheckoutLineItem {
-        $request = new ProductRequest($product->reference(), $quantity, $selectedOptions);
+        $productRequest = new ProductRequest($product->reference(), $quantity, $selectedOptions);
 
-        return new CheckoutLineItem(PurchaseItem::select($product, $request), $stripePrice);
+        return new CheckoutLineItem(PurchaseItem::select($product, $productRequest), $stripePrice);
     }
 
     /** @param list<SelectedOption> $options */

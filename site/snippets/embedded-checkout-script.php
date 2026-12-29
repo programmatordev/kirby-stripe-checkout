@@ -10,13 +10,13 @@
         const initialize = async event => {
             event.preventDefault();
 
-            const checkout = await submitCheckoutForm(checkoutForm);
+            const checkoutData = await submitCheckoutForm(checkoutForm);
 
-            if (!checkout) {
+            if (!checkoutData) {
                 return;
             }
 
-            if (checkout.uiMode !== 'embedded' || typeof checkout.clientSecret !== 'string') {
+            if (checkoutData.uiMode !== 'embedded' || typeof checkoutData.clientSecret !== 'string') {
                 showCheckoutError(checkoutForm);
                 return;
             }
@@ -26,7 +26,7 @@
             try {
                 const stripe = Stripe(checkoutForm.dataset.publishableKey);
                 const embeddedCheckout = await stripe.createEmbeddedCheckoutPage({
-                    fetchClientSecret: async () => checkout.clientSecret,
+                    fetchClientSecret: async () => checkoutData.clientSecret,
                 });
 
                 checkoutMount.hidden = false;

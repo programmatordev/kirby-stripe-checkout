@@ -12,7 +12,7 @@ use Stripe\StripeObject;
 
 /**
  * The active Stripe next_action branch, without a payment-method schema.
- * Details may contain private authentication or handoff data; retained copies are bounded replay evidence, not permanent order facts.
+ * Details may contain private authentication or handoff data. Delivery retries use a snapshot with limited retention.
  */
 final readonly class PaymentAction
 {

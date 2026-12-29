@@ -5,10 +5,10 @@
         const feedback = sidebar.querySelector('[data-cart-feedback]');
         const mobile = window.matchMedia('(max-width: 60rem)');
         const addToCartFieldsets = document.querySelectorAll('[data-cart-method="POST"] fieldset');
-        const cartView = () => sidebar.querySelector('[data-cart-view]');
+        const currentCartFragment = () => sidebar.querySelector('[data-cart-view]');
 
         const updateCartVisibility = () => {
-            const cart = cartView();
+            const cart = currentCartFragment();
             cart.open = !mobile.matches || Boolean(cart.querySelector('[role="alert"]:not([hidden])'));
         };
 
@@ -17,8 +17,8 @@
 
         document.querySelectorAll('[data-open-cart]').forEach(link => {
             link.addEventListener('click', () => {
-                cartView().open = true;
-                cartView().querySelector('summary').focus();
+                currentCartFragment().open = true;
+                currentCartFragment().querySelector('summary').focus();
             });
         });
 
@@ -35,8 +35,8 @@
             return cart;
         };
 
-        const request = async (form, submitter) => {
-            const previous = cartView();
+        const submitCartForm = async (form, submitter) => {
+            const previous = currentCartFragment();
             if (previous.inert || previous.querySelector('[data-hosted-checkout][aria-busy="true"]')) return;
 
             const method = form.dataset.cartMethod;
@@ -103,7 +103,7 @@
             const form = event.target.closest('form[data-cart-method]');
             if (!form) return;
             event.preventDefault();
-            request(form, event.submitter);
+            submitCartForm(form, event.submitter);
         });
 
         // The product form can render while Stripe.js is still loading. Enable it once Cart submissions are handled here.

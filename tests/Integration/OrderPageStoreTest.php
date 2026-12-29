@@ -112,7 +112,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertNull($api->order('page://missing'));
     }
 
-    public function testNativePageApiKeepsLifecycleReplayPayloadPrivate(): void
+    public function testNativePageApiKeepsLifecycleDeliveryPayloadPrivate(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
@@ -1422,7 +1422,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $seen = [];
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
-            options: ['programmatordev.stripe-checkout.orders.numberFormatter' => static fn(string $uuid): string => 'WEB-' . (new Uri($uuid))->host()],
+            options: ['programmatordev.stripe-checkout.orders.numberFormatter' => static fn(string $orderPageUuid): string => 'WEB-' . (new Uri($orderPageUuid))->host()],
             hooks: ['programmatordev.stripe-checkout.order.fields' => function (array $fields, OrderCreationContext $context) use (&$seen): array {
                 $seen[] = [
                     'user' => App::instance()->user()?->id(),

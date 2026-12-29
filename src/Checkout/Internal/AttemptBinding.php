@@ -109,9 +109,7 @@ final readonly class AttemptBinding
             throw new CheckoutInputException(SelectionErrorCode::INVALID);
         }
 
-        // Cart identity/revision identify selection state.
-        // The separate request context fingerprint must still cover current commerce facts,
-        // which can change without a cart mutation (for example, a merchant changing a price).
+        // The Cart revision tracks selection changes. The Checkout context fingerprint also catches price changes without a Cart edit.
         return self::fromSelection(
             checkoutSource: CheckoutSource::Cart,
             userUuid: $userUuid,

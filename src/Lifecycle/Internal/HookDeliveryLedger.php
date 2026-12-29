@@ -56,12 +56,12 @@ final class HookDeliveryLedger
     /** @return array<string, mixed> */
     public static function pending(LifecycleEvent $lifecycleEvent, int $lifecycleDeliveryPayloadRetentionDays, ?DateTimeImmutable $now = null): array
     {
-        // Calculate in UTC so daylight-saving changes cannot lengthen or shorten the retained replay window.
+        // Calculate in UTC so daylight-saving changes cannot lengthen or shorten payload retention.
         $createdAt = OrderData::date(OrderData::timestamp($now ?? new DateTimeImmutable()));
 
-        // The payload's replay window starts when delivery intent is saved, not at a potentially older provider/business timestamp.
+        // Payload retention starts when the delivery is recorded, even if the Stripe Event occurred earlier.
         // Retries and subsequent configuration changes never extend this original deadline.
-        // Expiry ends replay eligibility; it does not expire the delivery identity or its sanitized outcome.
+        // After expiry the delivery ID and outcome remain available, but retries stop.
         return [
             'event' => $lifecycleEvent->toArray(),
             'actionFingerprint' => self::actionFingerprint($lifecycleEvent->payment()?->nextAction()),
@@ -108,7 +108,7 @@ final class HookDeliveryLedger
             return false;
         }
 
-        // Pruned entries retain identity metadata but cannot restore a replayable event.
+        // A retry needs the original payload. Pruned entries retain only metadata.
         if ($entry['payloadPrunedAt'] !== null) {
             return false;
         }
@@ -296,7 +296,7 @@ final class HookDeliveryLedger
 
     /**
      * @param array<string, mixed> $lifecycleEventData
-     * @return array<string, mixed> Sanitized persistence metadata, not a replayable lifecycle envelope.
+     * @return array<string, mixed> Sanitized metadata retained after the delivery payload is pruned.
      */
     private static function eventMetadata(array $lifecycleEventData): array
     {
@@ -331,7 +331,7 @@ final class HookDeliveryLedger
     public static function validateTransition(array $before, array $after): void
     {
         // Event identity is append-only. A payload may be removed once, but never replaced or restored.
-        // Keep the original replay window immutable as well; editing a deadline must not reactivate an expired delivery.
+        // Keep the original retention deadline fixed so an edit cannot reactivate an expired delivery.
         foreach ($before as $index => $entry) {
             $updated = $after[$index] ?? null;
 

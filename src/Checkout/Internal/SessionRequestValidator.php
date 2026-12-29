@@ -28,9 +28,9 @@ final class SessionRequestValidator
     /**
      * Provider-managed state that the current Order model cannot reconcile yet.
      *
-     * Adaptive pricing needs presentment snapshots; recovery can create another Session;
-     * optional items can change saved lines; server-only shipping needs a Session update flow;
-     * and saved methods need an explicit customer/consent contract.
+     * Adaptive Pricing needs presentment amounts and currencies. Stripe's abandoned cart recovery can create another Session.
+     * Optional items can change saved lines. Server-only shipping needs a Session update flow.
+     * Saved methods need an explicit customer/consent contract.
      * Managed Payments changes the merchant-of-record model entirely.
      * The removed static payment-method parameter is rejected; compatible payment-method filters remain Stripe-owned.
      *

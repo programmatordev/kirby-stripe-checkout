@@ -62,7 +62,7 @@ Use the documented array structure inside shipping zones, custom fields and the 
 The Settings tab currently contains:
 
 - `priceSource`: `kirby` (the default) or `stripe`;
-- `currency`: one uppercase Stripe presentment currency, required before commerce features can run;
+- `currency`: the [store currency](money.md#store-currency) required for pricing and Checkout. Use an uppercase code such as `EUR` for Stripe's integration currency. The customer's presentment currency can differ;
 - `defaultRequiresShipping`: the fallback used when a product does not declare whether it needs shipping;
 - `uiMode`: `hosted` (the default) or `embedded`;
 - translated success, cancellation, and embedded-return destinations;

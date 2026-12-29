@@ -13,7 +13,7 @@ use ProgrammatorDev\StripeCheckout\Exception\MoneyException;
 use Throwable;
 
 /**
- * Owns Stripe's presentment-currency units where they differ from ISO data.
+ * Maps store amounts to Stripe request units where they differ from ISO data.
  *
  * @internal
  */
@@ -68,7 +68,7 @@ final class StripeCurrencyRegistry
             return 0;
         }
 
-        // Stripe treats all other presentment currencies as two-decimal,
+        // Stripe uses two decimal places for the remaining supported currencies,
         // including ISO three-decimal currencies such as BHD and KWD.
         return 2;
     }

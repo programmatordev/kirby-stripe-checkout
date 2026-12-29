@@ -120,26 +120,32 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
     }
 
     #[DataProvider('outcomes')]
-    public function testCommitsAuthoritativeOutcomesRegardlessOfTriggerAge(string $eventType, string $status, string $sessionPayment, string $intentStatus, string $expected, string $hook): void
-    {
-        $record = $this->record($status, $sessionPayment, $intentStatus);
+    public function testCommitsAuthoritativeOutcomesRegardlessOfTriggerAge(
+        string $eventType,
+        string $sessionStatus,
+        string $sessionPaymentStatus,
+        string $paymentIntentStatus,
+        string $expectedPaymentStatus,
+        string $expectedLifecycleEventType,
+    ): void {
+        $record = $this->record($sessionStatus, $sessionPaymentStatus, $paymentIntentStatus);
         $gateway = $this->gateway($record);
-        $page = $this->reconciler($gateway)->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $this->event($eventType));
-        $data = $this->data($page);
+        $orderPage = $this->reconciler($gateway)->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $this->event($eventType));
+        $data = $this->data($orderPage);
 
-        $this->assertSame($expected, $data['paymentStatus']);
-        $this->assertSame($status, $data['checkoutStatus']);
+        $this->assertSame($expectedPaymentStatus, $data['paymentStatus']);
+        $this->assertSame($sessionStatus, $data['checkoutStatus']);
         $this->assertSame('processed', $this->entries('events')[0]['status']);
         $this->assertSame(1, $this->entries('events')[0]['attempts']);
         $this->assertSame('in_current', $data['stripeInvoiceId']);
-        $this->assertSame(['session.created', $hook], $this->deliveredEventTypes());
+        $this->assertSame(['session.created', $expectedLifecycleEventType], $this->deliveredEventTypes());
         $this->assertSame($eventType, $this->deliveries()[1]->triggerType());
         $this->assertSame('evt_first', $this->deliveries()[1]->triggerId());
-        $this->assertSame($expected, $this->deliveries()[1]->payment()?->status()->value);
+        $this->assertSame($expectedPaymentStatus, $this->deliveries()[1]->payment()?->status()->value);
         $this->assertCount(1, $gateway->reconciliationRetrievals);
         $this->assertSame([], $gateway->requests);
 
-        if ($status === 'complete') {
+        if ($sessionStatus === 'complete') {
             $this->assertSame('32.00', $data['total']);
             $this->assertSame([], $data['customFields']);
             $this->assertSame([], $data['discounts']);
@@ -157,15 +163,15 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         yield 'expired checkout' => ['checkout.session.expired', 'expired', 'unpaid', 'canceled', 'unpaid', 'checkout.expired'];
     }
 
-    public function testCapturesActionsAfterPendingAndReplaysTheFrozenFactsAfterPayment(): void
+    public function testCapturesActionsAfterPendingAndPreservesTheOriginalFactsAfterPayment(): void
     {
         $this->reconciler($this->gateway($this->record()))->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $this->event());
         $pending = $this->deliveries()[1];
         $this->assertNull($pending->payment()?->nextAction());
 
         $stripeEvent = $this->actionEvent();
-        $page = $this->reconciler($this->gateway($this->record()))->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $stripeEvent);
-        $this->assertSame('pending', $this->orderPageStore->data($page)['paymentStatus']);
+        $orderPage = $this->reconciler($this->gateway($this->record()))->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $stripeEvent);
+        $this->assertSame('pending', $this->orderPageStore->data($orderPage)['paymentStatus']);
         $actionEvent = $this->deliveries()[2];
         $payment = $actionEvent->payment() ?? $this->fail('Captured actions require payment facts.');
         $nextAction = $payment->nextAction() ?? $this->fail('Provider action was not captured.');
@@ -202,11 +208,11 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $gateway = $this->gateway($this->record('complete', 'paid', 'succeeded'));
         $checkoutSessionReconciler = $this->reconciler($gateway);
         $stripeEvent = $this->event();
-        $page = $checkoutSessionReconciler->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $stripeEvent);
+        $orderPage = $checkoutSessionReconciler->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $stripeEvent);
         $before = $this->data();
 
         // A processed Event needs no new write, even if another writer holds the lock.
-        OrderWriteLock::run($this->kirby, $page->id(), fn() => $checkoutSessionReconciler->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $stripeEvent));
+        OrderWriteLock::run($this->kirby, $orderPage->id(), fn() => $checkoutSessionReconciler->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $stripeEvent));
 
         $this->assertSame($before, $this->data());
         $this->assertCount(1, $gateway->reconciliationRetrievals);
@@ -245,11 +251,11 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $object = OrderData::map(OrderData::map($raw['data'])['object']);
         $object['next_action'] = $action;
         $raw['data'] = ['object' => $object];
-        $page = $this->reconciler($this->gateway($this->record()))->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', Event::constructFrom($raw));
-        $payment = Payment::fromArray(OrderData::map($this->data($page)['payment']));
+        $orderPage = $this->reconciler($this->gateway($this->record()))->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', Event::constructFrom($raw));
+        $payment = Payment::fromArray(OrderData::map($this->data($orderPage)['payment']));
         $this->assertNull($payment->nextAction());
         $this->assertEquals($action, $this->deliveries()[2]->payment()?->nextAction()?->toArray());
-        $this->assertStringNotContainsString('SECRET_CANARY', json_encode($this->data($page), JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('SECRET_CANARY', json_encode($this->data($orderPage), JSON_THROW_ON_ERROR));
     }
 
     /** @return iterable<string, array{array<string, mixed>}> */
@@ -378,7 +384,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $this->assertCount(4, $this->deliveries());
     }
 
-    public function testFailedActionDeliveryReplaysItsOwnEvidenceAfterTheOrderIsPaid(): void
+    public function testActionDeliveryRetryUsesTheOriginalSnapshotAfterPayment(): void
     {
         $observed = [];
         $orderStatuses = [];
@@ -439,7 +445,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
 
     public function testCommitsReturnedCustomerCapabilitiesTogetherWithPaymentAndFrozenHookFacts(): void
     {
-        $source = [
+        $orderSnapshotSource = [
             'customer' => 'cus_buyer',
             'customer_details' => [
                 'email' => 'buyer@example.com',
@@ -456,8 +462,10 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
                 'text' => ['value' => 'Buyer reference'],
             ]],
         ];
-        $page = $this->reconciler($this->gateway($this->record('complete', 'paid', 'succeeded', source: $source)))->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $this->event());
-        $data = $this->data($page);
+        $checkoutSessionReconciliationRecord = $this->record('complete', 'paid', 'succeeded', orderSnapshotSource: $orderSnapshotSource);
+        $gateway = $this->gateway($checkoutSessionReconciliationRecord);
+        $orderPage = $this->reconciler($gateway)->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $this->event());
+        $data = $this->data($orderPage);
         $snapshot = $this->deliveries()[1]->orderSnapshot();
         $this->assertSame('paid', $data['paymentStatus']);
         $this->assertSame('cus_buyer', $data['stripeCustomerId']);
@@ -481,7 +489,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
     {
         $this->reconciler($this->gateway($this->record()))->reconcile($this->orderCreationContext->pageUuid(), 'cs_current');
         $before = $this->data();
-        $record = $this->record('complete', 'paid', 'succeeded', source: ['customer_details' => ['email' => 'changed@example.com']]);
+        $record = $this->record('complete', 'paid', 'succeeded', orderSnapshotSource: ['customer_details' => ['email' => 'changed@example.com']]);
         $broken = new CheckoutSessionReconciliationRecord($record->session, [], $record->paymentSource, null);
 
         try {
@@ -694,7 +702,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         ]);
         $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
         $gateway->expects($this->exactly(2))->method('retrieveForReconciliation')->willReturn(
-            $this->record(intentStatus: 'requires_action', action: $action),
+            $this->record(paymentIntentStatus: 'requires_action', action: $action),
             $paid,
         );
         $result = $this->reconciler($gateway)->reconcileReturn($storedOrder, 'cs_current');
@@ -716,7 +724,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             'type' => 'multibanco_display_details',
             'multibanco_display_details' => ['reference' => '123456789'],
         ]);
-        $pending = $this->record(intentStatus: 'requires_action', action: $action);
+        $pending = $this->record(paymentIntentStatus: 'requires_action', action: $action);
         $this->reconciler($this->gateway($pending))->reconcile($orderPageUuid, 'cs_current', $this->event());
         $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
         $gateway->expects($this->exactly(2))->method('retrieveForReconciliation')->willReturn($open, $pending);
@@ -772,10 +780,10 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $this->assertSame(['session.created', 'payment.pending'], $this->deliveredEventTypes());
     }
 
-    public function testEarlyActionCorrelationReadIsRefetchedAfterAConcurrentCommerceChange(): void
+    public function testEarlyActionCorrelationReadIsRefetchedAfterAConcurrentOrderChange(): void
     {
-        $paid = $this->record(status: 'complete', sessionPayment: 'paid', intentStatus: 'succeeded');
-        $open = $this->record(status: 'open');
+        $paid = $this->record(sessionStatus: 'complete', sessionPaymentStatus: 'paid', paymentIntentStatus: 'succeeded');
+        $open = $this->record(sessionStatus: 'open');
         $reads = 0;
         $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
         $gateway->expects($this->exactly(2))->method('retrieveForReconciliation')->willReturnCallback(function () use ($paid, $open, &$reads): CheckoutSessionReconciliationRecord {
@@ -800,12 +808,12 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
     public function testThreeConflictingReadsPreserveCompetingWritesAndLeaveTheEventRetryable(): void
     {
         $this->reconciler($this->gateway($this->record()))->reconcile($this->orderCreationContext->pageUuid(), 'cs_current');
-        $paid = $this->record(status: 'complete', sessionPayment: 'paid', intentStatus: 'succeeded');
+        $paid = $this->record(sessionStatus: 'complete', sessionPaymentStatus: 'paid', paymentIntentStatus: 'succeeded');
         $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
         $reads = 0;
         $gateway->expects($this->exactly(3))->method('retrieveForReconciliation')->willReturnCallback(function () use ($paid, &$reads): CheckoutSessionReconciliationRecord {
             $reads++;
-            // Each competing commerce update invalidates the provider read's baseline, independently of Event bookkeeping.
+            // Each competing Order change invalidates the Stripe read, independently of Event bookkeeping.
             $this->orderPageStore->update($this->orderCreationContext->pageUuid(), static fn(array $data): array => [
                 ...$data,
                 'stripeInvoiceId' => 'in_concurrent_' . $reads,
@@ -817,7 +825,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
 
         try {
             $checkoutSessionReconciler->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $this->event());
-            $this->fail('Unstable commerce facts must stop after three reads.');
+            $this->fail('Reconciliation must stop after three reads if the Order keeps changing.');
         } catch (CheckoutSessionException $error) {
             $this->assertSame(CheckoutErrorCode::RECONCILIATION_CONFLICT, $error->errorCode());
             $this->assertTrue($error->isRetryable());
@@ -840,8 +848,8 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $stripeEvent = $this->event();
         $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
         $gateway->expects($this->once())->method('retrieveForReconciliation')->willReturnCallback(function () use ($stripeEvent): never {
-            $this->reconciler($this->gateway($this->record(status: 'complete', sessionPayment: 'paid', intentStatus: 'succeeded')))
-                ->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $stripeEvent);
+            $paid = $this->record(sessionStatus: 'complete', sessionPaymentStatus: 'paid', paymentIntentStatus: 'succeeded');
+            $this->reconciler($this->gateway($paid))->reconcile($this->orderCreationContext->pageUuid(), 'cs_current', $stripeEvent);
 
             throw new CheckoutSessionGatewayException(
                 new CheckoutSessionFailure(CheckoutSessionFailureType::Unavailable, true),
@@ -879,10 +887,10 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
 
     #[DataProvider('incompleteOrderRecoveryOutcomes')]
     public function testKnownSessionReadEstablishesIncompleteRetentionEligibility(
-        string $status,
-        string $sessionPayment,
-        string $intentStatus,
-        string $paymentStatus,
+        string $sessionStatus,
+        string $sessionPaymentStatus,
+        string $paymentIntentStatus,
+        string $expectedPaymentStatus,
         bool $eligible,
     ): void {
         $open = $this->record('open', 'unpaid');
@@ -894,12 +902,12 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $eligibleAt = $this->createdAt->modify('+7 days');
         $this->assertFalse($this->orderPageStore->deleteEligible(orderPageUuid: $this->orderCreationContext->pageUuid(), policy: $policy, now: $eligibleAt));
 
-        $gateway = $this->gateway($this->record($status, $sessionPayment, $intentStatus));
+        $gateway = $this->gateway($this->record($sessionStatus, $sessionPaymentStatus, $paymentIntentStatus));
         $this->reconciler($gateway)->reconcile($this->orderCreationContext->pageUuid(), $sessionId);
         $after = $this->data();
 
-        $this->assertSame($status, $after['checkoutStatus']);
-        $this->assertSame($paymentStatus, $after['paymentStatus']);
+        $this->assertSame($sessionStatus, $after['checkoutStatus']);
+        $this->assertSame($expectedPaymentStatus, $after['paymentStatus']);
         $this->assertSame($before['createdAt'], $after['createdAt']);
         $this->assertSame($before['checkoutAttempt'], $after['checkoutAttempt']);
         $this->assertArrayNotHasKey('events', $after);
@@ -1196,8 +1204,8 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $lines[0]['amount_subtotal'] = 0;
         $lines[0]['amount_total'] = 0;
         $checkoutSessionReconciler = $this->reconciler($this->gateway(new CheckoutSessionReconciliationRecord($freeSession, $lines, null, null)));
-        $page = $checkoutSessionReconciler->reconcile($freeOrder->pageUuid(), 'cs_current');
-        $data = $this->data($page);
+        $orderPage = $checkoutSessionReconciler->reconcile($freeOrder->pageUuid(), 'cs_current');
+        $data = $this->data($orderPage);
         $this->assertSame('no_payment_required', $data['paymentStatus']);
         $this->assertSame('0', $data['total']);
         $this->assertNull(Payment::fromArray(OrderData::map($data['payment']))->stripePaymentIntentId());
@@ -1215,9 +1223,9 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
     }
 
     /** @return array<string, mixed> */
-    private function data(?OrderPage $page = null): array
+    private function data(?OrderPage $orderPage = null): array
     {
-        return $this->orderPageStore->data($page ?? $this->orderPageStore->order($this->orderCreationContext->pageUuid()) ?? $this->fail('Order is missing.'));
+        return $this->orderPageStore->data($orderPage ?? $this->orderPageStore->order($this->orderCreationContext->pageUuid()) ?? $this->fail('Order is missing.'));
     }
 
     /** @return list<array<string, mixed>> */
@@ -1318,13 +1326,13 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         ];
     }
 
-    /** @param array<string, mixed> $source */
+    /** @param array<string, mixed> $orderSnapshotSource */
     private function record(
-        string $status = 'complete',
-        string $sessionPayment = 'unpaid',
-        string $intentStatus = 'processing',
+        string $sessionStatus = 'complete',
+        string $sessionPaymentStatus = 'unpaid',
+        string $paymentIntentStatus = 'processing',
         ?PaymentAction $action = null,
-        array $source = [],
+        array $orderSnapshotSource = [],
         ?string $invoiceId = 'in_current',
     ): CheckoutSessionReconciliationRecord {
         $payment = [
@@ -1335,9 +1343,9 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             'metadata' => $this->metadata(),
             'currency' => 'eur',
             'amount' => 3200,
-            'amount_received' => $sessionPayment === 'paid' ? 3200 : 0,
+            'amount_received' => $sessionPaymentStatus === 'paid' ? 3200 : 0,
             'capture_method' => 'automatic',
-            'status' => $intentStatus,
+            'status' => $paymentIntentStatus,
             'payment_method' => [
                 'id' => 'pm_current',
                 'object' => 'payment_method',
@@ -1345,7 +1353,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             ],
             'latest_charge' => null,
         ];
-        $source = [
+        $orderSnapshotSource = [
             'automatic_tax' => ['enabled' => false],
             'total_details' => [
                 'amount_discount' => 0,
@@ -1354,14 +1362,14 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
                 'breakdown' => ['discounts' => []],
             ],
             'custom_fields' => [],
-            ...$source,
+            ...$orderSnapshotSource,
         ];
         $session = new CheckoutSessionRecord(
             id: 'cs_current',
             createdAt: $this->createdAt->getTimestamp(),
             expiresAt: $this->createdAt->getTimestamp() + 86400,
-            status: $status,
-            paymentStatus: $sessionPayment,
+            status: $sessionStatus,
+            paymentStatus: $sessionPaymentStatus,
             liveMode: false,
             mode: 'payment',
             uiMode: 'hosted_page',
@@ -1372,7 +1380,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             requestId: 'req_read',
             url: null,
             clientSecret: null,
-            orderSnapshotSource: $source,
+            orderSnapshotSource: $orderSnapshotSource,
             shippingOptions: [],
             amountSubtotal: 3200,
             amountTotal: 3200,

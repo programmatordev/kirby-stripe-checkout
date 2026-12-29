@@ -2268,7 +2268,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertCount(0, (new OrderPageStore($this->kirby))->orders());
     }
 
-    public function testInvalidBodyAndProtectedCommerceFieldsDoNotResolveProducts(): void
+    public function testInvalidBodyAndProtectedCheckoutFieldsDoNotResolveProducts(): void
     {
         $body = $this->submission();
         $this->assertError($this->send('broken JSON'), 400, 'request.invalid_body', false);
@@ -2596,7 +2596,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame('pt', $this->orderData($body)['languageCode']);
     }
 
-    public function testHostedCancellationReturnsOneAvailableResultWithoutChangingCommerceState(): void
+    public function testHostedCancellationReturnsOneAvailableResultWithoutChangingTheOrderOrCart(): void
     {
         $destinationUrl = 'https://kirby-stripe-checkout.test/en/cancelled?tag=b&tags%5B0%5D=a&tags%5B1%5D=b&encoded=~';
         $this->restart(options: ['settings' => [

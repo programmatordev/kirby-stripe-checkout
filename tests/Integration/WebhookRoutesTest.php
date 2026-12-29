@@ -225,8 +225,8 @@ final class WebhookRoutesTest extends KirbyTestCase
     {
         $checkoutSessionReconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
         $orderPageUuid = $this->orderCreationContext->pageUuid();
-        $page = $checkoutSessionReconciler->reconcile($orderPageUuid, 'cs_webhook');
-        $page->version('latest')->update(['subtotal' => 'incorrect'], 'default');
+        $orderPage = $checkoutSessionReconciler->reconcile($orderPageUuid, 'cs_webhook');
+        $orderPage->version('latest')->update(['subtotal' => 'incorrect'], 'default');
         $this->provider->requests = [];
 
         $result = $checkoutSessionReconciler->syncOrder($orderPageUuid);
@@ -323,7 +323,7 @@ final class WebhookRoutesTest extends KirbyTestCase
     }
 
     #[DataProvider('manualParentContradictions')]
-    public function testManualFinancialParentContradictionsLeaveSavedCommerceUnchanged(string $family, string $field, mixed $value): void
+    public function testManualFinancialParentContradictionsLeaveOrderFactsUnchanged(string $family, string $field, mixed $value): void
     {
         $checkoutSessionReconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
         $checkoutSessionReconciler->reconcile($this->orderCreationContext->pageUuid(), 'cs_webhook');
@@ -526,13 +526,13 @@ final class WebhookRoutesTest extends KirbyTestCase
     {
         $checkoutSessionReconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
         $checkoutSessionReconciler->reconcile($this->orderCreationContext->pageUuid(), 'cs_webhook');
-        $page = $this->orderPageStore->order($this->orderCreationContext->pageUuid()) ?? $this->fail('Missing order.');
-        $before = $page->version('latest')->read('default') ?? $this->fail('Missing order content.');
+        $orderPage = $this->orderPageStore->order($this->orderCreationContext->pageUuid()) ?? $this->fail('Missing order.');
+        $before = $orderPage->version('latest')->read('default') ?? $this->fail('Missing order content.');
         $this->setRefunds([$this->refund()]);
         $this->setDisputes([$this->dispute()]);
-        $this->provider->beforeDisputeListRead = static function () use ($page): void {
+        $this->provider->beforeDisputeListRead = static function () use ($orderPage): void {
             // Corruption after the provider read must still be rejected by the locked storage reload.
-            $page->version('latest')->update(['subtotal' => 'invalid'], 'default');
+            $orderPage->version('latest')->update(['subtotal' => 'invalid'], 'default');
         };
 
         $result = $checkoutSessionReconciler->syncOrder($this->orderCreationContext->pageUuid());
@@ -540,7 +540,7 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertSame(PersistenceErrorCode::CONTENT_INVALID, $result->errorCode());
         $this->assertFalse($result->isRetryable());
         $this->assertNull($result->orderPage());
-        $this->assertSame([...$before, 'subtotal' => 'invalid'], $page->version('latest')->read('default'));
+        $this->assertSame([...$before, 'subtotal' => 'invalid'], $orderPage->version('latest')->read('default'));
         $this->assertCount(2, $this->delivered);
     }
 
@@ -1157,12 +1157,12 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->setRefunds([$refund]);
         $this->assertResponse($this->send($this->refundEvent()), 204);
         $this->kirby->impersonate('kirby');
-        $page = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
+        $orderPage = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
         $before = $this->data();
-        $form = Form::for($page);
+        $form = Form::for($orderPage);
         /** @var array<string, mixed> $input */
         $input = $form->toFormValues();
-        $panelValues = $page->panel()->versions()['latest'] ?? null;
+        $panelValues = $orderPage->panel()->versions()['latest'] ?? null;
         $this->assertIsArray($panelValues);
         $rows = OrderData::list($panelValues['refunds'] ?? null);
         $row = OrderData::map($rows[0]);
@@ -1179,16 +1179,16 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertSame((new DateTimeImmutable(OrderData::string($storedRefund['firstObservedAt'])))->format('d M Y H:i:s'), $row['firstobservedat']);
         $this->assertStringNotContainsString('PRIVATE_REFUND', json_encode($rows, JSON_THROW_ON_ERROR));
 
-        $page->update([...$input, 'note' => 'Refund inspected']);
+        $orderPage->update([...$input, 'note' => 'Refund inspected']);
         $this->assertSame($before, $this->data());
-        $page = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
-        $this->assertSame('Refund inspected', $page->version('latest')->read('default')['note'] ?? null);
+        $orderPage = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
+        $this->assertSame('Refund inspected', $orderPage->version('latest')->read('default')['note'] ?? null);
 
         $rawRefund = OrderData::map(OrderData::list($input['refunds'])[0]);
         $rawRefund['amount'] = '1.00';
         $input['refunds'] = [$rawRefund];
         $this->expectException(\Kirby\Exception\PermissionException::class);
-        $page->update($input);
+        $orderPage->update($input);
     }
 
     public function testRefundReconciliationPreservesOpaqueProviderIdsWithoutLocalTextLengthLimits(): void
@@ -1579,18 +1579,18 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertCount(2, $this->delivered);
     }
 
-    public function testRefundReplayRestoresFrozenFactsAndKeepsTheOriginalDeadline(): void
+    public function testRefundDeliveryRetryRestoresFrozenFactsAndKeepsTheOriginalDeadline(): void
     {
         $fail = true;
-        /** @var list<LifecycleEvent> $replayed */
-        $replayed = [];
-        $this->kirby->extend(['hooks' => ['programmatordev.stripe-checkout.refund.updated' => function (OrderPage $order, LifecycleEvent $lifecycleEvent) use (&$fail, &$replayed): void {
+        /** @var list<LifecycleEvent> $deliveredEvents */
+        $deliveredEvents = [];
+        $this->kirby->extend(['hooks' => ['programmatordev.stripe-checkout.refund.updated' => function (OrderPage $order, LifecycleEvent $lifecycleEvent) use (&$fail, &$deliveredEvents): void {
             /** @var bool $fail Changed between delivery attempts. */
             if ($fail) {
                 throw new RuntimeException('PRIVATE_REFUND_LISTENER');
             }
 
-            $replayed[] = $lifecycleEvent;
+            $deliveredEvents[] = $lifecycleEvent;
         }]]);
         $this->setRefunds([$this->refund(status: 'pending')]);
         $this->assertResponse($this->send($this->refundEvent()), 204);
@@ -1602,10 +1602,10 @@ final class WebhookRoutesTest extends KirbyTestCase
         $deliveryId = OrderData::string(OrderData::map($delivery['event'])['deliveryId']);
         $orderHookDispatcher = new OrderHookDispatcher($this->kirby);
         $orderHookDispatcher->dispatch($this->orderCreationContext->pageUuid(), $deliveryId);
-        $this->assertCount(2, $replayed);
-        $this->assertSame('partial', $replayed[0]->orderSnapshot()['refundStatus']);
-        $this->assertSame('pending', $replayed[1]->orderSnapshot()['refundStatus']);
-        $this->assertSame($deliveryId, $replayed[1]->deliveryId());
+        $this->assertCount(2, $deliveredEvents);
+        $this->assertSame('partial', $deliveredEvents[0]->orderSnapshot()['refundStatus']);
+        $this->assertSame('pending', $deliveredEvents[1]->orderSnapshot()['refundStatus']);
+        $this->assertSame($deliveryId, $deliveredEvents[1]->deliveryId());
         $after = $this->entries('lifecycleDeliveries')[3];
         $this->assertSame($delivery['expiresAt'], $after['expiresAt']);
         $this->assertSame('delivered', $after['status']);
@@ -1665,12 +1665,12 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->setDisputes([$dispute]);
         $this->assertResponse($this->send($this->disputeEvent()), 204);
         $this->kirby->impersonate('kirby');
-        $page = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
+        $orderPage = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
         $before = $this->data();
-        $form = Form::for($page);
+        $form = Form::for($orderPage);
         /** @var array<string, mixed> $input */
         $input = $form->toFormValues();
-        $panelValues = $page->panel()->versions()['latest'] ?? null;
+        $panelValues = $orderPage->panel()->versions()['latest'] ?? null;
         $this->assertIsArray($panelValues);
         $rows = OrderData::list($panelValues['disputes'] ?? null);
         $row = OrderData::map($rows[0]);
@@ -1692,16 +1692,16 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertSame((new DateTimeImmutable(OrderData::string($storedDispute['firstObservedAt'])))->format('d M Y H:i:s'), $row['firstobservedat']);
         $this->assertStringNotContainsString('PRIVATE_DISPUTE', json_encode($rows, JSON_THROW_ON_ERROR));
 
-        $page->update([...$input, 'note' => 'Dispute inspected']);
+        $orderPage->update([...$input, 'note' => 'Dispute inspected']);
         $this->assertSame($before, $this->data());
-        $page = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
-        $this->assertSame('Dispute inspected', $page->version('latest')->read('default')['note'] ?? null);
+        $orderPage = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
+        $this->assertSame('Dispute inspected', $orderPage->version('latest')->read('default')['note'] ?? null);
 
         $rawDispute = OrderData::map(OrderData::list($input['disputes'])[0]);
         $rawDispute['amount'] = '1.00';
         $input['disputes'] = [$rawDispute];
         $this->expectException(\Kirby\Exception\PermissionException::class);
-        $page->update($input);
+        $orderPage->update($input);
     }
 
     public function testUnmodeledDisputeFieldsDoNotParticipateInPluginValidation(): void
@@ -1938,18 +1938,18 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertCount(2, $this->delivered);
     }
 
-    public function testDisputeReplayRestoresFrozenFactsAndKeepsTheOriginalDeadline(): void
+    public function testDisputeDeliveryRetryRestoresFrozenFactsAndKeepsTheOriginalDeadline(): void
     {
         $fail = true;
-        /** @var list<LifecycleEvent> $replayed */
-        $replayed = [];
-        $this->kirby->extend(['hooks' => ['programmatordev.stripe-checkout.dispute.updated' => function (OrderPage $order, LifecycleEvent $lifecycleEvent) use (&$fail, &$replayed): void {
+        /** @var list<LifecycleEvent> $deliveredEvents */
+        $deliveredEvents = [];
+        $this->kirby->extend(['hooks' => ['programmatordev.stripe-checkout.dispute.updated' => function (OrderPage $order, LifecycleEvent $lifecycleEvent) use (&$fail, &$deliveredEvents): void {
             /** @var bool $fail Changed between delivery attempts. */
             if ($fail) {
                 throw new RuntimeException('PRIVATE_DISPUTE_LISTENER');
             }
 
-            $replayed[] = $lifecycleEvent;
+            $deliveredEvents[] = $lifecycleEvent;
         }]]);
         $this->setDisputes([$this->dispute(status: 'under_review')]);
         $this->assertResponse($this->send($this->disputeEvent()), 204);
@@ -1961,10 +1961,10 @@ final class WebhookRoutesTest extends KirbyTestCase
         $deliveryId = OrderData::string(OrderData::map($delivery['event'])['deliveryId']);
         $orderHookDispatcher = new OrderHookDispatcher($this->kirby);
         $orderHookDispatcher->dispatch($this->orderCreationContext->pageUuid(), $deliveryId);
-        $this->assertCount(2, $replayed);
-        $this->assertSame('needs_response', $replayed[0]->orderSnapshot()['disputeStatus']);
-        $this->assertSame('under_review', $replayed[1]->orderSnapshot()['disputeStatus']);
-        $this->assertSame($deliveryId, $replayed[1]->deliveryId());
+        $this->assertCount(2, $deliveredEvents);
+        $this->assertSame('needs_response', $deliveredEvents[0]->orderSnapshot()['disputeStatus']);
+        $this->assertSame('under_review', $deliveredEvents[1]->orderSnapshot()['disputeStatus']);
+        $this->assertSame($deliveryId, $deliveredEvents[1]->deliveryId());
         $after = $this->entries('lifecycleDeliveries')[3];
         $this->assertSame($delivery['expiresAt'], $after['expiresAt']);
         $this->assertSame('delivered', $after['status']);
@@ -2204,7 +2204,7 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertCount(3, $this->delivered);
     }
 
-    public function testSiblingDisputeChargeForAnotherPaymentCannotChangeSavedCommerce(): void
+    public function testSiblingDisputeChargeForAnotherPaymentCannotChangeOrderFacts(): void
     {
         $first = $this->dispute();
         $this->setDisputes([$first]);

@@ -16,7 +16,7 @@ use Throwable;
  *
  * Internal row IDs connect translations.
  * Page-managed fields reuse that stable identity as their generated public key, while PHP definitions keep explicit developer-owned keys.
- * Dropdown values remain merchant-owned commerce data.
+ * The merchant chooses dropdown values independently of the row IDs.
  *
  * @internal
  * @phpstan-type CanonicalOption array{id: string, value: string, label: string}

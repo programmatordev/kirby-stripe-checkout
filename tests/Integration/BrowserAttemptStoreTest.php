@@ -146,15 +146,15 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         );
         $acceptedInput = $this->acceptedInput($browserAttempt);
         $browserAttemptStore->bindAttempt($acceptedInput, $browserAttemptContext, $acceptedAt, $attemptBinding);
-        $pageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
+        $orderPageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
 
-        $resumed = $browserAttemptStore->findAcceptedAttemptForOrder($pageUuid, $browserAttemptContext, $acceptedAt);
+        $resumed = $browserAttemptStore->findAcceptedAttemptForOrder($orderPageUuid, $browserAttemptContext, $acceptedAt);
         $this->assertNotNull($resumed);
         $resumedInput = $resumed->acceptedInput();
         $this->assertNotNull($resumedInput);
         $this->assertSame($browserAttempt->token()->value(), $resumedInput->attemptToken()->value());
         $this->assertSame(['shirt'], array_map(
-            static fn(ProductRequest $item): string => $item->reference(),
+            static fn(ProductRequest $productRequest): string => $productRequest->reference(),
             $resumedInput->directSelection()->items,
         ));
     }
@@ -173,11 +173,11 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
             guestReference: $browserAttemptContext->guestReference(),
         );
         $boundAttempt = $browserAttemptStore->bindAttempt($acceptedInput, $browserAttemptContext, $now, $attemptBinding);
-        $pageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
+        $orderPageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
         $otherToken = AttemptToken::forOrder($browserAttempt->token()->orderUuid());
 
         $this->assertNull($browserAttemptStore->findBoundContextForOrder(
-            pageUuid: $pageUuid,
+            pageUuid: $orderPageUuid,
             tokenHash: $otherToken->hash(),
             bindingFingerprint: $attemptBinding->fingerprint(),
             userUuid: null,
@@ -190,7 +190,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
             'schema' => 1,
             'attempts' => [$otherToken->hash() => $boundAttempt->toArray()],
         ]);
-        $this->assertNull($browserAttemptStore->findAcceptedAttemptForOrder($pageUuid, $browserAttemptContext, $now));
+        $this->assertNull($browserAttemptStore->findAcceptedAttemptForOrder($orderPageUuid, $browserAttemptContext, $now));
 
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
@@ -201,10 +201,10 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
     public function testChangedBrowserContextCannotReuseTheAction(string $change): void
     {
         $issuedAt = new DateTimeImmutable();
-        $browserAttemptContext = $this->browserAttemptContext(cart: new CartSnapshot('cart', 'revision', [], 1, 1));
+        $browserAttemptContext = $this->browserAttemptContext(cartSnapshot: new CartSnapshot('cart', 'revision', [], 1, 1));
         $browserAttemptStore = new BrowserAttemptStore($this->kirby->session());
         $browserAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test', $issuedAt);
-        $cart = match ($change) {
+        $cartSnapshot = match ($change) {
             'source' => null,
             'cart id' => new CartSnapshot('other-cart', 'revision', [], 1, 1),
             'cart revision' => new CartSnapshot('cart', 'new-revision', [], 1, 1),
@@ -216,7 +216,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
             languageCode: $change === 'language' ? 'pt' : null,
             userUuid: $change === 'actor' ? 'user://member' : null,
             csrf: $change === 'csrf' ? 'different-native-csrf' : 'native-csrf',
-            cart: $cart,
+            cart: $cartSnapshot,
         );
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_CONFLICT);
@@ -377,15 +377,15 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         }
     }
 
-    private function browserAttemptContext(?CartSnapshot $cart = null, UiMode $uiMode = UiMode::Hosted): BrowserAttemptContext
+    private function browserAttemptContext(?CartSnapshot $cartSnapshot = null, UiMode $uiMode = UiMode::Hosted): BrowserAttemptContext
     {
         return BrowserAttemptContext::capture(
-            checkoutSource: $cart === null ? CheckoutSource::Direct : CheckoutSource::Cart,
+            checkoutSource: $cartSnapshot === null ? CheckoutSource::Direct : CheckoutSource::Cart,
             uiMode: $uiMode,
             languageCode: null,
             userUuid: null,
             csrf: 'native-csrf',
-            cart: $cart,
+            cart: $cartSnapshot,
         );
     }
 

@@ -451,8 +451,8 @@ final class OrderPageStore
 
             $orderChanged = OrderData::sameOrderFacts($before, $after) === false;
 
-            // Provider Event bookkeeping and hook attempts/results are not new commerce observations.
-            // Keep their timestamps in the ledger without aging the order or its page cache.
+            // Stripe Event and lifecycle delivery attempts have their own timestamps.
+            // Recording them alone leaves the Order timestamp and page cache intact.
             if ($orderChanged) {
                 $after['updatedAt'] = $writeTimestamp;
             }

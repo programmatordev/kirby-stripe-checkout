@@ -56,7 +56,7 @@ Every authorized operational outcome uses the same response envelope. `code` is 
 }
 ```
 
-Failed requests set `result` to `null`. A completed housekeeping batch can return `partial_failure` with its sanitized counters in `result` and its stable issue in `error`. `retryable` is true only when the operation specifically classifies a later explicit invocation as useful; it never schedules or automatically replays an action. Authentication, area-access and permission failures keep Kirby's native Panel error response.
+Failed requests set `result` to `null`. A completed housekeeping batch can return `partial_failure` with its sanitized counters in `result` and its stable issue in `error`. `retryable` is true only when the operation specifically classifies a later explicit invocation as useful; the plugin never schedules or retries the action automatically. Authentication, area-access and permission failures keep Kirby's native Panel error response.
 
 ## Overview
 

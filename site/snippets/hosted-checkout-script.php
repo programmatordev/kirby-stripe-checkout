@@ -13,19 +13,19 @@
 
         event.preventDefault();
 
-        const checkout = await submitCheckoutForm(checkoutForm);
+        const checkoutData = await submitCheckoutForm(checkoutForm);
 
-        if (!checkout) {
+        if (!checkoutData) {
             return;
         }
 
-        if (checkout.uiMode !== 'hosted' || typeof checkout.redirectUrl !== 'string') {
+        if (checkoutData.uiMode !== 'hosted' || typeof checkoutData.redirectUrl !== 'string') {
             showCheckoutError(checkoutForm);
             return;
         }
 
         try {
-            window.location.assign(checkout.redirectUrl);
+            window.location.assign(checkoutData.redirectUrl);
         } catch {
             showCheckoutError(checkoutForm, 'Could not open Checkout. Try again on this page.');
         }

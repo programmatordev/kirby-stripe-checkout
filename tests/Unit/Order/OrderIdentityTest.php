@@ -53,8 +53,8 @@ final class OrderIdentityTest extends TestCase
         $formatter = new OrderNumberFormatter();
         $this->assertSame('ORD-ABC123', $formatter->format('Abc123'));
         $this->assertSame('ORD-4C2C8A52-284B-4D3B-9126-5216FF3428BA', $formatter->format('4c2c8a52-284b-4d3b-9126-5216ff3428ba'));
-        $custom = new OrderNumberFormatter(function (string $uuid): string {
-            $this->assertSame('page://Abc123', $uuid);
+        $custom = new OrderNumberFormatter(function (string $orderPageUuid): string {
+            $this->assertSame('page://Abc123', $orderPageUuid);
             return '  WEB-123  ';
         });
         $this->assertSame('WEB-123', $custom->format('Abc123'));

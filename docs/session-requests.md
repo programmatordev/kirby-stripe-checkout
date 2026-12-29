@@ -16,11 +16,11 @@ The pipeline validates products, prices, configuration, and the complete request
 
 Before submission, the plugin generates an opaque attempt token containing the future Order UUID and an independent random nonce. The UUID lets a retry locate the Order Page directly. The nonce prevents the public Order UUID from being enough to retry. The Order stores only the token hash. The [Kirby session](checkout.md#browser-ownership-and-lifetime) can retain the original submission for recovery. On retry, the plugin verifies the full token against the saved hash and checks the initiating context.
 
-The hosted URL and client secret are not stored either. An eligible retry uses the exact saved request and key within the 23-hour deadline. Request customization runs only once.
+The plugin does not store the Hosted Checkout URL or Embedded Checkout client secret. To resume an open Session, it retrieves the Session from Stripe. If the Order has no Session ID and creation can still be retried, the plugin replays the saved request with the same idempotency key within the 23-hour window. Request customization runs only once.
 
 A definitive rejection of a single creation request sets the Order to `creation_failed`. A lost connection or an incompatible response during creation leaves the Order in `creation_uncertain`.
 
-Before repeating a request for an Order still in `creating`, the plugin marks it `creation_uncertain`. Either request can succeed even if Stripe rejects the other. The form keeps the original attempt so the next submission can retrieve the Session once it is saved. If Stripe rules out further retries and no Session has been confirmed, the plugin waits for reconciliation.
+Before replaying a creation request for an Order still in `creating`, the plugin marks it `creation_uncertain`. Either request can succeed even if Stripe rejects the other. The form keeps the original attempt so the next submission can retrieve the Session once it is saved. If Stripe rules out further retries and no Session has been confirmed, the plugin waits for reconciliation.
 
 ## Customize the request
 
@@ -64,7 +64,7 @@ Prefer the typed `programmatordev.stripe-checkout.shipping.quote` filter or a cu
 
 The final customized shipping request is persisted exactly. If a filter changes an option's supported presentation or amount, that exact request—not mutable Settings or a newly resolved quote—is reused after an uncertain Stripe response.
 
-Stripe creates immutable provider-managed Shipping Rate objects for inline options as a side effect of Session creation. The plugin validates the returned Session as one association—its `cs_...` ID together with the ordered `shr_...` IDs—against the exact saved request before storing it. The frozen checkout attempt continues to contain only the initiating request and idempotency facts. The plugin does not reuse, list, update, archive, delete, or clean up the generated Stripe objects. A resumed open attempt must return the same association before its Checkout presentation is reused.
+Stripe creates immutable provider-managed Shipping Rate objects for inline options as a side effect of Session creation. The plugin validates the returned Session as one association—its `cs_...` ID together with the ordered `shr_...` IDs—against the exact saved request before storing it. The saved Checkout attempt retains the original request and idempotency details. The plugin does not reuse, list, update, archive, delete, or clean up the generated Stripe objects. To resume Checkout, the retrieved Session must have the same Session ID and ordered Shipping Rate IDs.
 
 ## Tax customization
 

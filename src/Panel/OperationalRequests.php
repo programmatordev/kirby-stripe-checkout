@@ -109,7 +109,7 @@ final class OperationalRequests
 
         if ($reconciliationOutcome === ReconciliationOutcome::Failed) {
             // Retryability only tells the Panel whether another manual invocation can help.
-            // This request is never replayed automatically.
+            // The plugin never retries a manual sync automatically.
             return self::operationalFailure(
                 errorCode: $reconciliationResult->errorCodeOrFail(),
                 httpStatus: $reconciliationResult->isRetryable() ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_CONFLICT,

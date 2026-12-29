@@ -1259,7 +1259,7 @@ final class OrderPagePanel extends Page
             $nextActionType = self::nextActionType($event['nextAction'] ?? null);
             unset($event['orderSnapshot'], $event['nextAction']);
 
-            // Payload retention exists so failed hooks can replay the original event.
+            // Retrying a failed lifecycle delivery requires the original payload.
             // Those payloads can contain customer snapshots and private payment handoff data,
             // so orders.read exposes only their availability and safe action type.
             $deliveries[] = [

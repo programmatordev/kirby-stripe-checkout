@@ -6,14 +6,14 @@ Orders are stored as native Kirby draft Pages under the protected `stripe-checko
 
 ```php
 /** @var Kirby\Cms\Site $site */
-$checkout = $site->stripeCheckout();
-$orders = $checkout->orders(); // Kirby Pages collection
+$stripeCheckout = $site->stripeCheckout();
+$orders = $stripeCheckout->orders(); // Kirby Pages collection
 $paid = $orders->filterBy('paymentStatus', 'paid');
-$order = $checkout->order('page://abc123'); // Kirby Page or null
+$order = $stripeCheckout->order('page://abc123'); // Kirby Page or null
 
 if ($user = kirby()->user()) {
-    $myOrders = $checkout->ordersFor($user);
-    $myOrder = $checkout->orderFor($user, 'page://abc123');
+    $myOrders = $stripeCheckout->ordersFor($user);
+    $myOrder = $stripeCheckout->orderFor($user, 'page://abc123');
 }
 ```
 
@@ -43,7 +43,7 @@ tabs:
 
 You can also replace the blueprint. This changes presentation, not protection: UUID, order number, states, totals, provider references, timestamps and snapshots remain plugin-owned. Changing the slug, template, status, title or parent, duplicating an order, and ordinary deletion are blocked, including for admins. Keep the plugin's Page models registered.
 
-When customizing the lifecycle deliveries table, use the bundled `orderViewLifecycleDeliveries` field. It shows delivery history and payload availability. The replay payload is kept in order storage for hook retries.
+When customizing the lifecycle deliveries table, use the bundled `orderViewLifecycleDeliveries` field. It shows delivery history and payload availability. The Order retains the payload for lifecycle delivery retries.
 
 Custom fields use normal Kirby updates, validation and `page.update:before`/`page.update:after` hooks:
 
@@ -61,13 +61,13 @@ Unsaved Panel edits keep the latest protected order values. If the order state c
 
 ## Order number and initial custom fields
 
-The default visible number is `ORD-` plus the uppercase native Kirby UUID ID. The full ID is retained. An optional PHP formatter receives the full Page reference:
+The default Order number uses the entire uppercase Order UUID with an `ORD-` prefix. For example, `abc123` becomes `ORD-ABC123`. An optional PHP formatter receives the full Page reference (`page://abc123`).
 
 ```php
 'programmatordev.stripe-checkout' => [
     'orders' => [
-        'numberFormatter' => fn (string $uuid): string =>
-            'WEB-' . strtoupper((new Kirby\Uuid\Uri($uuid))->host()),
+        'numberFormatter' => fn (string $orderPageUuid): string =>
+            'WEB-' . strtoupper((new Kirby\Uuid\Uri($orderPageUuid))->host()),
     ],
 ],
 ```
@@ -268,7 +268,7 @@ A pending payment can be recorded before its action arrives, and an action can a
 
 Action data exists only in the `requiresAction` lifecycle payload and the short-lived same-browser Checkout result, outside canonical Order data. `$lifecycleEvent->payment()?->nextAction()` attaches historical delivery evidence to frozen common payment facts. `$checkoutResult->payment()?->nextAction()` attaches the action observed during that provider return and drops it when Checkout expires, payment becomes terminal or the current Order no longer has the same PaymentIntent. The order's `payment` field never contains an action, observation watermark or action-specific expiry. `Payment::toArray()` serializes common payment facts only; use `LifecycleEvent::toArray()` when queuing the complete hook payload.
 
-The delivery's fixed replay deadline uses the PHP-only `housekeeping.lifecycleDeliveryPayloadRetentionDays`, defaulting to 30 days. Retries never renew it. It is not Stripe's own action expiry: historical codes or URLs may already be unusable. Every saved delivery payload, including successful deliveries, stays until its fixed retention deadline, defaulting to 30 days from local delivery creation. Housekeeping can remove expired payloads regardless of delivery status. Successful deliveries remain non-retryable during retention. Cleanup removes the frozen order snapshot and private action together. Sanitized delivery metadata, including an action fingerprint for duplicate suppression, is separate from the private payload.
+The delivery's fixed retry deadline uses the PHP-only `housekeeping.lifecycleDeliveryPayloadRetentionDays`, defaulting to 30 days. Retries never renew it. It is not Stripe's own action expiry: historical codes or URLs may already be unusable. Every saved delivery payload, including successful deliveries, stays until its fixed retention deadline, defaulting to 30 days from local delivery creation. Housekeeping can remove expired payloads regardless of delivery status. Successful deliveries remain non-retryable during retention. Cleanup removes the frozen order snapshot and private action together. Sanitized delivery metadata, including an action fingerprint for duplicate suppression, is separate from the private payload.
 
 Current Stripe reads determine payment state. A correlated `payment_intent.requires_action` Event may additionally supply a historical action that a later read can no longer recover. The [signed webhook endpoint](webhooks.md) passes verified Events to this trusted reconciliation boundary.
 
@@ -295,7 +295,7 @@ Keep the argument names `order` and `lifecycleEvent`: Kirby supplies them by nam
 
 Failed listeners do not undo the order or its payment state. A protected `lifecycleDeliveries` field records pending, delivered or failed status, attempt count, safe error code, delivery identity, the retained event payload and a fixed local expiry deadline. After cleanup, sanitized identity/outcome metadata and action fingerprints remain, with an immutable pruning timestamp; the payload cannot be restored or retried. Diagnostics show pending/failed counts. A retry keeps the same delivery ID and snapshot, but receives the current Page; it is refused at or after the deadline, even before physical cleanup runs.
 
-The internal `OrderHookDispatcher::retryFailed($pageUuid, $deliveryId)` operation retries one failed delivery. Pending, delivered, missing, expired and pruned deliveries are rejected without changing attempt history. Its `DeliveryResult` exposes `isDelivered()`, a safe `errorCode()` and whether another explicit attempt can help through `isRetryable()`; it never schedules a retry. Storage failure cannot report a durably recorded success. Only lifecycle delivery attempts change, not Stripe Event attempts. The optional `$attemptedAt` argument supplies an explicit attempt time; when omitted, the current time is resolved after the locked reload so waiting cannot admit an expired delivery. In the Panel, an Order action appears only when at least one failed delivery is currently eligible and the role has `orders.read` and `lifecycle.retry`. Its native dialog selects one eligible delivery and repeats these checks through the existing operation when submitted. There is no automatic retry runner.
+The internal `OrderHookDispatcher::retryFailed($orderPageUuid, $deliveryId)` operation retries one failed delivery. Pending, delivered, missing, expired and pruned deliveries are rejected without changing attempt history. Its `DeliveryResult` exposes `isDelivered()`, a safe `errorCode()` and whether another explicit attempt can help through `isRetryable()`; it never schedules a retry. Storage failure cannot report a durably recorded success. Only lifecycle delivery attempts change, not Stripe Event attempts. The optional `$attemptedAt` argument supplies an explicit attempt time; when omitted, the current time is resolved after the locked reload so waiting cannot admit an expired delivery. In the Panel, an Order action appears only when at least one failed delivery is currently eligible and the role has `orders.read` and `lifecycle.retry`. Its native dialog selects one eligible delivery and repeats these checks through the existing operation when submitted. There is no automatic retry runner.
 
 Recording a hook attempt or result does not advance the order's `updatedAt` or invalidate the storefront page cache. Business-state changes still invalidate that cache.
 
@@ -313,11 +313,11 @@ The protected `events` ledger records correlated Stripe Event identity, type, re
 
 ### Manual reconciliation
 
-The internal `CheckoutSessionReconciler::syncOrder($pageUuid)` operation refreshes one existing order using its saved Checkout Session. It reads current Checkout, payment, customer capabilities, refunds and disputes directly from Stripe, including complete financial pagination. Refund and dispute webhook subscriptions are not required for this refresh; without those Events, financial updates appear when reconciliation runs.
+The internal `CheckoutSessionReconciler::syncOrder($orderPageUuid)` operation refreshes one existing order using its saved Checkout Session. It reads current Checkout, payment, customer capabilities, refunds and disputes directly from Stripe, including complete financial pagination. Refund and dispute webhook subscriptions are not required for this refresh; without those Events, financial updates appear when reconciliation runs.
 
 The operation returns a typed `ReconciliationResult` with an `Updated`, `NoChange` or `Failed` outcome, a committed Page on success, and a safe error code and retryability on failure. A new action-only lifecycle delivery also counts as an update. It creates no Stripe resource or Event ledger entry, and only newly committed transitions emit lifecycle hooks. Unchanged reads preserve timestamps and do not repeat hooks. Optional listener failure remains separate from successful canonical persistence.
 
-Manual reconciliation does not schedule automatic retries or increment existing Stripe Event attempt counters, on either success or failure. Failure retryability only indicates whether another explicit invocation could succeed after a temporary problem; invalid stored content requires correction first. Bounded re-reads within the current operation resolve concurrent commerce changes without replaying provider mutations.
+Manual reconciliation does not schedule automatic retries or increment existing Stripe Event attempt counters, on either success or failure. Failure retryability only indicates whether another explicit invocation could succeed after a temporary problem; invalid stored content requires correction first. If Order data changes during a Stripe read, the plugin can repeat the read up to twice. It never writes to Stripe during reconciliation.
 
 All required provider reads must succeed before a combined local update. A complete empty financial list clears that collection and its summary; a failed or unread list cannot clear saved facts. No-cost or pre-payment Sessions without a PaymentIntent require no financial list request. Existing payment success and completed Checkout remain protected from stale observations, and a missing or contradictory established PaymentIntent cannot be used to erase financial facts.
 
@@ -347,7 +347,7 @@ Housekeeping does not search the Stripe account for missing Sessions. If Stripe 
 
 Completed failures are aged from the later of completion and payment failure. Shortening a retention period can make existing records eligible.
 
-The internal `OrderPageStore::deleteEligible()` operation applies these automatic cleanup switches and age thresholds. `OrderPageStore::deleteManually($pageUuid)` uses the same deletion path but ignores configured cleanup enablement and retention periods. It still requires 24 elapsed hours from Order creation so a retained browser attempt cannot recreate the deleted Order identity. It allows only failed creation without a Session and unpaid/failed payment, expired Checkout with unpaid/failed payment, or completed Checkout with failed payment. It does not contact Stripe or resolve current storefront settings.
+The internal `OrderPageStore::deleteEligible()` operation applies these automatic cleanup switches and age thresholds. `OrderPageStore::deleteManually($orderPageUuid)` uses the same deletion path but ignores configured cleanup enablement and retention periods. It still requires 24 elapsed hours from Order creation so a retained browser attempt cannot recreate the deleted Order identity. It allows only failed creation without a Session and unpaid/failed payment, expired Checkout with unpaid/failed payment, or completed Checkout with failed payment. It does not contact Stripe or resolve current storefront settings.
 
 Both operations reload and recheck current persisted eligibility under the existing per-order write lock. They return `false` for an ineligible order, `true` once deletion commits, and throw a safe storage exception for lookup/write failures. A deletion listener failure cannot undo committed deletion or make its discarded payload retryable. Ordinary Page deletion remains forbidden, including for administrators. In the Panel, an eligible Order exposes a native destructive action for a role with `orders.read` and `orders.delete`. Its dialog reloads the Order before confirmation, delegates deletion to the locked operation and returns to the Orders index after success. There is no public mutation route.
 
@@ -359,9 +359,9 @@ Known zero totals are explicit; final totals are absent before completion rather
 
 Recorded timestamps must agree with the order state and fall between creation and the last update. The Checkout expiration deadline may be in the future. Earlier observations, such as uncertainty before a Session opens, are retained; contradictory completion and expiration facts are rejected.
 
-Before the Stripe request, the order stores the exact normalized Session request and its fingerprint, a separate actor/source/context binding fingerprint, the UUID-derived idempotency key, an opaque credential fingerprint, Stripe test/live mode, pinned Stripe API version, destinations, and a 23-hour retry deadline. Only the attempt-token hash is stored. The token itself contains the future Kirby order UUID plus an independent random nonce: its UUID locates the Order Page directly, while its nonce keeps the public UUID from being the complete retry token. The credential itself cannot be recovered from the fingerprint; the value prevents an uncertain request from being repeated with another Stripe credential, even when both credentials use the same mode. Rotating the credential during an unresolved attempt therefore requires reconciliation instead of automatic replay.
+Before the Stripe request, the order stores the exact normalized Session request and its fingerprint, a separate actor/source/context binding fingerprint, the UUID-derived idempotency key, an opaque credential fingerprint, Stripe test/live mode, pinned Stripe API version, destinations, and a 23-hour deadline for replaying Session creation. Only the attempt-token hash is stored. The token itself contains the future Kirby order UUID plus an independent random nonce: its UUID locates the Order Page directly, while its nonce keeps the public UUID from being the complete retry token. The credential itself cannot be recovered from the fingerprint; the value prevents an uncertain request from being repeated with another Stripe credential, even when both credentials use the same mode. Rotating the credential during an unresolved attempt therefore requires reconciliation instead of automatic replay.
 
-Once an attempt is stored, reuse checks its token and actor/source/context binding before contacting Stripe. It uses the saved request and destinations rather than rerunning shipping resolution, order-number formatting or Session-parameter hooks. A concurrent submission is checked again under the creation lock so only one order and customized request are persisted.
+When a shopper retries a saved purchase, the plugin checks its token and actor/source/context binding before contacting Stripe. It uses the saved request and destinations rather than rerunning shipping resolution, order-number formatting or Session-parameter hooks. A concurrent submission is checked again under the creation lock so only one order and customized request are persisted.
 
 Stripe's redirect URL and embedded client secret are returned for the current request and are never written to order content. Failure category and retry permission are stored separately: an outcome can remain uncertain while automatic replay is forbidden. Stripe's `Stripe-Should-Retry` response header decides retry permission when present. Without that header, connection failures and retryable HTTP statuses use the plugin's conservative exact-request fallback. A definite rejection marks creation as failed; an indeterminate result is repeated only when its saved retry decision permits it and the deadline has not passed.
 

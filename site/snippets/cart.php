@@ -60,39 +60,39 @@ if ($uiMode === UiMode::Embedded) {
                     <p>Find something you like.<br>It will appear here when you add it.</p>
                 </div>
             <?php endif ?>
-            <?php foreach ($cart->items() as $item): ?>
+            <?php foreach ($cart->items() as $cartItem): ?>
                 <article class="cart-item">
                     <div class="cart-item-heading">
-                        <?php if ($image = $item->image()): ?>
+                        <?php if ($image = $cartItem->image()): ?>
                             <img src="<?= esc($image->crop(96, 96)->url(), 'attr') ?>" alt="" width="48" height="48">
                         <?php endif ?>
                         <div>
-                            <h3><?= esc($item->product()?->name() ?? 'Unavailable product') ?></h3>
-                            <?php foreach ($item->options() as $option): ?>
+                            <h3><?= esc($cartItem->product()?->name() ?? 'Unavailable product') ?></h3>
+                            <?php foreach ($cartItem->options() as $option): ?>
                                 <p class="cart-options"><?= esc($option->optionName()) ?>: <?= esc($option->valueName()) ?></p>
                             <?php endforeach ?>
-                            <?php if ($item->price() !== null): ?>
-                                <p class="cart-unit-price"><?= esc($stripeCheckout->formatMoney($item->price())) ?> each</p>
+                            <?php if ($cartItem->price() !== null): ?>
+                                <p class="cart-unit-price"><?= esc($stripeCheckout->formatMoney($cartItem->price())) ?> each</p>
                             <?php endif ?>
                         </div>
-                        <?php if ($item->subtotal() !== null): ?>
-                            <span class="cart-item-total"><?= esc($stripeCheckout->formatMoney($item->subtotal())) ?></span>
+                        <?php if ($cartItem->subtotal() !== null): ?>
+                            <span class="cart-item-total"><?= esc($stripeCheckout->formatMoney($cartItem->subtotal())) ?></span>
                         <?php endif ?>
                     </div>
                     <div class="cart-item-controls">
-                        <form action="<?= esc($endpoint . '/items/' . rawurlencode($item->id()), 'attr') ?>" method="post" data-cart-method="PATCH">
+                        <form action="<?= esc($endpoint . '/items/' . rawurlencode($cartItem->id()), 'attr') ?>" method="post" data-cart-method="PATCH">
                             <fieldset class="quantity-controls">
                                 <input type="hidden" name="csrf" value="<?= esc(csrf(), 'attr') ?>">
                                 <input type="hidden" name="revision" value="<?= esc($cart->revision(), 'attr') ?>">
-                                <label>Quantity <input type="number" name="quantity" value="<?= $item->quantity() ?>" min="1" step="1" required></label>
-                                <button type="submit" aria-label="Update quantity for <?= esc($item->product()?->name() ?? 'item', 'attr') ?>">Update</button>
+                                <label>Quantity <input type="number" name="quantity" value="<?= $cartItem->quantity() ?>" min="1" step="1" required></label>
+                                <button type="submit" aria-label="Update quantity for <?= esc($cartItem->product()?->name() ?? 'item', 'attr') ?>">Update</button>
                             </fieldset>
                         </form>
-                        <form action="<?= esc($endpoint . '/items/' . rawurlencode($item->id()), 'attr') ?>" method="post" data-cart-method="DELETE">
+                        <form action="<?= esc($endpoint . '/items/' . rawurlencode($cartItem->id()), 'attr') ?>" method="post" data-cart-method="DELETE">
                             <fieldset>
                                 <input type="hidden" name="csrf" value="<?= esc(csrf(), 'attr') ?>">
                                 <input type="hidden" name="revision" value="<?= esc($cart->revision(), 'attr') ?>">
-                                <button class="text-button" type="submit" aria-label="Remove <?= esc($item->product()?->name() ?? 'item', 'attr') ?>">Remove</button>
+                                <button class="text-button" type="submit" aria-label="Remove <?= esc($cartItem->product()?->name() ?? 'item', 'attr') ?>">Remove</button>
                             </fieldset>
                         </form>
                     </div>

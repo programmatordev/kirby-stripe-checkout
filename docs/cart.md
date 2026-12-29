@@ -26,7 +26,7 @@ if ($cart !== null) {
 }
 ```
 
-These are server-side examples, not code to run unconditionally when displaying a page. In a custom controller or route, validate the request and check Kirby's CSRF token before a visitor-triggered mutation. The PHP methods validate commerce input but do not perform HTTP authorization or CSRF checks for you.
+These are server-side examples, not code to run unconditionally when displaying a page. In a custom controller or route, validate the request and check Kirby's CSRF token before a visitor-triggered mutation. The PHP methods validate Cart changes but do not perform HTTP authorization or CSRF checks for you.
 
 `add()` takes a product reference: any string locator supported by Kirby's native Page lookup, or a reference understood by your [custom product resolver](products.md#custom-product-resolver). Published Page references are stored as stable Page UUIDs.
 
@@ -109,25 +109,25 @@ Each available `ShippingOption` exposes `key()`, `label()`, exact `amount()`, op
 <?php
 
 /** @var Kirby\Cms\Site $site */
-$checkout = $site->stripeCheckout();
-$cart = $checkout->cart();
+$stripeCheckout = $site->stripeCheckout();
+$cart = $stripeCheckout->cart();
 
 foreach ($cart?->errors() ?? [] as $error) {
     echo esc($error->message());
 }
 
 if ($cart?->isAvailable()) {
-    foreach ($cart->items() as $item) {
-        echo esc($item->product()?->name() ?? 'Unavailable product');
-        echo ' × ' . $item->quantity();
+    foreach ($cart->items() as $cartItem) {
+        echo esc($cartItem->product()?->name() ?? 'Unavailable product');
+        echo ' × ' . $cartItem->quantity();
 
-        if ($item->subtotal() !== null) {
-            echo esc($checkout->formatMoney($item->subtotal()));
+        if ($cartItem->subtotal() !== null) {
+            echo esc($stripeCheckout->formatMoney($cartItem->subtotal()));
         }
     }
 
     if ($cart->subtotal() !== null) {
-        echo esc($checkout->formatMoney($cart->subtotal()));
+        echo esc($stripeCheckout->formatMoney($cart->subtotal()));
     }
 }
 ```

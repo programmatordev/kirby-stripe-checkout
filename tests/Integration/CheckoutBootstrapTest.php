@@ -27,7 +27,7 @@ use RuntimeException;
 
 final class CheckoutBootstrapTest extends KirbyTestCase
 {
-    public function testHostedCartBootstrapCapturesNativeInputWithoutResolvingCommerce(): void
+    public function testHostedCartBootstrapCapturesNativeInputWithoutResolvingProductsOrShipping(): void
     {
         $this->restart([
             'products' => ['resolver' => static function (): never {
@@ -38,28 +38,28 @@ final class CheckoutBootstrapTest extends KirbyTestCase
             }],
         ]);
         $session = $this->kirby->session();
-        $cart = new CartSnapshot('cart', 'revision', [new CartEntry('item', new ProductRequest('shirt', 2))], 1, 1);
-        $store = new KirbySessionCartStore($session, static fn(): string => 'cart');
-        $store->mutate(static fn(CartSnapshot $current): CartSnapshot => $cart);
+        $cartSnapshot = new CartSnapshot('cart', 'revision', [new CartEntry('item', new ProductRequest('shirt', 2))], 1, 1);
+        $kirbySessionCartStore = new KirbySessionCartStore($session, static fn(): string => 'cart');
+        $kirbySessionCartStore->mutate(static fn(CartSnapshot $current): CartSnapshot => $cartSnapshot);
         $stripeCheckout = new StripeCheckout($this->kirby);
-        $bootstrap = $stripeCheckout->checkout();
-        $submissionData = $bootstrap->submissionData();
-        $this->assertSame(UiMode::Hosted, $bootstrap->uiMode());
-        $this->assertSame(CheckoutSource::Cart, $bootstrap->checkoutSource());
-        $this->assertSame('https://kirby-stripe-checkout.test/stripe-checkout/checkout', $bootstrap->actionUrl());
+        $checkoutBootstrap = $stripeCheckout->checkout();
+        $submissionData = $checkoutBootstrap->submissionData();
+        $this->assertSame(UiMode::Hosted, $checkoutBootstrap->uiMode());
+        $this->assertSame(CheckoutSource::Cart, $checkoutBootstrap->checkoutSource());
+        $this->assertSame('https://kirby-stripe-checkout.test/stripe-checkout/checkout', $checkoutBootstrap->actionUrl());
         $this->assertSame(['csrf', 'source', 'attemptToken', 'revision'], array_keys($submissionData));
         $this->assertSame('cart', $submissionData['source']);
         $this->assertSame('revision', $submissionData['revision'] ?? null);
         $this->assertTrue($this->kirby->csrf($submissionData['csrf']));
-        $this->assertNull($bootstrap->publishableKey());
+        $this->assertNull($checkoutBootstrap->publishableKey());
         $this->assertSame([
             'uiMode' => 'hosted',
             'source' => 'cart',
             'actionUrl' => 'https://kirby-stripe-checkout.test/stripe-checkout/checkout',
             'submissionData' => $submissionData,
-        ], $bootstrap->toArray());
-        $this->assertSame($bootstrap->toArray(), json_decode(json_encode($bootstrap, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR));
-        $browserAttemptContext = BrowserAttemptContext::capture(CheckoutSource::Cart, UiMode::Hosted, null, null, $submissionData['csrf'], $cart);
+        ], $checkoutBootstrap->toArray());
+        $this->assertSame($checkoutBootstrap->toArray(), json_decode(json_encode($checkoutBootstrap, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR));
+        $browserAttemptContext = BrowserAttemptContext::capture(CheckoutSource::Cart, UiMode::Hosted, null, null, $submissionData['csrf'], $cartSnapshot);
         $browserAttempt = (new BrowserAttemptStore($session))->loadByToken(new AttemptToken($submissionData['attemptToken']), $browserAttemptContext, new DateTimeImmutable());
         $this->assertNotNull($browserAttempt->context()->guestReference());
         $this->assertSame('https://kirby-stripe-checkout.test/shop?category=shirts', $browserAttempt->initiatingUrl());
@@ -83,16 +83,16 @@ final class CheckoutBootstrapTest extends KirbyTestCase
             ['code' => 'pt', 'locale' => 'pt_PT', 'name' => 'Português'],
         ]);
         $this->kirby->setCurrentLanguage('pt');
-        $bootstrap = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct);
-        $submissionData = $bootstrap->submissionData();
-        $this->assertSame(UiMode::Embedded, $bootstrap->uiMode());
-        $this->assertSame(CheckoutSource::Direct, $bootstrap->checkoutSource());
-        $this->assertSame('https://kirby-stripe-checkout.test/pt/stripe-checkout/checkout', $bootstrap->actionUrl());
+        $checkoutBootstrap = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct);
+        $submissionData = $checkoutBootstrap->submissionData();
+        $this->assertSame(UiMode::Embedded, $checkoutBootstrap->uiMode());
+        $this->assertSame(CheckoutSource::Direct, $checkoutBootstrap->checkoutSource());
+        $this->assertSame('https://kirby-stripe-checkout.test/pt/stripe-checkout/checkout', $checkoutBootstrap->actionUrl());
         $this->assertSame(['csrf', 'source', 'attemptToken'], array_keys($submissionData));
-        $this->assertSame('pk_test_browser', $bootstrap->publishableKey());
-        $this->assertSame('pk_test_browser', $bootstrap->toArray()['publishableKey']);
+        $this->assertSame('pk_test_browser', $checkoutBootstrap->publishableKey());
+        $this->assertSame('pk_test_browser', $checkoutBootstrap->toArray()['publishableKey']);
         $this->assertNull($this->kirby->session()->data()->get(KirbySessionCartStore::KEY));
-        $serialized = json_encode($bootstrap, JSON_THROW_ON_ERROR);
+        $serialized = json_encode($checkoutBootstrap, JSON_THROW_ON_ERROR);
         $this->assertStringNotContainsString('sk_test_server', $serialized);
         $this->assertStringNotContainsString('whsec_test_hook', $serialized);
 
@@ -241,13 +241,13 @@ final class CheckoutBootstrapTest extends KirbyTestCase
         $userUuid = self::uuidString($this->login());
         $submissionData = (new StripeCheckout($this->kirby))->checkout(CheckoutSource::Direct)->submissionData();
         $browserAttemptContext = BrowserAttemptContext::capture(CheckoutSource::Direct, UiMode::Hosted, null, $userUuid, $submissionData['csrf'], null);
-        $store = new BrowserAttemptStore($this->kirby->session());
-        $browserAttempt = $store->loadByToken(new AttemptToken($submissionData['attemptToken']), $browserAttemptContext, new DateTimeImmutable());
+        $browserAttemptStore = new BrowserAttemptStore($this->kirby->session());
+        $browserAttempt = $browserAttemptStore->loadByToken(new AttemptToken($submissionData['attemptToken']), $browserAttemptContext, new DateTimeImmutable());
         $this->assertSame($userUuid, $browserAttempt->context()->userUuid());
         $this->assertNull($browserAttempt->context()->guestReference());
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_CONFLICT);
-        $store->loadByToken(new AttemptToken($guestSubmission['attemptToken']), $browserAttemptContext, new DateTimeImmutable());
+        $browserAttemptStore->loadByToken(new AttemptToken($guestSubmission['attemptToken']), $browserAttemptContext, new DateTimeImmutable());
     }
 
     private function login(): User

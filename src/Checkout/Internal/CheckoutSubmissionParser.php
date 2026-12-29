@@ -11,7 +11,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
 
 /**
- * Owns Checkout's HTTP vocabulary and same-origin policy; domain owners validate commerce.
+ * Checks the HTTP request and its origin before Cart or Direct purchase validation.
  *
  * @internal
  */

@@ -85,19 +85,19 @@ For a Cart checkout, render the issued submission data directly. The optional `s
 
 ```php
 <?php
-$checkout = $site->stripeCheckout()->checkout();
+$checkoutBootstrap = $site->stripeCheckout()->checkout();
 ?>
 
-<?php if ($error = $checkout->error()): ?>
+<?php if ($error = $checkoutBootstrap->error()): ?>
     <p><?= esc($error->message()) ?></p>
 <?php endif ?>
 
-<form action="<?= esc($checkout->actionUrl(), 'attr') ?>" method="post">
+<form action="<?= esc($checkoutBootstrap->actionUrl(), 'attr') ?>" method="post">
     <?php snippet('stripe-checkout/submission-fields', [
-        'checkoutBootstrap' => $checkout,
+        'checkoutBootstrap' => $checkoutBootstrap,
     ]) ?>
 
-    <button type="submit" <?= $checkout->canSubmit() ? '' : 'disabled' ?>>Checkout</button>
+    <button type="submit" <?= $checkoutBootstrap->canSubmit() ? '' : 'disabled' ?>>Checkout</button>
 </form>
 ```
 
@@ -106,8 +106,8 @@ Disabling a blocked form is optional. Keep the error visible and the Cart contro
 The snippet is a convenience, not a checkout dependency. A project can render the Cart fields itself:
 
 ```php
-<form action="<?= esc($checkout->actionUrl(), 'attr') ?>" method="post">
-    <?php foreach ($checkout->submissionData() as $name => $value): ?>
+<form action="<?= esc($checkoutBootstrap->actionUrl(), 'attr') ?>" method="post">
+    <?php foreach ($checkoutBootstrap->submissionData() as $name => $value): ?>
         <input
             type="hidden"
             name="<?= esc($name, 'attr') ?>"
@@ -261,7 +261,7 @@ for (const [name, value] of Object.entries(result.submissionData ?? {})) {
 
 The form's `csrf` field remains in that encoded body. A client may instead submit JSON to the issued `actionUrl`; retain the native browser session cookie, put `csrf` in the `X-CSRF` header and send the remaining issued fields in the body. Cart selections and shipping country come from the saved cart; do not add replacement `items` or `shippingCountry` fields to Cart submissions.
 
-Direct submissions additionally require an `items` list. Each item accepts `reference`, optional integer `quantity` (default `1`) and optional `options` object using the same option/value identifiers as Cart. Physical Direct purchases need a supported `shippingCountry`. Review and select that country before submitting. Unknown fields, prices, destination URLs and other protected commerce values are rejected.
+Direct submissions additionally require an `items` list. Each item accepts `reference`, optional integer `quantity` (default `1`) and optional `options` object using the same option/value identifiers as Cart. Physical Direct purchases need a supported `shippingCountry`. Review and select that country before submitting. Unknown fields, prices, destination URLs and other server-controlled Checkout fields are rejected.
 
 The repository development store demonstrates Direct Checkout from product pages in both UI modes. Hosted mode keeps JavaScript and native-form controls side by side; embedded mode submits the selected product before mounting Stripe. These are test fixtures rather than a required storefront or theme integration.
 
@@ -316,11 +316,11 @@ An Embedded response can also include updated submission fields when the shopper
 
 A newly created Session returns `201`. A successful recovery returns `200` and uses the same Order. Presentation is available only to the initiating browser with matching actor, language, Cart and purchase context. An `attemptToken` contains the encoded Order UUID. Treat the token as opaque and submit it unchanged. Responses omit the saved Stripe request.
 
-Once the Order and its Stripe request are saved, an unchanged submission uses those saved facts even if the price, stock or product listing changes. Recovery skips product resolution, purchase hooks, Stripe Price lookups, shipping quotes and request customization. The plugin retrieves an open Session or retries eligible creation with the original request and idempotency key. Before an Order exists, a repeated submission still goes through purchase checks.
+Once the Order and its Stripe request are saved, an unchanged submission uses those saved facts even if the price, stock or product listing changes. Recovery skips product resolution, purchase hooks, Stripe Price lookups, shipping quotes and request customization. If the Order has an open Session, the plugin retrieves it so the shopper can resume Checkout. If creation is still uncertain and a replay is allowed, the plugin sends the saved request with the original idempotency key. Before an Order exists, a repeated submission still goes through purchase checks.
 
 Recovery still checks the original server credential, currency and Checkout mode. A missing webhook signing secret or a broken shipping configuration can stop new purchases while an existing purchase remains recoverable. Rendering Embedded Checkout still requires a valid publishable key for Stripe.js.
 
-If the plugin cannot read a previously saved Order, it returns `persistence.order_unavailable` and keeps the original action. Once the Order is available again, the same submission can resume within the original retry window.
+If the plugin cannot read a previously saved Order, it returns `persistence.order_unavailable` and keeps the original action. Once the Order is available again, the shopper can retry the same submission. The original deadline for replaying Session creation still applies.
 
 Failures contain `ok: false` and `error.code`, translated `error.message` and independent `error.retryable`. Hosted forms and JSON use the same recovery decision. If another request has already recorded Checkout completion or ruled out retrying an uncertain creation, a late validation failure reports `retryable: false`. Never treat an error response as a payment result.
 
@@ -343,7 +343,7 @@ For example, if the `purchase.price` hook returns a string such as `'8.00'`, JSO
 
 If the first submission returns `shipping.country_required` or `shipping.unavailable`, let the shopper correct the destination. Direct Checkout can submit the corrected country with the same attempt token. For Cart Checkout, update the Cart's shipping country and use the new revision and submission data.
 
-An uncertain JSON mutation receives `checkout.session_uncertain`. When the server accepted a changed Direct selection, the returned `submissionData` identifies that purchase even if creation timed out. Hosted forms receive the error through `CheckoutBootstrap::error()`. A permitted retry uses the saved request and idempotency key without extending the deadline. `checkout.attempt_retry_expired` retains the unresolved Order and requires store guidance.
+If Stripe Session creation is uncertain, the JSON response includes `checkout.session_uncertain`. When the server accepted a changed Direct selection, the returned `submissionData` identifies that purchase even if creation timed out. Hosted forms receive the error through `CheckoutBootstrap::error()`. Replaying the saved request with its original idempotency key does not extend the deadline. `checkout.attempt_retry_expired` retains the unresolved Order and requires store guidance.
 
 If the server key is missing or a new purchase lacks a required setting, Checkout returns `503` without issuing a new attempt. Hosted forms use the [error snippet](#when-a-form-cannot-safely-redirect) when configuration prevents a safe redirect. After restoring the configuration, resubmit the original form.
 
@@ -351,7 +351,7 @@ If Stripe definitively rejects the initial Session creation request or rejects a
 
 If the initial request times out and Stripe rejects a retry, the original request may still have succeeded. While that outcome remains unknown, JSON returns `202` with `checkout.session_uncertain` and the plugin keeps the original attempt.
 
-When resuming the same selection, a temporary failure to retrieve the Session returns `503` with `checkout.session_unavailable`. A completed or expired Session returns `409 checkout.attempt_closed` even if its webhook has not updated the local Order yet. The [translation key](translations.md) is `checkout.already_completed` for verified completion and `checkout.session_expired` for verified expiry. Other closed attempts use `checkout.attempt_closed`. This read does not change payment state.
+When resuming an existing Session, a temporary failure to retrieve the Session returns `503` with `checkout.session_unavailable`. A completed or expired Session returns `409 checkout.attempt_closed` even if its webhook has not updated the local Order yet. The [translation key](translations.md) is `checkout.already_completed` for verified completion and `checkout.session_expired` for verified expiry. Other closed attempts use `checkout.attempt_closed`. This read does not change payment state.
 
 For Hosted forms, render the submission data returned by `checkout()` after the redirect. A definitive creation failure or confirmed Session expiry gives the shopper a fresh attempt if the browser has [room for one](#browser-ownership-and-lifetime). After a completed Session, failed lookup, mismatched Session or elapsed creation retry window, the form keeps the original token while the browser context and any Cart revision still match. For example, once the store restores access to Stripe after a failed lookup, submitting the unchanged form retrieves the original Session.
 

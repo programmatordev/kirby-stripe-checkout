@@ -6,7 +6,7 @@ Kirby product resolution and the browser Checkout pipeline use these exact value
 
 ## Store currency
 
-Choose one currency in the Stripe Checkout Settings tab. The selected currency applies to every future product, shipping option, Checkout Session, and order managed by the plugin.
+Choose one **store currency** in the Stripe Checkout Settings tab. This is the **integration currency** Stripe uses for the prices you send to Checkout. Product prices, shipping charges and Order amounts use this currency.
 
 You can lock the same setting in PHP:
 
@@ -18,7 +18,9 @@ return [
 ];
 ```
 
-Currency codes are uppercase three-letter Stripe presentment currencies. The plugin does not convert currencies, choose a currency from the visitor's locale, or allow individual products to override the store currency.
+Use an uppercase three-letter currency code such as `EUR`. The plugin does not convert prices or allow individual products to override the store currency.
+
+The **presentment currency** is the currency the customer pays in. Stripe can present a different currency through [Adaptive Pricing](https://docs.stripe.com/payments/currencies/localize-prices/adaptive-pricing?payment-ui=stripe-hosted). The plugin stores Order amounts in the integration currency and does not support enabling Adaptive Pricing through the [Session request filter](session-requests.md).
 
 ## Exact amounts
 

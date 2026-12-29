@@ -82,31 +82,31 @@ final class OrderPanelFixtureSeeder
         'panelorder000024' => 'ORD-FIX-PREVIOUS-REFUND',
     ];
 
-    private readonly OrderPageStore $store;
+    private readonly OrderPageStore $orderPageStore;
 
     public function __construct(private readonly App $kirby)
     {
-        $this->store = new OrderPageStore($kirby);
+        $this->orderPageStore = new OrderPageStore($kirby);
     }
 
     /** @return Generator<string, bool> Order number to whether it was created. */
     public function seed(): Generator
     {
-        foreach ($this->fixtures() as $uuid => $seed) {
-            $pageUuid = OrderData::pageUuid($uuid);
-            $existing = $this->store->order($pageUuid);
+        foreach ($this->fixtures() as $orderUuid => $seed) {
+            $orderPageUuid = OrderData::pageUuid($orderUuid);
+            $existing = $this->orderPageStore->order($orderPageUuid);
 
             if ($existing !== null) {
-                $existingData = $this->store->data($existing);
+                $existingData = $this->orderPageStore->data($existing);
                 $orderNumber = OrderData::string($existingData['orderNumber']);
                 $checkoutAttempt = OrderData::map($existingData['checkoutAttempt']);
-                $userUuid = $uuid === self::MEMBER_ORDER_UUID
+                $userUuid = $orderUuid === self::MEMBER_ORDER_UUID
                     ? OrderData::nullableString($existingData['userUuid'] ?? null)
                     : null;
-                $guestReference = $userUuid === null ? 'fixture-' . $uuid : null;
+                $guestReference = $userUuid === null ? 'fixture-' . $orderUuid : null;
 
                 if (
-                    $orderNumber !== self::ORDER_NUMBERS[$uuid]
+                    $orderNumber !== self::ORDER_NUMBERS[$orderUuid]
                     || ($existingData['userUuid'] ?? null) !== $userUuid
                     || $checkoutAttempt['guestReference'] !== $guestReference
                 ) {
@@ -116,8 +116,8 @@ final class OrderPanelFixtureSeeder
 
             // Multi-step scenarios may have stopped after their initial Page creation.
             // Resume only a recognized fixture so reruns repair that partial state without replacing unrelated Orders.
-            $page = $seed($existing);
-            yield OrderData::string($this->store->data($page)['orderNumber']) => $existing === null;
+            $orderPage = $seed($existing);
+            yield OrderData::string($this->orderPageStore->data($orderPage)['orderNumber']) => $existing === null;
         }
     }
 
@@ -128,59 +128,59 @@ final class OrderPanelFixtureSeeder
         $createdAt = new DateTimeImmutable('2026-11-01T09:00:00Z');
 
         $fixtures = [
-            'panelorder000001' => fn(?OrderPage $page): OrderPage => $this->fixtureOrder(
-                page: $page,
-                uuid: 'panelorder000001',
+            'panelorder000001' => fn(?OrderPage $orderPage): OrderPage => $this->fixtureOrder(
+                orderPage: $orderPage,
+                orderUuid: 'panelorder000001',
                 createdAt: $createdAt,
             ),
-            'panelorder000002' => fn(?OrderPage $page): OrderPage => $this->creationUncertain(
+            'panelorder000002' => fn(?OrderPage $orderPage): OrderPage => $this->creationUncertain(
                 $this->fixtureOrder(
-                    page: $page,
-                    uuid: 'panelorder000002',
+                    orderPage: $orderPage,
+                    orderUuid: 'panelorder000002',
                     createdAt: $createdAt->modify('+1 day'),
                 ),
             ),
-            'panelorder000003' => fn(?OrderPage $page): OrderPage => $this->creationFailed(
+            'panelorder000003' => fn(?OrderPage $orderPage): OrderPage => $this->creationFailed(
                 $this->fixtureOrder(
-                    page: $page,
-                    uuid: 'panelorder000003',
+                    orderPage: $orderPage,
+                    orderUuid: 'panelorder000003',
                     createdAt: $createdAt->modify('+2 days'),
                 ),
             ),
-            'panelorder000004' => fn(?OrderPage $page): OrderPage => $this->open(
+            'panelorder000004' => fn(?OrderPage $orderPage): OrderPage => $this->open(
                 $this->fixtureOrder(
-                    page: $page,
-                    uuid: 'panelorder000004',
+                    orderPage: $orderPage,
+                    orderUuid: 'panelorder000004',
                     createdAt: $createdAt->modify('+3 days'),
-                    lineItems: [$this->lineItem('Canvas tote', '24.00', requiresShipping: true)],
+                    initiatingLineItems: [$this->initiatingLineItem('Canvas tote', '24.00', requiresShipping: true)],
                 ),
             ),
-            'panelorder000005' => fn(?OrderPage $page): OrderPage => $this->expired(
+            'panelorder000005' => fn(?OrderPage $orderPage): OrderPage => $this->expired(
                 $this->fixtureOrder(
-                    page: $page,
-                    uuid: 'panelorder000005',
+                    orderPage: $orderPage,
+                    orderUuid: 'panelorder000005',
                     createdAt: $createdAt->modify('+4 days'),
                 ),
             ),
-            'panelorder000006' => fn(?OrderPage $page): OrderPage => $this->withEmailOnlyCustomer(
+            'panelorder000006' => fn(?OrderPage $orderPage): OrderPage => $this->withEmailOnlyCustomer(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000006',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000006',
                         createdAt: $createdAt->modify('+5 days'),
                         checkoutSource: CheckoutSource::Direct,
-                        lineItems: [$this->lineItem('Digital guide', '18.00')],
+                        initiatingLineItems: [$this->initiatingLineItem('Digital guide', '18.00')],
                     ),
                     PaymentStatus::Paid,
                 ),
             ),
-            'panelorder000007' => fn(?OrderPage $page): OrderPage => $this->withShipping(
+            'panelorder000007' => fn(?OrderPage $orderPage): OrderPage => $this->withShipping(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000007',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000007',
                         createdAt: $createdAt->modify('+6 days'),
-                        lineItems: [$this->lineItem(
+                        initiatingLineItems: [$this->initiatingLineItem(
                             name: 'Limited print',
                             price: '42.00',
                             requiresShipping: true,
@@ -191,14 +191,14 @@ final class OrderPanelFixtureSeeder
                 ),
                 '7.50',
             ),
-            'panelorder000008' => fn(?OrderPage $page): OrderPage => $this->withRichDetails(
+            'panelorder000008' => fn(?OrderPage $orderPage): OrderPage => $this->withRichDetails(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000008',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000008',
                         createdAt: $createdAt->modify('+7 days'),
-                        lineItems: [
-                            $this->lineItem(
+                        initiatingLineItems: [
+                            $this->initiatingLineItem(
                                 name: 'Studio shirt',
                                 price: '24.00',
                                 quantity: 2,
@@ -210,42 +210,42 @@ final class OrderPanelFixtureSeeder
                                     'valueName' => 'Large',
                                 ]],
                             ),
-                            $this->lineItem('Ceramic mug', '20.00', requiresShipping: true),
+                            $this->initiatingLineItem('Ceramic mug', '20.00', requiresShipping: true),
                         ],
                     ),
                     PaymentStatus::Paid,
                 ),
             ),
-            'panelorder000009' => fn(?OrderPage $page): OrderPage => $this->ensureComplete(
+            'panelorder000009' => fn(?OrderPage $orderPage): OrderPage => $this->ensureComplete(
                 $this->fixtureOrder(
-                    page: $page,
-                    uuid: 'panelorder000009',
+                    orderPage: $orderPage,
+                    orderUuid: 'panelorder000009',
                     createdAt: $createdAt->modify('+8 days'),
                 ),
                 PaymentStatus::Pending,
             ),
-            'panelorder000010' => fn(?OrderPage $page): OrderPage => $this->ensureComplete(
+            'panelorder000010' => fn(?OrderPage $orderPage): OrderPage => $this->ensureComplete(
                 $this->fixtureOrder(
-                    page: $page,
-                    uuid: 'panelorder000010',
+                    orderPage: $orderPage,
+                    orderUuid: 'panelorder000010',
                     createdAt: $createdAt->modify('+9 days'),
                 ),
                 PaymentStatus::Failed,
             ),
-            'panelorder000011' => fn(?OrderPage $page): OrderPage => $this->ensureComplete(
+            'panelorder000011' => fn(?OrderPage $orderPage): OrderPage => $this->ensureComplete(
                 $this->fixtureOrder(
-                    page: $page,
-                    uuid: 'panelorder000011',
+                    orderPage: $orderPage,
+                    orderUuid: 'panelorder000011',
                     createdAt: $createdAt->modify('+10 days'),
-                    lineItems: [$this->lineItem('Complimentary download', '0.00')],
+                    initiatingLineItems: [$this->initiatingLineItem('Complimentary download', '0.00')],
                 ),
                 PaymentStatus::NoPaymentRequired,
             ),
-            'panelorder000012' => fn(?OrderPage $page): OrderPage => $this->withRefund(
+            'panelorder000012' => fn(?OrderPage $orderPage): OrderPage => $this->withRefund(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000012',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000012',
                         createdAt: $createdAt->modify('+11 days'),
                     ),
                     PaymentStatus::Paid,
@@ -253,11 +253,11 @@ final class OrderPanelFixtureSeeder
                 Refund::STATUS_PENDING,
                 '16.00',
             ),
-            'panelorder000013' => fn(?OrderPage $page): OrderPage => $this->withRefund(
+            'panelorder000013' => fn(?OrderPage $orderPage): OrderPage => $this->withRefund(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000013',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000013',
                         createdAt: $createdAt->modify('+12 days'),
                     ),
                     PaymentStatus::Paid,
@@ -265,21 +265,21 @@ final class OrderPanelFixtureSeeder
                 Refund::STATUS_SUCCEEDED,
                 '16.00',
             ),
-            'panelorder000014' => fn(?OrderPage $page): OrderPage => $this->withFullRefund(
+            'panelorder000014' => fn(?OrderPage $orderPage): OrderPage => $this->withFullRefund(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000014',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000014',
                         createdAt: $createdAt->modify('+13 days'),
                     ),
                     PaymentStatus::Paid,
                 ),
             ),
-            'panelorder000015' => fn(?OrderPage $page): OrderPage => $this->withRefund(
+            'panelorder000015' => fn(?OrderPage $orderPage): OrderPage => $this->withRefund(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000015',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000015',
                         createdAt: $createdAt->modify('+14 days'),
                     ),
                     PaymentStatus::Paid,
@@ -287,56 +287,56 @@ final class OrderPanelFixtureSeeder
                 Refund::STATUS_FAILED,
                 '16.00',
             ),
-            'panelorder000016' => fn(?OrderPage $page): OrderPage => $this->withDispute(
+            'panelorder000016' => fn(?OrderPage $orderPage): OrderPage => $this->withDispute(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000016',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000016',
                         createdAt: $createdAt->modify('+15 days'),
                     ),
                     PaymentStatus::Paid,
                 ),
                 Dispute::STATUS_NEEDS_RESPONSE,
             ),
-            'panelorder000017' => fn(?OrderPage $page): OrderPage => $this->withDispute(
+            'panelorder000017' => fn(?OrderPage $orderPage): OrderPage => $this->withDispute(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000017',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000017',
                         createdAt: $createdAt->modify('+16 days'),
                     ),
                     PaymentStatus::Paid,
                 ),
                 Dispute::STATUS_UNDER_REVIEW,
             ),
-            'panelorder000018' => fn(?OrderPage $page): OrderPage => $this->withDispute(
+            'panelorder000018' => fn(?OrderPage $orderPage): OrderPage => $this->withDispute(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000018',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000018',
                         createdAt: $createdAt->modify('+17 days'),
                     ),
                     PaymentStatus::Paid,
                 ),
                 Dispute::STATUS_LOST,
             ),
-            'panelorder000019' => fn(?OrderPage $page): OrderPage => $this->withDispute(
+            'panelorder000019' => fn(?OrderPage $orderPage): OrderPage => $this->withDispute(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000019',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000019',
                         createdAt: $createdAt->modify('+18 days'),
                     ),
                     PaymentStatus::Paid,
                 ),
                 Dispute::STATUS_WON,
             ),
-            'panelorder000020' => fn(?OrderPage $page): OrderPage => $this->withMixedDisputes(
+            'panelorder000020' => fn(?OrderPage $orderPage): OrderPage => $this->withMixedDisputes(
                 $this->withRefund(
                     $this->ensureComplete(
                         $this->fixtureOrder(
-                            page: $page,
-                            uuid: 'panelorder000020',
+                            orderPage: $orderPage,
+                            orderUuid: 'panelorder000020',
                             createdAt: $createdAt->modify('+19 days'),
                         ),
                         PaymentStatus::Paid,
@@ -345,11 +345,11 @@ final class OrderPanelFixtureSeeder
                     '16.00',
                 ),
             ),
-            'panelorder000021' => fn(?OrderPage $page): OrderPage => $this->withRefund(
+            'panelorder000021' => fn(?OrderPage $orderPage): OrderPage => $this->withRefund(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000021',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000021',
                         createdAt: $createdAt->modify('+20 days'),
                     ),
                     PaymentStatus::Paid,
@@ -358,22 +358,22 @@ final class OrderPanelFixtureSeeder
                 '16.00',
             ),
             // These orders give the previous period a higher paid total and matching refunds on the documented review date.
-            'panelorder000023' => fn(?OrderPage $page): OrderPage => $this->ensureComplete(
+            'panelorder000023' => fn(?OrderPage $orderPage): OrderPage => $this->ensureComplete(
                 $this->fixtureOrder(
-                    page: $page,
-                    uuid: 'panelorder000023',
+                    orderPage: $orderPage,
+                    orderUuid: 'panelorder000023',
                     createdAt: $createdAt->modify('-4 days'),
-                    lineItems: [$this->lineItem('Studio print set', '300.00')],
+                    initiatingLineItems: [$this->initiatingLineItem('Studio print set', '300.00')],
                 ),
                 PaymentStatus::Paid,
             ),
-            'panelorder000024' => fn(?OrderPage $page): OrderPage => $this->withRefund(
+            'panelorder000024' => fn(?OrderPage $orderPage): OrderPage => $this->withRefund(
                 $this->ensureComplete(
                     $this->fixtureOrder(
-                        page: $page,
-                        uuid: 'panelorder000024',
+                        orderPage: $orderPage,
+                        orderUuid: 'panelorder000024',
                         createdAt: $createdAt->modify('-2 days'),
-                        lineItems: [$this->lineItem('Ceramic dinnerware set', '280.00')],
+                        initiatingLineItems: [$this->initiatingLineItem('Ceramic dinnerware set', '280.00')],
                     ),
                     PaymentStatus::Paid,
                 ),
@@ -381,18 +381,18 @@ final class OrderPanelFixtureSeeder
                 '64.00',
             ),
         ];
-        $member = $this->store->order(OrderData::pageUuid(self::MEMBER_ORDER_UUID));
-        $memberUserUuid = $member === null
+        $memberOrderPage = $this->orderPageStore->order(OrderData::pageUuid(self::MEMBER_ORDER_UUID));
+        $memberUserUuid = $memberOrderPage === null
             ? $this->kirby->users()->first()?->uuid()->toString()
-            : OrderData::nullableString($this->store->data($member)['userUuid'] ?? null);
+            : OrderData::nullableString($this->orderPageStore->data($memberOrderPage)['userUuid'] ?? null);
 
         // A member fixture is useful only when it can demonstrate a real Kirby account.
         // Once created, retain its original association rather than following user sort order.
-        if ($member !== null || $memberUserUuid !== null) {
-            $fixtures[self::MEMBER_ORDER_UUID] = fn(?OrderPage $page): OrderPage => $this->ensureComplete(
+        if ($memberOrderPage !== null || $memberUserUuid !== null) {
+            $fixtures[self::MEMBER_ORDER_UUID] = fn(?OrderPage $orderPage): OrderPage => $this->ensureComplete(
                 $this->fixtureOrder(
-                    page: $page,
-                    uuid: self::MEMBER_ORDER_UUID,
+                    orderPage: $orderPage,
+                    orderUuid: self::MEMBER_ORDER_UUID,
                     createdAt: $createdAt->modify('+21 days'),
                     userUuid: $memberUserUuid,
                 ),
@@ -403,52 +403,52 @@ final class OrderPanelFixtureSeeder
         return $fixtures;
     }
 
-    /** @param list<InitiatingLineItemSnapshot>|null $lineItems */
+    /** @param list<InitiatingLineItemSnapshot>|null $initiatingLineItems */
     private function fixtureOrder(
-        ?OrderPage $page,
-        string $uuid,
+        ?OrderPage $orderPage,
+        string $orderUuid,
         DateTimeImmutable $createdAt,
         CheckoutSource $checkoutSource = CheckoutSource::Cart,
-        ?array $lineItems = null,
+        ?array $initiatingLineItems = null,
         ?string $userUuid = null,
     ): OrderPage {
-        return $page ?? $this->createOrder(
-            uuid: $uuid,
+        return $orderPage ?? $this->createOrder(
+            orderUuid: $orderUuid,
             createdAt: $createdAt,
             checkoutSource: $checkoutSource,
-            lineItems: $lineItems,
+            initiatingLineItems: $initiatingLineItems,
             userUuid: $userUuid,
         );
     }
 
-    /** @param list<InitiatingLineItemSnapshot>|null $lineItems */
+    /** @param list<InitiatingLineItemSnapshot>|null $initiatingLineItems */
     private function createOrder(
-        string $uuid,
+        string $orderUuid,
         DateTimeImmutable $createdAt,
         CheckoutSource $checkoutSource = CheckoutSource::Cart,
-        ?array $lineItems = null,
+        ?array $initiatingLineItems = null,
         ?string $userUuid = null,
     ): OrderPage {
-        $lineItems ??= [$this->lineItem('Everyday shirt', '32.00', options: [[
+        $initiatingLineItems ??= [$this->initiatingLineItem('Everyday shirt', '32.00', options: [[
             'optionId' => 'colour',
             'optionName' => 'Colour',
             'valueId' => 'navy',
             'valueName' => 'Navy',
         ]])];
-        $cartRevision = $checkoutSource === CheckoutSource::Cart ? 'revision-' . $uuid : null;
+        $cartRevision = $checkoutSource === CheckoutSource::Cart ? 'revision-' . $orderUuid : null;
         $orderCreationContext = new OrderCreationContext(
-            uuid: $uuid,
-            orderNumber: self::ORDER_NUMBERS[$uuid],
+            uuid: $orderUuid,
+            orderNumber: self::ORDER_NUMBERS[$orderUuid],
             checkoutSource: $checkoutSource,
             cartRevision: $cartRevision,
             userUuid: $userUuid,
             languageCode: 'en',
             uiMode: UiMode::Hosted,
             currency: self::CURRENCY,
-            lineItems: $lineItems,
+            lineItems: $initiatingLineItems,
         );
 
-        return $this->store->create(
+        return $this->orderPageStore->create(
             orderCreationContext: $orderCreationContext,
             checkoutAttempt: $this->checkoutAttempt($orderCreationContext, $createdAt),
             createdAt: $createdAt,
@@ -456,7 +456,7 @@ final class OrderPanelFixtureSeeder
     }
 
     /** @param list<array<string, string>> $options */
-    private function lineItem(
+    private function initiatingLineItem(
         string $name,
         string $price,
         int $quantity = 1,
@@ -467,7 +467,7 @@ final class OrderPanelFixtureSeeder
         $slug = strtolower(str_replace(' ', '-', $name));
         $priceMoney = Money::of($price, self::CURRENCY);
         $subtotal = $priceMoney->multipliedBy($quantity);
-        $registry = new StripeCurrencyRegistry();
+        $stripeCurrencyRegistry = new StripeCurrencyRegistry();
 
         return InitiatingLineItemSnapshot::fromArray([
             'reference' => 'page://' . str_replace('-', '', $slug),
@@ -490,8 +490,8 @@ final class OrderPanelFixtureSeeder
             'price' => (string) $priceMoney->getAmount(),
             'subtotal' => (string) $subtotal->getAmount(),
             'providerAmounts' => [
-                'price' => $registry->fromMoney($priceMoney)->minorAmount(),
-                'subtotal' => $registry->fromMoney($subtotal)->minorAmount(),
+                'price' => $stripeCurrencyRegistry->fromMoney($priceMoney)->minorAmount(),
+                'subtotal' => $stripeCurrencyRegistry->fromMoney($subtotal)->minorAmount(),
             ],
         ]);
     }
@@ -523,9 +523,9 @@ final class OrderPanelFixtureSeeder
             returnDestination: 'https://kirby-stripe-checkout.ddev.site/stripe-checkout/return',
         );
         $productRequests = array_map(
-            static fn(InitiatingLineItemSnapshot $lineItem): ProductRequest => new ProductRequest(
-                $lineItem->productReference(),
-                $lineItem->quantity(),
+            static fn(InitiatingLineItemSnapshot $initiatingLineItemSnapshot): ProductRequest => new ProductRequest(
+                $initiatingLineItemSnapshot->productReference(),
+                $initiatingLineItemSnapshot->quantity(),
             ),
             $orderCreationContext->lineItems(),
         );
@@ -575,9 +575,9 @@ final class OrderPanelFixtureSeeder
         );
     }
 
-    private function creationUncertain(OrderPage $page): OrderPage
+    private function creationUncertain(OrderPage $orderPage): OrderPage
     {
-        return $this->store->update($page->uuid()->toString(), static function (array $data): array {
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), static function (array $data): array {
             $observedAt = OrderData::date($data['createdAt'])->modify('+2 minutes');
             $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
             $checkoutAttempt['providerFailure'] = [
@@ -598,9 +598,9 @@ final class OrderPanelFixtureSeeder
         });
     }
 
-    private function creationFailed(OrderPage $page): OrderPage
+    private function creationFailed(OrderPage $orderPage): OrderPage
     {
-        return $this->store->update($page->uuid()->toString(), static function (array $data): array {
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), static function (array $data): array {
             $observedAt = OrderData::date($data['createdAt'])->modify('+2 minutes');
             $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
             $checkoutAttempt['providerFailure'] = [
@@ -621,33 +621,33 @@ final class OrderPanelFixtureSeeder
         });
     }
 
-    private function open(OrderPage $page): OrderPage
+    private function open(OrderPage $orderPage): OrderPage
     {
-        return $this->store->update($page->uuid()->toString(), fn(array $data): array => [
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), fn(array $data): array => [
             ...$data,
             'checkoutStatus' => CheckoutStatus::Open->value,
-            'stripeCheckoutSessionId' => $this->sessionId($page),
+            'stripeCheckoutSessionId' => $this->sessionId($orderPage),
             'stripeShippingRateIds' => $this->shippingRateIds($data),
             'checkoutOpenedAt' => OrderData::timestamp(OrderData::date($data['createdAt'])->modify('+2 minutes')),
         ]);
     }
 
-    private function expired(OrderPage $page): OrderPage
+    private function expired(OrderPage $orderPage): OrderPage
     {
-        return $this->store->update($page->uuid()->toString(), fn(array $data): array => [
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), fn(array $data): array => [
             ...$data,
             'checkoutStatus' => CheckoutStatus::Expired->value,
-            'stripeCheckoutSessionId' => $this->sessionId($page),
+            'stripeCheckoutSessionId' => $this->sessionId($orderPage),
             'stripeShippingRateIds' => $this->shippingRateIds($data),
             'checkoutExpiredAt' => $data['checkoutExpiresAt'],
         ]);
     }
 
     private function complete(
-        OrderPage $page,
+        OrderPage $orderPage,
         PaymentStatus $paymentStatus,
     ): OrderPage {
-        return $this->store->update($page->uuid()->toString(), function (array $data) use ($page, $paymentStatus): array {
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), function (array $data) use ($orderPage, $paymentStatus): array {
             $completedAt = OrderData::date($data['createdAt'])->modify('+5 minutes');
             $subtotal = Money::of(OrderData::string($data['subtotal']), self::CURRENCY);
             $totalValue = $paymentStatus === PaymentStatus::NoPaymentRequired
@@ -657,7 +657,7 @@ final class OrderPanelFixtureSeeder
                 ...$data,
                 'checkoutStatus' => CheckoutStatus::Complete->value,
                 'paymentStatus' => $paymentStatus->value,
-                'stripeCheckoutSessionId' => $this->sessionId($page),
+                'stripeCheckoutSessionId' => $this->sessionId($orderPage),
                 'stripeShippingRateIds' => $this->shippingRateIds($data),
                 'checkoutCompletedAt' => OrderData::timestamp($completedAt),
                 'discountTotal' => '0',
@@ -666,32 +666,32 @@ final class OrderPanelFixtureSeeder
                 'total' => $totalValue,
                 'customFields' => [],
                 'discounts' => [],
-                'lineItems' => $this->checkoutLineItems(
+                'lineItems' => $this->finalLineItems(
                     OrderData::list($data['initiatingLineItems']),
                     $paymentStatus === PaymentStatus::NoPaymentRequired,
                 ),
-                'customer' => $this->customer($page->slug()),
+                'customer' => $this->customer($orderPage->slug()),
                 'billingAddress' => $this->address('Billing recipient'),
-                ...$this->paymentFacts($page->slug(), $paymentStatus, $totalValue, $completedAt),
+                ...$this->paymentFacts($orderPage->slug(), $paymentStatus, $totalValue, $completedAt),
             ];
 
             return $facts;
         });
     }
 
-    private function ensureComplete(OrderPage $page, PaymentStatus $paymentStatus): OrderPage
+    private function ensureComplete(OrderPage $orderPage, PaymentStatus $paymentStatus): OrderPage
     {
-        $data = $this->store->data($page);
+        $data = $this->orderPageStore->data($orderPage);
 
         // Refresh the base payment projection without rebuilding the completed order or discarding later refund and dispute snapshots.
         if (
             $data['checkoutStatus'] === CheckoutStatus::Complete->value
             && $data['paymentStatus'] === $paymentStatus->value
         ) {
-            return $this->store->update($page->uuid()->toString(), fn(array $data): array => [
+            return $this->orderPageStore->update($orderPage->uuid()->toString(), fn(array $data): array => [
                 ...$data,
                 ...$this->paymentFacts(
-                    uuid: $page->slug(),
+                    orderUuid: $orderPage->slug(),
                     paymentStatus: $paymentStatus,
                     total: OrderData::string($data['total']),
                     createdAt: OrderData::date($data['checkoutCompletedAt']),
@@ -699,14 +699,14 @@ final class OrderPanelFixtureSeeder
             ]);
         }
 
-        return $this->complete($page, $paymentStatus);
+        return $this->complete($orderPage, $paymentStatus);
     }
 
-    private function withEmailOnlyCustomer(OrderPage $page): OrderPage
+    private function withEmailOnlyCustomer(OrderPage $orderPage): OrderPage
     {
-        return $this->store->update($page->uuid()->toString(), static function (array $data) use ($page): array {
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), static function (array $data) use ($orderPage): array {
             $data['customer'] = [
-                'email' => 'fixture+' . $page->slug() . '@example.test',
+                'email' => 'fixture+' . $orderPage->slug() . '@example.test',
                 'individualName' => null,
                 'businessName' => null,
                 'phone' => null,
@@ -718,14 +718,14 @@ final class OrderPanelFixtureSeeder
         });
     }
 
-    private function withShipping(OrderPage $page, string $shippingTotal): OrderPage
+    private function withShipping(OrderPage $orderPage, string $shippingTotal): OrderPage
     {
-        return $this->store->update($page->uuid()->toString(), function (array $data) use ($page, $shippingTotal): array {
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), function (array $data) use ($orderPage, $shippingTotal): array {
             $subtotal = Money::of(OrderData::string($data['subtotal']), self::CURRENCY);
             $total = $subtotal->plus(Money::of($shippingTotal, self::CURRENCY));
             $totalValue = (string) $total->getAmount();
             $payment = $this->payment(
-                uuid: $page->slug(),
+                orderUuid: $orderPage->slug(),
                 paymentStatus: PaymentStatus::Paid,
                 total: $totalValue,
                 createdAt: OrderData::date($data['checkoutCompletedAt']),
@@ -735,17 +735,17 @@ final class OrderPanelFixtureSeeder
                 ...$data,
                 'shippingTotal' => $shippingTotal,
                 'total' => $totalValue,
-                'stripeShippingRateId' => $this->shippingRateId($page->slug()),
+                'stripeShippingRateId' => $this->shippingRateId($orderPage->slug()),
                 'shippingAddress' => $this->address('Shipping recipient'),
-                'shipping' => $this->shipping($shippingTotal, $page->slug()),
+                'shipping' => $this->shipping($shippingTotal, $orderPage->slug()),
                 'payment' => $payment->toArray(),
             ];
         });
     }
 
-    private function withRichDetails(OrderPage $page): OrderPage
+    private function withRichDetails(OrderPage $orderPage): OrderPage
     {
-        return $this->store->update($page->uuid()->toString(), function (array $data) use ($page): array {
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), function (array $data) use ($orderPage): array {
             $completedAt = OrderData::date($data['createdAt'])->modify('+5 minutes');
             $lastEventAt = $completedAt->modify('+15 minutes');
             $discount = $this->discount();
@@ -755,12 +755,12 @@ final class OrderPanelFixtureSeeder
                 ...$data,
                 'checkoutStatus' => CheckoutStatus::Complete->value,
                 'paymentStatus' => PaymentStatus::Paid->value,
-                'stripeCheckoutSessionId' => $this->sessionId($page),
+                'stripeCheckoutSessionId' => $this->sessionId($orderPage),
                 'stripeCustomerId' => 'cus_fixture_rich',
-                'stripePaymentIntentId' => 'pi_fixture_' . $page->slug(),
-                'stripeChargeId' => 'ch_fixture_' . $page->slug(),
+                'stripePaymentIntentId' => 'pi_fixture_' . $orderPage->slug(),
+                'stripeChargeId' => 'ch_fixture_' . $orderPage->slug(),
                 'stripeShippingRateIds' => $this->shippingRateIds($data),
-                'stripeShippingRateId' => $this->shippingRateId($page->slug()),
+                'stripeShippingRateId' => $this->shippingRateId($orderPage->slug()),
                 'checkoutCompletedAt' => OrderData::timestamp($completedAt),
                 'paidAt' => OrderData::timestamp($completedAt),
                 'lastEventAt' => OrderData::timestamp($lastEventAt),
@@ -793,7 +793,7 @@ final class OrderPanelFixtureSeeder
                     'promotions' => 'opt_in',
                 ],
                 'discounts' => [$discount],
-                'lineItems' => $this->richCheckoutLineItems(OrderData::list($data['initiatingLineItems']), $discount),
+                'lineItems' => $this->richFinalLineItems(OrderData::list($data['initiatingLineItems']), $discount),
                 'customer' => [
                     'email' => 'purchasing@example.test',
                     'individualName' => 'Alex Morgan',
@@ -807,12 +807,12 @@ final class OrderPanelFixtureSeeder
                 'billingAddress' => $this->address('Fixture Studio Ltd'),
                 'shippingAddress' => $this->address('Alex Morgan'),
                 'payment' => $this->payment(
-                    uuid: $page->slug(),
+                    orderUuid: $orderPage->slug(),
                     paymentStatus: PaymentStatus::Paid,
                     total: $total,
                     createdAt: $completedAt,
                 )->toArray(),
-                'shipping' => $this->shipping('7.50', $page->slug()),
+                'shipping' => $this->shipping('7.50', $orderPage->slug()),
                 'tax' => [
                     'automaticTaxEnabled' => true,
                     'calculationStatus' => 'complete',
@@ -844,20 +844,20 @@ final class OrderPanelFixtureSeeder
                 ],
                 'events' => [
                     [
-                        'id' => 'evt_fixture_processed_' . $page->slug(),
+                        'id' => 'evt_fixture_processed_' . $orderPage->slug(),
                         'type' => Event::CHECKOUT_SESSION_COMPLETED,
                         'createdAt' => $completedAt->getTimestamp(),
-                        'resourceId' => $this->sessionId($page),
+                        'resourceId' => $this->sessionId($orderPage),
                         'status' => 'processed',
                         'attempts' => 1,
                         'lastAttemptAt' => OrderData::timestamp($completedAt->modify('+1 minute')),
                         'errorCode' => null,
                     ],
                     [
-                        'id' => 'evt_fixture_failed_' . $page->slug(),
+                        'id' => 'evt_fixture_failed_' . $orderPage->slug(),
                         'type' => Event::CHECKOUT_SESSION_ASYNC_PAYMENT_SUCCEEDED,
                         'createdAt' => $completedAt->modify('+10 minutes')->getTimestamp(),
-                        'resourceId' => $this->sessionId($page),
+                        'resourceId' => $this->sessionId($orderPage),
                         'status' => 'failed',
                         'attempts' => 2,
                         'lastAttemptAt' => OrderData::timestamp($lastEventAt),
@@ -868,25 +868,25 @@ final class OrderPanelFixtureSeeder
         });
     }
 
-    private function withRefund(OrderPage $page, string $status, string $amount): OrderPage
+    private function withRefund(OrderPage $orderPage, string $refundStatus, string $amount): OrderPage
     {
-        return $this->withRefunds($page, [
-            $this->refund($page, 'primary', $status, $amount),
+        return $this->withRefunds($orderPage, [
+            $this->refund($orderPage, 'primary', $refundStatus, $amount),
         ]);
     }
 
-    private function withFullRefund(OrderPage $page): OrderPage
+    private function withFullRefund(OrderPage $orderPage): OrderPage
     {
-        return $this->withRefunds($page, [
-            $this->refund($page, 'first', Refund::STATUS_SUCCEEDED, '12.00'),
-            $this->refund($page, 'second', Refund::STATUS_SUCCEEDED, '20.00'),
+        return $this->withRefunds($orderPage, [
+            $this->refund($orderPage, 'first', Refund::STATUS_SUCCEEDED, '12.00'),
+            $this->refund($orderPage, 'second', Refund::STATUS_SUCCEEDED, '20.00'),
         ]);
     }
 
     /** @param list<RefundSnapshot> $refunds */
-    private function withRefunds(OrderPage $page, array $refunds): OrderPage
+    private function withRefunds(OrderPage $orderPage, array $refunds): OrderPage
     {
-        return $this->store->update($page->uuid()->toString(), static function (array $data) use ($refunds): array {
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), static function (array $data) use ($refunds): array {
             $observedAt = OrderData::date($data['checkoutCompletedAt'])->modify('+1 hour');
             $payment = Payment::fromArray(OrderData::map($data['payment']));
             $paymentIntentId = $payment->stripePaymentIntentId() ?? throw new \LogicException('Fixture payment intent missing.');
@@ -907,50 +907,50 @@ final class OrderPanelFixtureSeeder
         });
     }
 
-    private function refund(OrderPage $page, string $suffix, string $status, string $amount): RefundSnapshot
+    private function refund(OrderPage $orderPage, string $suffix, string $refundStatus, string $amount): RefundSnapshot
     {
-        $data = $this->store->data($page);
+        $data = $this->orderPageStore->data($orderPage);
         $createdAt = OrderData::date($data['checkoutCompletedAt']);
         $paymentIntentId = OrderData::string($data['stripePaymentIntentId']);
 
         return RefundSnapshot::fromStripe([
-            'id' => 're_fixture_' . $suffix . '_' . $page->slug(),
+            'id' => 're_fixture_' . $suffix . '_' . $orderPage->slug(),
             'object' => Refund::OBJECT_NAME,
             'amount' => Money::of($amount, self::CURRENCY)->getMinorAmount()->toInt(),
             'currency' => strtolower(self::CURRENCY),
             'payment_intent' => $paymentIntentId,
             'charge' => $data['stripeChargeId'],
             'created' => $createdAt->modify('+30 minutes')->getTimestamp(),
-            'status' => $status,
+            'status' => $refundStatus,
             'reason' => Refund::REASON_REQUESTED_BY_CUSTOMER,
             // Stripe documents additional failure reasons that stripe-php does not expose as constants.
             // https://docs.stripe.com/api/refunds/object#refund_object-failure_reason
-            'failure_reason' => $status === Refund::STATUS_FAILED ? 'declined' : null,
-            'pending_reason' => $status === Refund::STATUS_PENDING
+            'failure_reason' => $refundStatus === Refund::STATUS_FAILED ? 'declined' : null,
+            'pending_reason' => $refundStatus === Refund::STATUS_PENDING
                 ? Refund::PENDING_REASON_PROCESSING
                 : null,
         ], $paymentIntentId);
     }
 
-    private function withDispute(OrderPage $page, string $status): OrderPage
+    private function withDispute(OrderPage $orderPage, string $disputeStatus): OrderPage
     {
-        return $this->withDisputes($page, [
-            $this->dispute($page, 'primary', $status),
+        return $this->withDisputes($orderPage, [
+            $this->dispute($orderPage, 'primary', $disputeStatus),
         ]);
     }
 
-    private function withMixedDisputes(OrderPage $page): OrderPage
+    private function withMixedDisputes(OrderPage $orderPage): OrderPage
     {
-        return $this->withDisputes($page, [
-            $this->dispute($page, 'lost', Dispute::STATUS_LOST),
-            $this->dispute($page, 'won', Dispute::STATUS_WON),
+        return $this->withDisputes($orderPage, [
+            $this->dispute($orderPage, 'lost', Dispute::STATUS_LOST),
+            $this->dispute($orderPage, 'won', Dispute::STATUS_WON),
         ]);
     }
 
     /** @param list<DisputeSnapshot> $disputes */
-    private function withDisputes(OrderPage $page, array $disputes): OrderPage
+    private function withDisputes(OrderPage $orderPage, array $disputes): OrderPage
     {
-        return $this->store->update($page->uuid()->toString(), static function (array $data) use ($disputes): array {
+        return $this->orderPageStore->update($orderPage->uuid()->toString(), static function (array $data) use ($disputes): array {
             $observedAt = OrderData::date($data['checkoutCompletedAt'])->modify('+2 hours');
             $payment = Payment::fromArray(OrderData::map($data['payment']));
             $paymentIntentId = $payment->stripePaymentIntentId() ?? throw new \LogicException('Fixture payment intent missing.');
@@ -968,41 +968,41 @@ final class OrderPanelFixtureSeeder
         });
     }
 
-    private function dispute(OrderPage $page, string $suffix, string $status): DisputeSnapshot
+    private function dispute(OrderPage $orderPage, string $suffix, string $disputeStatus): DisputeSnapshot
     {
-        $data = $this->store->data($page);
+        $data = $this->orderPageStore->data($orderPage);
         $observedAt = OrderData::date($data['checkoutCompletedAt'])->modify('+2 hours');
         $paymentIntentId = OrderData::string($data['stripePaymentIntentId']);
 
-        $balanceTransactions = in_array($status, [Dispute::STATUS_LOST, Dispute::STATUS_WON], true)
+        $balanceTransactions = in_array($disputeStatus, [Dispute::STATUS_LOST, Dispute::STATUS_WON], true)
             ? [[
-                'id' => 'txn_fixture_' . $suffix . '_' . $page->slug(),
+                'id' => 'txn_fixture_' . $suffix . '_' . $orderPage->slug(),
                 'object' => BalanceTransaction::OBJECT_NAME,
                 'currency' => strtolower(self::CURRENCY),
-                'amount' => $status === Dispute::STATUS_WON ? 1600 : -1600,
+                'amount' => $disputeStatus === Dispute::STATUS_WON ? 1600 : -1600,
                 'fee' => 0,
-                'net' => $status === Dispute::STATUS_WON ? 1600 : -1600,
+                'net' => $disputeStatus === Dispute::STATUS_WON ? 1600 : -1600,
                 'created' => $observedAt->getTimestamp(),
             ]]
             : [];
 
         return DisputeSnapshot::fromStripe([
-            'id' => 'dp_fixture_' . $suffix . '_' . $page->slug(),
+            'id' => 'dp_fixture_' . $suffix . '_' . $orderPage->slug(),
             'object' => Dispute::OBJECT_NAME,
             'amount' => 1600,
             'currency' => strtolower(self::CURRENCY),
             'payment_intent' => $paymentIntentId,
             'charge' => $data['stripeChargeId'],
             'created' => $observedAt->getTimestamp(),
-            'status' => $status,
+            'status' => $disputeStatus,
             'reason' => 'fraudulent',
             'evidence_details' => [
-                'due_by' => $status === Dispute::STATUS_NEEDS_RESPONSE
+                'due_by' => $disputeStatus === Dispute::STATUS_NEEDS_RESPONSE
                     ? $observedAt->modify('+7 days')->getTimestamp()
                     : null,
-                'has_evidence' => $status !== Dispute::STATUS_NEEDS_RESPONSE,
+                'has_evidence' => $disputeStatus !== Dispute::STATUS_NEEDS_RESPONSE,
                 'past_due' => false,
-                'submission_count' => $status === Dispute::STATUS_NEEDS_RESPONSE ? 0 : 1,
+                'submission_count' => $disputeStatus === Dispute::STATUS_NEEDS_RESPONSE ? 0 : 1,
             ],
             'balance_transactions' => $balanceTransactions,
         ], $paymentIntentId);
@@ -1012,30 +1012,30 @@ final class OrderPanelFixtureSeeder
      * @param list<mixed> $initiatingLineItems
      * @return list<array<string, mixed>>
      */
-    private function checkoutLineItems(array $initiatingLineItems, bool $isFree): array
+    private function finalLineItems(array $initiatingLineItems, bool $isFree): array
     {
-        $lineItems = [];
+        $finalLineItems = [];
 
         foreach ($initiatingLineItems as $index => $value) {
-            $lineItem = OrderData::map($value);
-            $lineItems[] = [
+            $initiatingLineItem = OrderData::map($value);
+            $finalLineItems[] = [
                 'stripeLineItemId' => 'li_fixture_' . $index,
                 'initiatingIndex' => $index,
-                'stripePriceId' => $lineItem['stripePriceId'] ?? 'price_fixture_' . $index,
-                'stripeProductId' => $lineItem['stripeProductId'] ?? 'prod_fixture_' . $index,
-                'quantity' => $lineItem['quantity'],
-                'description' => $lineItem['description'],
+                'stripePriceId' => $initiatingLineItem['stripePriceId'] ?? 'price_fixture_' . $index,
+                'stripeProductId' => $initiatingLineItem['stripeProductId'] ?? 'prod_fixture_' . $index,
+                'quantity' => $initiatingLineItem['quantity'],
+                'description' => $initiatingLineItem['description'],
                 'currency' => self::CURRENCY,
-                'price' => $lineItem['price'],
-                'subtotal' => $lineItem['subtotal'],
+                'price' => $initiatingLineItem['price'],
+                'subtotal' => $initiatingLineItem['subtotal'],
                 'discount' => '0',
                 'tax' => '0',
-                'total' => $isFree ? '0' : $lineItem['subtotal'],
+                'total' => $isFree ? '0' : $initiatingLineItem['subtotal'],
                 'discounts' => [],
             ];
         }
 
-        return $lineItems;
+        return $finalLineItems;
     }
 
     /**
@@ -1043,9 +1043,9 @@ final class OrderPanelFixtureSeeder
      * @param array<string, mixed> $discount
      * @return list<array<string, mixed>>
      */
-    private function richCheckoutLineItems(array $initiatingLineItems, array $discount): array
+    private function richFinalLineItems(array $initiatingLineItems, array $discount): array
     {
-        $lineItems = [];
+        $finalLineItems = [];
         // Explicit provider allocations keep the fixture's line totals, discount, tax, shipping and 80.76 order total correlated.
         $totals = [
             [
@@ -1063,28 +1063,28 @@ final class OrderPanelFixtureSeeder
         ];
 
         foreach ($initiatingLineItems as $index => $value) {
-            $lineItem = OrderData::map($value);
+            $initiatingLineItem = OrderData::map($value);
             $lineTotal = $totals[$index];
-            $lineItems[] = [
+            $finalLineItems[] = [
                 'stripeLineItemId' => 'li_fixture_rich_' . $index,
                 'initiatingIndex' => $index,
                 'stripePriceId' => 'price_fixture_rich_' . $index,
                 'stripeProductId' => 'prod_fixture_rich_' . $index,
-                'quantity' => $lineItem['quantity'],
-                'description' => $lineItem['description'],
+                'quantity' => $initiatingLineItem['quantity'],
+                'description' => $initiatingLineItem['description'],
                 'currency' => self::CURRENCY,
-                'price' => $lineItem['price'],
-                'subtotal' => $lineItem['subtotal'],
+                'price' => $initiatingLineItem['price'],
+                'subtotal' => $initiatingLineItem['subtotal'],
                 ...$lineTotal,
             ];
         }
 
-        return $lineItems;
+        return $finalLineItems;
     }
 
     /** @return array<string, mixed> */
     private function paymentFacts(
-        string $uuid,
+        string $orderUuid,
         PaymentStatus $paymentStatus,
         string $total,
         DateTimeImmutable $createdAt,
@@ -1092,7 +1092,7 @@ final class OrderPanelFixtureSeeder
         $facts = [];
 
         if ($paymentStatus !== PaymentStatus::NoPaymentRequired) {
-            $payment = $this->payment($uuid, $paymentStatus, $total, $createdAt);
+            $payment = $this->payment($orderUuid, $paymentStatus, $total, $createdAt);
             $facts = [
                 'stripePaymentIntentId' => $payment->stripePaymentIntentId(),
                 'stripeChargeId' => $payment->stripeChargeId(),
@@ -1112,7 +1112,7 @@ final class OrderPanelFixtureSeeder
     }
 
     private function payment(
-        string $uuid,
+        string $orderUuid,
         PaymentStatus $paymentStatus,
         string $total,
         DateTimeImmutable $createdAt,
@@ -1124,9 +1124,9 @@ final class OrderPanelFixtureSeeder
         return Payment::fromSnapshot(new PaymentSnapshot(
             amount: $amount,
             amountReceived: $paid ? $amount : Money::zero(self::CURRENCY),
-            stripePaymentIntentId: 'pi_fixture_' . $uuid,
-            stripeChargeId: $paid || $failed ? 'ch_fixture_' . $uuid : null,
-            stripePaymentMethodId: 'pm_fixture_' . $uuid,
+            stripePaymentIntentId: 'pi_fixture_' . $orderUuid,
+            stripeChargeId: $paid || $failed ? 'ch_fixture_' . $orderUuid : null,
+            stripePaymentMethodId: 'pm_fixture_' . $orderUuid,
             paymentIntentStatus: match ($paymentStatus) {
                 PaymentStatus::Paid => PaymentIntent::STATUS_SUCCEEDED,
                 PaymentStatus::Pending => PaymentIntent::STATUS_PROCESSING,
@@ -1146,10 +1146,10 @@ final class OrderPanelFixtureSeeder
     }
 
     /** @return array<string, mixed> */
-    private function customer(string $uuid): array
+    private function customer(string $orderUuid): array
     {
         return [
-            'email' => 'fixture+' . $uuid . '@example.test',
+            'email' => 'fixture+' . $orderUuid . '@example.test',
             'individualName' => 'Fixture Customer',
             'businessName' => null,
             'phone' => null,
@@ -1172,13 +1172,13 @@ final class OrderPanelFixtureSeeder
     }
 
     /** @return array<string, mixed> */
-    private function shipping(string $total, string $uuid): array
+    private function shipping(string $total, string $orderUuid): array
     {
         $providerTotal = Money::of($total, self::CURRENCY)->getMinorAmount()->toInt();
 
         return [
             'optionKey' => 'standard',
-            'quoteFingerprint' => hash('sha256', 'fixture-shipping-' . $uuid),
+            'quoteFingerprint' => hash('sha256', 'fixture-shipping-' . $orderUuid),
             'label' => 'Standard delivery',
             'currency' => self::CURRENCY,
             'subtotal' => $total,
@@ -1218,9 +1218,9 @@ final class OrderPanelFixtureSeeder
         ];
     }
 
-    private function sessionId(OrderPage $page): string
+    private function sessionId(OrderPage $orderPage): string
     {
-        return 'cs_test_fixture_' . $page->slug();
+        return 'cs_test_fixture_' . $orderPage->slug();
     }
 
     /**
@@ -1229,8 +1229,8 @@ final class OrderPanelFixtureSeeder
      */
     private function shippingRateIds(array $data): array
     {
-        foreach (OrderData::list($data['initiatingLineItems']) as $lineItem) {
-            if (OrderData::map($lineItem)['requiresShipping'] === true) {
+        foreach (OrderData::list($data['initiatingLineItems']) as $initiatingLineItem) {
+            if (OrderData::map($initiatingLineItem)['requiresShipping'] === true) {
                 return [$this->shippingRateId(OrderData::string($data['uuid']))];
             }
         }
@@ -1238,8 +1238,8 @@ final class OrderPanelFixtureSeeder
         return [];
     }
 
-    private function shippingRateId(string $uuid): string
+    private function shippingRateId(string $orderUuid): string
     {
-        return 'shr_fixture_' . $uuid;
+        return 'shr_fixture_' . $orderUuid;
     }
 }

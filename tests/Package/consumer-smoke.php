@@ -286,7 +286,7 @@ try {
         $stripeCheckout->settings()->currency() !== null
         || $stripeCheckout->settings()->defaultRequiresShipping() !== null
     ) {
-        throw new RuntimeException('The installed package guessed commerce Settings defaults.');
+        throw new RuntimeException('The installed package supplied a currency or shipping requirement before configuration.');
     }
 
     if (

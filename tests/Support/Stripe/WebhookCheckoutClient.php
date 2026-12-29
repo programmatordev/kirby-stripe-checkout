@@ -49,11 +49,11 @@ final class WebhookCheckoutClient implements ClientInterface
     public bool $sessionLookupHasMore = false;
     public ?Closure $beforeRefundListRead = null;
 
-    public function __construct(string $pageUuid, int $createdAt)
+    public function __construct(string $orderPageUuid, int $createdAt)
     {
         $metadata = [
             PluginMetadata::OWNER_KEY => PluginMetadata::NAME,
-            PluginMetadata::ORDER_KEY => $pageUuid,
+            PluginMetadata::ORDER_KEY => $orderPageUuid,
         ];
         $this->session = [
             'id' => 'cs_webhook',
@@ -61,7 +61,7 @@ final class WebhookCheckoutClient implements ClientInterface
             'created' => $createdAt,
             'expires_at' => $createdAt + 86400,
             'livemode' => false,
-            'client_reference_id' => $pageUuid,
+            'client_reference_id' => $orderPageUuid,
             'metadata' => $metadata,
             'integration_identifier' => 'kirby_stripe_checkout_abcdefgh',
             'mode' => 'payment',

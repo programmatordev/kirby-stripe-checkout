@@ -37,18 +37,21 @@ final class CheckoutSubmissionFactory
         string $orderUuid = self::ORDER_UUID,
         ?InitiatingShippingSnapshot $initiatingShippingSnapshot = null,
     ): CheckoutSubmission {
-        /** @var non-empty-list<ProductRequest> $items */
-        $items = array_map(static fn(CheckoutLineItem $item): ProductRequest => $item->productRequest(), $checkoutContext->items());
-        $cart = null;
+        /** @var non-empty-list<ProductRequest> $productRequests */
+        $productRequests = array_map(
+            static fn(CheckoutLineItem $checkoutLineItem): ProductRequest => $checkoutLineItem->productRequest(),
+            $checkoutContext->items(),
+        );
+        $cartSnapshot = null;
 
         if ($checkoutContext->checkoutSource() === CheckoutSource::Cart) {
             $entries = [];
 
-            foreach ($items as $index => $item) {
-                $entries[] = new CartEntry('item-' . $index, $item);
+            foreach ($productRequests as $index => $productRequest) {
+                $entries[] = new CartEntry('item-' . $index, $productRequest);
             }
 
-            $cart = new CartSnapshot('cart', 'revision', $entries, 1, 1);
+            $cartSnapshot = new CartSnapshot('cart', 'revision', $entries, 1, 1);
         }
 
         $browserAttemptContext = BrowserAttemptContext::capture(
@@ -57,7 +60,7 @@ final class CheckoutSubmissionFactory
             languageCode: $checkoutContext->languageCode(),
             userUuid: $checkoutContext->userUuid(),
             csrf: 'test-csrf',
-            cart: $cart,
+            cart: $cartSnapshot,
         );
         $browserAttemptStore = new BrowserAttemptStore($kirby->session());
         // Fake provider records reference a known Order UUID. Each issued token still has its own nonce.
@@ -73,19 +76,19 @@ final class CheckoutSubmissionFactory
         $checkoutSubmissionInput = new CheckoutSubmissionInput(
             checkoutSource: $checkoutContext->checkoutSource(),
             attemptToken: $browserAttempt->token(),
-            cartRevision: $cart?->revision(),
-            directSelection: $cart === null ? new DirectSelection($items) : null,
+            cartRevision: $cartSnapshot?->revision(),
+            directSelection: $cartSnapshot === null ? new DirectSelection($productRequests) : null,
         );
         $contextFingerprint = CheckoutContextFingerprint::fromCheckout($checkoutContext);
-        $attemptBinding = $cart === null
+        $attemptBinding = $cartSnapshot === null
             ? AttemptBinding::direct(
-                items: $items,
+                items: $productRequests,
                 contextFingerprint: $contextFingerprint,
                 userUuid: $browserAttemptContext->userUuid(),
                 guestReference: $browserAttemptContext->guestReference(),
             )
             : AttemptBinding::cart(
-                cart: $cart,
+                cart: $cartSnapshot,
                 contextFingerprint: $contextFingerprint,
                 userUuid: $browserAttemptContext->userUuid(),
                 guestReference: $browserAttemptContext->guestReference(),
