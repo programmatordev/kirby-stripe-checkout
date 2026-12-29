@@ -357,7 +357,7 @@ final class ProductOptionsSchema
         }
 
         if (is_string($value) === false) {
-            throw new InvalidArgumentException('Variant commerce values must be strings.');
+            throw new InvalidArgumentException(sprintf('The variant field "%s" must be a string.', $kind));
         }
 
         // Preserve provider references for exact lookup; local SKU and decimal input policies do not describe their IDs.
@@ -374,7 +374,7 @@ final class ProductOptionsSchema
             || strlen($value) > 500
             || TextValidator::isSingleLine($value) === false
         ) {
-            throw new InvalidArgumentException('A variant has an invalid commerce value.');
+            throw new InvalidArgumentException(sprintf('The variant field "%s" has an invalid value.', $kind));
         }
 
         if ($kind === 'price' && preg_match('/^[0-9]+(?:\.[0-9]+)?$/D', $value) !== 1) {

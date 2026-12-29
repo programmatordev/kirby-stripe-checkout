@@ -18,23 +18,23 @@ final class PriceResolverTest extends TestCase
         $priceId = 'price.reference-' . str_repeat('p', 3000);
         $productId = 'product.reference-' . str_repeat('r', 3000);
         $taxCode = 'classification.reference-' . str_repeat('t', 3000);
-        $record = self::record(priceId: $priceId, productId: $productId, productTaxCode: $taxCode);
-        $provider = new FakePriceProvider(prices: [$priceId => $record]);
-        $price = (new PriceResolver($provider))->resolve($priceId, 'EUR');
+        $priceRecord = self::record(priceId: $priceId, productId: $productId, productTaxCode: $taxCode);
+        $priceProvider = new FakePriceProvider(prices: [$priceId => $priceRecord]);
+        $stripePrice = (new PriceResolver($priceProvider))->resolve($priceId, 'EUR');
 
-        $this->assertSame([$priceId], $provider->retrievedIds);
-        $this->assertSame($priceId, $price->priceId());
-        $this->assertSame($productId, $price->productId());
-        $this->assertSame($taxCode, $price->taxCode());
+        $this->assertSame([$priceId], $priceProvider->retrievedIds);
+        $this->assertSame($priceId, $stripePrice->priceId());
+        $this->assertSame($productId, $stripePrice->productId());
+        $this->assertSame($taxCode, $stripePrice->taxCode());
     }
 
     public function testFreshResolutionReturnsAuthoritativePriceAndProductFacts(): void
     {
-        $record = self::record();
-        $provider = new FakePriceProvider(prices: [$record->priceId => $record]);
-        $stripePrice = (new PriceResolver($provider))->resolve($record->priceId, 'EUR');
+        $priceRecord = self::record();
+        $priceProvider = new FakePriceProvider(prices: [$priceRecord->priceId => $priceRecord]);
+        $stripePrice = (new PriceResolver($priceProvider))->resolve($priceRecord->priceId, 'EUR');
 
-        $this->assertSame(['price_standard'], $provider->retrievedIds);
+        $this->assertSame(['price_standard'], $priceProvider->retrievedIds);
         $this->assertSame('price_standard', $stripePrice->priceId());
         $this->assertSame('prod_standard', $stripePrice->productId());
         $this->assertSame('Canvas bag', $stripePrice->name());
@@ -46,33 +46,33 @@ final class PriceResolverTest extends TestCase
 
     public function testFreshResolutionRejectsADifferentPriceReturnedByTheProvider(): void
     {
-        $provider = new FakePriceProvider(prices: ['price_requested' => self::record()]);
+        $priceProvider = new FakePriceProvider(prices: ['price_requested' => self::record()]);
 
         try {
-            (new PriceResolver($provider))->resolve('price_requested', 'EUR');
+            (new PriceResolver($priceProvider))->resolve('price_requested', 'EUR');
             $this->fail('A different returned Price must not replace the requested Price.');
         } catch (InvalidProductException $error) {
             $this->assertSame('product.stripe_price_ineligible', $error->errorCode());
         }
 
-        $this->assertSame(['price_requested'], $provider->retrievedIds);
+        $this->assertSame(['price_requested'], $priceProvider->retrievedIds);
     }
 
     public function testMathematicallyIntegralDecimalProviderAmountIsAccepted(): void
     {
-        $record = self::record(unitAmount: null, unitAmountDecimal: '1600.000');
-        $stripePrice = (new PriceResolver(new FakePriceProvider()))->resolveRecord($record, 'EUR');
+        $priceRecord = self::record(unitAmount: null, unitAmountDecimal: '1600.000');
+        $stripePrice = (new PriceResolver(new FakePriceProvider()))->resolveRecord($priceRecord, 'EUR');
 
         $this->assertSame('16.00', $stripePrice->price()->getAmount()->toString());
     }
 
     #[DataProvider('ineligibleRecords')]
-    public function testUnsupportedPriceAndProductShapesAreRejected(PriceRecord $record): void
+    public function testUnsupportedPriceAndProductShapesAreRejected(PriceRecord $priceRecord): void
     {
         $this->expectException(InvalidProductException::class);
 
         (new PriceResolver(new FakePriceProvider()))->resolveRecord(
-            $record,
+            $priceRecord,
             'EUR',
         );
     }

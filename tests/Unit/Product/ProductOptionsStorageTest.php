@@ -37,7 +37,7 @@ final class ProductOptionsStorageTest extends TestCase
         $this->assertSame($taxCode, $canonical->variants()[0]->taxCodeId());
     }
 
-    public function testReconcilesTheMatrixWithoutDiscardingExistingCommerceData(): void
+    public function testReconcilesTheMatrixWithoutDiscardingExistingVariantValues(): void
     {
         $schema = new ProductOptionsSchema();
         $canonical = $schema->canonical([
@@ -133,7 +133,7 @@ final class ProductOptionsStorageTest extends TestCase
     public function testRejectsNumericVariantPricesAtTheCanonicalBoundary(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Variant commerce values must be strings.');
+        $this->expectExceptionMessage('The variant field "price" must be a string.');
 
         (new ProductOptionsSchema())->canonical([
             'options' => self::fixtureOptions(),

@@ -80,15 +80,18 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->kirby->impersonate($user->id());
         $this->kirby->setCurrentLanguage('pt');
         $runtime = new RuntimeFactory($this->kirby);
-        $resolver = $runtime->checkoutResolver();
-        $checkoutContext = $resolver->directCheckoutContext(new DirectSelection([
+        $checkoutResolver = $runtime->checkoutResolver();
+        $checkoutContext = $checkoutResolver->directCheckoutContext(new DirectSelection([
             new ProductRequest('shirt', 1, selectedOptions: ['size' => 'large']),
             new ProductRequest('shirt', 2, selectedOptions: ['size' => 'large']),
             new ProductRequest('digital'),
         ]));
         $uuid = Uuid::generate();
         $checkoutPreparationFactory = $runtime->checkoutPreparationFactory();
-        $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot($checkoutContext, $resolver->shippingContext('PT'));
+        $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot(
+            $checkoutContext,
+            $checkoutResolver->shippingContext('PT'),
+        );
         $order = $checkoutPreparationFactory->orderCreationContext(
             uuid: $uuid,
             checkoutContext: $checkoutContext,
@@ -129,13 +132,16 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
             },
         ]]);
         $runtime = new RuntimeFactory($this->kirby);
-        $resolver = $runtime->checkoutResolver();
-        $checkoutContext = $resolver->directCheckoutContext(new DirectSelection([
+        $checkoutResolver = $runtime->checkoutResolver();
+        $checkoutContext = $checkoutResolver->directCheckoutContext(new DirectSelection([
             new ProductRequest('digital', 3),
             new ProductRequest('shirt'),
         ]));
         $checkoutPreparationFactory = $runtime->checkoutPreparationFactory();
-        $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot($checkoutContext, $resolver->shippingContext('PT'));
+        $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot(
+            $checkoutContext,
+            $checkoutResolver->shippingContext('PT'),
+        );
         $order = $checkoutPreparationFactory->orderCreationContext(
             uuid: Uuid::generate(),
             checkoutContext: $checkoutContext,
@@ -207,13 +213,16 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
 
         foreach ($operations as $operation) {
             $runtime = new RuntimeFactory($this->kirby);
-            $resolver = $runtime->checkoutResolver();
-            $checkoutContext = $resolver->directCheckoutContext(new DirectSelection([
+            $checkoutResolver = $runtime->checkoutResolver();
+            $checkoutContext = $checkoutResolver->directCheckoutContext(new DirectSelection([
                 new ProductRequest('shirt'),
                 new ProductRequest('shirt'),
             ]));
             $checkoutPreparationFactory = $runtime->checkoutPreparationFactory();
-            $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot($checkoutContext, $resolver->shippingContext('PT'));
+            $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot(
+                $checkoutContext,
+                $checkoutResolver->shippingContext('PT'),
+            );
             $order = $checkoutPreparationFactory->orderCreationContext(
                 uuid: Uuid::generate(),
                 checkoutContext: $checkoutContext,
@@ -239,11 +248,14 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
             'shipping' => ['resolver' => static fn(): never => throw new \LogicException('Digital checkout must not resolve shipping.')],
         ]);
         $runtime = new RuntimeFactory($this->kirby);
-        $resolver = $runtime->checkoutResolver();
-        $purchaseItem = $resolver->resolveCartPurchase(new ProductRequest('digital'));
-        $checkoutContext = $resolver->checkoutContext([$resolver->checkoutLineItem($purchaseItem)], CheckoutSource::Cart);
+        $checkoutResolver = $runtime->checkoutResolver();
+        $purchaseItem = $checkoutResolver->resolveCartPurchaseItem(new ProductRequest('digital'));
+        $checkoutContext = $checkoutResolver->checkoutContext([$checkoutResolver->checkoutLineItem($purchaseItem)], CheckoutSource::Cart);
         $checkoutPreparationFactory = $runtime->checkoutPreparationFactory();
-        $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot($checkoutContext, $resolver->shippingContext(null));
+        $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot(
+            $checkoutContext,
+            $checkoutResolver->shippingContext(null),
+        );
         $order = $checkoutPreparationFactory->orderCreationContext(
             uuid: Uuid::generate(),
             checkoutContext: $checkoutContext,
@@ -262,11 +274,11 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
     {
         $this->restart(['shipping' => ['resolver' => static fn(): ShippingQuote => $quote]]);
         $runtime = new RuntimeFactory($this->kirby);
-        $resolver = $runtime->checkoutResolver();
-        $checkoutContext = $resolver->directCheckoutContext(new DirectSelection([new ProductRequest('shirt')]));
+        $checkoutResolver = $runtime->checkoutResolver();
+        $checkoutContext = $checkoutResolver->directCheckoutContext(new DirectSelection([new ProductRequest('shirt')]));
 
         try {
-            $runtime->checkoutPreparationFactory()->initiatingShippingSnapshot($checkoutContext, $resolver->shippingContext(null));
+            $runtime->checkoutPreparationFactory()->initiatingShippingSnapshot($checkoutContext, $checkoutResolver->shippingContext(null));
             $this->fail('Unavailable shipping cannot prepare an order.');
         } catch (CheckoutInputException $error) {
             $this->assertSame($code, $error->errorCode());

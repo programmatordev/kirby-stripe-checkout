@@ -11,7 +11,7 @@ use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Stripe\Price\StripePrice;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 
-/** Exposes one variant with its effective commerce values. */
+/** Exposes a variant's effective price, shipping requirement and tax classification. */
 final class ProductVariant
 {
     use HasProductPrice;

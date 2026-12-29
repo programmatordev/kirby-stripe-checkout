@@ -26,8 +26,8 @@ final class PriceCatalogue
 
     public function __construct(
         private readonly Cache $cache,
-        private readonly ?PriceProviderInterface $provider,
-        private readonly ?PriceResolver $resolver,
+        private readonly ?PriceProviderInterface $priceProvider,
+        private readonly ?PriceResolver $priceResolver,
         private readonly string $cacheKey,
     ) {}
 
@@ -53,9 +53,9 @@ final class PriceCatalogue
 
     public function find(string $priceId, string $currency): ?StripePrice
     {
-        foreach ($this->load($currency)->items() as $price) {
-            if ($price->priceId() === $priceId) {
-                return $price;
+        foreach ($this->load($currency)->items() as $stripePrice) {
+            if ($stripePrice->priceId() === $priceId) {
+                return $stripePrice;
             }
         }
 
@@ -68,7 +68,7 @@ final class PriceCatalogue
         $previous = $this->cached($currency);
 
         try {
-            if ($this->provider === null || $this->resolver === null) {
+            if ($this->priceProvider === null || $this->priceResolver === null) {
                 throw new \RuntimeException('Stripe Price reads are not configured.');
             }
 
@@ -77,20 +77,20 @@ final class PriceCatalogue
             $seenCursors = [];
 
             do {
-                $page = $this->provider->list($currency, $cursor);
-                $records = $page->prices();
+                $page = $this->priceProvider->list($currency, $cursor);
+                $priceRecords = $page->prices();
 
-                foreach ($records as $record) {
+                foreach ($priceRecords as $priceRecord) {
                     try {
-                        $item = $this->resolver->resolveRecord($record, $currency);
-                        $items[$item->priceId()] = $item;
+                        $stripePrice = $this->priceResolver->resolveRecord($priceRecord, $currency);
+                        $items[$stripePrice->priceId()] = $stripePrice;
                     } catch (InvalidProductException) {
                         // Ineligible Stripe resources are omitted from the selector.
                     }
                 }
 
                 // Advance past the full page even when the selector omits its last price.
-                $last = A::last($records);
+                $last = A::last($priceRecords);
 
                 if ($page->hasMore() && $last === null) {
                     throw new \RuntimeException('Stripe returned an empty page with more data.');
@@ -140,12 +140,12 @@ final class PriceCatalogue
         $query = mb_strtolower(trim($query ?? ''));
         $items = $query === '' ? $state->items() : array_values(array_filter(
             $state->items(),
-            static function (StripePrice $price) use ($query): bool {
+            static function (StripePrice $stripePrice) use ($query): bool {
                 $haystack = mb_strtolower(implode(' ', [
-                    $price->priceId(),
-                    $price->productId(),
-                    $price->name(),
-                    $price->nickname() ?? '',
+                    $stripePrice->priceId(),
+                    $stripePrice->productId(),
+                    $stripePrice->name(),
+                    $stripePrice->nickname() ?? '',
                 ]));
 
                 return str_contains($haystack, $query);
@@ -171,7 +171,7 @@ final class PriceCatalogue
             'failedAt' => $state->failedAt(),
             'error' => $state->error(),
             'items' => array_map(
-                static fn(StripePrice $price): array => $price->toArray(),
+                static fn(StripePrice $stripePrice): array => $stripePrice->toArray(),
                 $state->items(),
             ),
         ];
@@ -194,8 +194,8 @@ final class PriceCatalogue
                     return $empty;
                 }
 
-                $price = $this->fromArray($item);
-                $items[$price->priceId()] = $price;
+                $stripePrice = $this->fromArray($item);
+                $items[$stripePrice->priceId()] = $stripePrice;
             }
 
             return new CatalogueState(

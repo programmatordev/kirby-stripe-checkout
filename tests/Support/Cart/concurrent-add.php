@@ -21,9 +21,9 @@ $sessions = Sessions::factory($input['root'], [
     'gcInterval' => false,
 ]);
 $session = $sessions->find($input['token']);
-$store = new KirbySessionCartStore($session, static fn(): string => bin2hex(random_bytes(8)));
-$mutator = new CartMutator($store, static fn(): string => bin2hex(random_bytes(8)));
-$requestNormalizer = new ProductRequestNormalizer(static fn(string $reference): Product => new Product(
+$cartStore = new KirbySessionCartStore($session, static fn(): string => bin2hex(random_bytes(8)));
+$cartMutator = new CartMutator($cartStore, static fn(): string => bin2hex(random_bytes(8)));
+$productRequestNormalizer = new ProductRequestNormalizer(static fn(string $reference): Product => new Product(
     $reference,
     'Shirt',
     false,
@@ -34,5 +34,5 @@ $session->commit();
 // so this add must wait and then reload the parent's committed state.
 fwrite(STDOUT, "ready\n");
 fgets(STDIN);
-$result = $mutator->add(new ProductRequest('shirt', 3), $requestNormalizer);
+$result = $cartMutator->add(new ProductRequest('shirt', 3), $productRequestNormalizer);
 fwrite(STDOUT, $result->entries()[0]->request()->quantity() . "\n");

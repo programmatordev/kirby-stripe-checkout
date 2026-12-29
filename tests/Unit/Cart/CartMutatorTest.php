@@ -30,9 +30,9 @@ use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 
 final class CartMutatorTest extends TestCase
 {
-    private InMemoryCartStore $store;
-    private CartMutator $cart;
-    private ProductRequestNormalizer $requestNormalizer;
+    private InMemoryCartStore $cartStore;
+    private CartMutator $cartMutator;
+    private ProductRequestNormalizer $productRequestNormalizer;
     private bool $available = true;
     private ?int $maximum = null;
     private int $resolutions = 0;
@@ -41,8 +41,8 @@ final class CartMutatorTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->store = new InMemoryCartStore(new CartSnapshot('cart-id', 'revision-0', [], 100, 100));
-        $this->requestNormalizer = new ProductRequestNormalizer(
+        $this->cartStore = new InMemoryCartStore(new CartSnapshot('cart-id', 'revision-0', [], 100, 100));
+        $this->productRequestNormalizer = new ProductRequestNormalizer(
             resolveProduct: function (string $reference): Product {
                 $this->resolutions++;
 
@@ -71,19 +71,19 @@ final class CartMutatorTest extends TestCase
 
                 return new Product($reference, 'Product', false, $price, $productOptions);
             },
-            acceptCartPurchase: function (PurchaseItem $purchaseItem): void {
-                if ($this->maximum !== null && $purchaseItem->request->quantity() > $this->maximum) {
+            acceptCartPurchaseItem: function (PurchaseItem $purchaseItem): void {
+                if ($this->maximum !== null && $purchaseItem->productRequest->quantity() > $this->maximum) {
                     throw new ProductUnavailableException();
                 }
             },
         );
-        $this->cart = $this->mutator();
+        $this->cartMutator = $this->cartMutator();
     }
 
-    private function mutator(): CartMutator
+    private function cartMutator(): CartMutator
     {
         return new CartMutator(
-            $this->store,
+            $this->cartStore,
             fn(): string => 'item-' . ++$this->nextId,
             fn(): string => 'revision-' . ++$this->nextRevision,
             static fn(): int => 200,
@@ -92,10 +92,10 @@ final class CartMutatorTest extends TestCase
 
     public function testEquivalentLocatorsAndOptionOrderMergeWithoutChangingIdentityOrPosition(): void
     {
-        $empty = $this->store->read();
-        $first = $this->cart->add(new ProductRequest('shirt', 2, ['size' => 'large', 'colour' => 'blue']), $this->requestNormalizer);
-        $this->cart->add(new ProductRequest('other'), $this->requestNormalizer);
-        $merged = $this->cart->add(new ProductRequest('page://shirt', 3, ['colour' => 'blue', 'size' => 'large']), $this->requestNormalizer);
+        $empty = $this->cartStore->read();
+        $first = $this->cartMutator->add(new ProductRequest('shirt', 2, ['size' => 'large', 'colour' => 'blue']), $this->productRequestNormalizer);
+        $this->cartMutator->add(new ProductRequest('other'), $this->productRequestNormalizer);
+        $merged = $this->cartMutator->add(new ProductRequest('page://shirt', 3, ['colour' => 'blue', 'size' => 'large']), $this->productRequestNormalizer);
 
         $this->assertSame([], $empty->entries());
         $this->assertSame(2, $first->entries()[0]->request()->quantity());
@@ -112,10 +112,10 @@ final class CartMutatorTest extends TestCase
 
     public function testDifferentOptionsRemainSeparateAndReaddingCreatesANewLastItem(): void
     {
-        $first = $this->cart->add(new ProductRequest('sized-shirt', selectedOptions: ['size' => 'small']), $this->requestNormalizer);
-        $second = $this->cart->add(new ProductRequest('sized-shirt', selectedOptions: ['size' => 'large']), $this->requestNormalizer);
-        $removed = $this->cart->remove($first->entries()[0]->id(), $second->revision());
-        $readded = $this->cart->add(new ProductRequest('sized-shirt', selectedOptions: ['size' => 'small']), $this->requestNormalizer);
+        $first = $this->cartMutator->add(new ProductRequest('sized-shirt', selectedOptions: ['size' => 'small']), $this->productRequestNormalizer);
+        $second = $this->cartMutator->add(new ProductRequest('sized-shirt', selectedOptions: ['size' => 'large']), $this->productRequestNormalizer);
+        $removed = $this->cartMutator->remove($first->entries()[0]->id(), $second->revision());
+        $readded = $this->cartMutator->add(new ProductRequest('sized-shirt', selectedOptions: ['size' => 'small']), $this->productRequestNormalizer);
 
         $this->assertCount(1, $removed->entries());
         $this->assertSame(['size' => 'large'], $readded->entries()[0]->request()->selectedOptions());
@@ -124,57 +124,57 @@ final class CartMutatorTest extends TestCase
 
     public function testSemanticNoOpsPreserveTheEntireSnapshot(): void
     {
-        $empty = $this->store->read();
-        $this->assertSame($empty, $this->cart->clear($empty->revision()));
-        $added = $this->cart->add(new ProductRequest('simple', 2), $this->requestNormalizer);
-        $this->assertSame($added, $this->cart->update($added->entries()[0]->id(), 2, $added->revision(), $this->requestNormalizer));
-        $updated = $this->cart->update($added->entries()[0]->id(), 4, $added->revision(), $this->requestNormalizer);
+        $empty = $this->cartStore->read();
+        $this->assertSame($empty, $this->cartMutator->clear($empty->revision()));
+        $added = $this->cartMutator->add(new ProductRequest('simple', 2), $this->productRequestNormalizer);
+        $this->assertSame($added, $this->cartMutator->update($added->entries()[0]->id(), 2, $added->revision(), $this->productRequestNormalizer));
+        $updated = $this->cartMutator->update($added->entries()[0]->id(), 4, $added->revision(), $this->productRequestNormalizer);
         $this->assertSame(4, $updated->entries()[0]->request()->quantity());
         $this->assertNotSame($added->revision(), $updated->revision());
     }
 
     public function testShippingCountryChangesPreserveEntriesAndAreRevisionSafe(): void
     {
-        $added = $this->cart->add(new ProductRequest('simple'), $this->requestNormalizer);
-        $portugal = $this->cart->updateShippingCountry('PT', $added->revision());
+        $added = $this->cartMutator->add(new ProductRequest('simple'), $this->productRequestNormalizer);
+        $portugal = $this->cartMutator->updateShippingCountry('PT', $added->revision());
 
         $this->assertSame('PT', $portugal->shippingCountry());
         $this->assertSame($added->entries(), $portugal->entries());
         $this->assertNotSame($added->revision(), $portugal->revision());
-        $this->assertSame($portugal, $this->cart->updateShippingCountry('PT', $portugal->revision()));
+        $this->assertSame($portugal, $this->cartMutator->updateShippingCountry('PT', $portugal->revision()));
 
         foreach (['pt', 'PT ', '', 'XX'] as $country) {
             try {
-                $this->cart->updateShippingCountry($country, $portugal->revision());
+                $this->cartMutator->updateShippingCountry($country, $portugal->revision());
                 $this->fail('Expected an invalid shipping-country rejection.');
             } catch (CheckoutInputException $error) {
                 $this->assertSame(ShippingErrorCode::COUNTRY_INVALID, $error->errorCode());
             }
 
-            $this->assertSame($portugal, $this->store->read());
+            $this->assertSame($portugal, $this->cartStore->read());
         }
 
-        $cleared = $this->cart->updateShippingCountry(null, $portugal->revision());
+        $cleared = $this->cartMutator->updateShippingCountry(null, $portugal->revision());
         $this->assertNull($cleared->shippingCountry());
         $this->assertSame($portugal->entries(), $cleared->entries());
         $this->assertNotSame($portugal->revision(), $cleared->revision());
-        $this->assertSame($cleared, $this->cart->updateShippingCountry(null, $cleared->revision()));
+        $this->assertSame($cleared, $this->cartMutator->updateShippingCountry(null, $cleared->revision()));
     }
 
     #[DataProvider('revisionOperations')]
     public function testStaleAndMissingRevisionsCannotMutateOrResolve(string $operation): void
     {
-        $added = $this->cart->add(new ProductRequest('simple'), $this->requestNormalizer);
-        $id = $added->entries()[0]->id();
+        $added = $this->cartMutator->add(new ProductRequest('simple'), $this->productRequestNormalizer);
+        $itemId = $added->entries()[0]->id();
         $calls = $this->resolutions;
 
         foreach (['revision-0', ''] as $revision) {
             try {
                 match ($operation) {
-                    'update' => $this->cart->update($id, 2, $revision, $this->requestNormalizer),
-                    'remove' => $this->cart->remove($id, $revision),
-                    'shippingCountry' => $this->cart->updateShippingCountry('PT', $revision),
-                    default => $this->cart->clear($revision),
+                    'update' => $this->cartMutator->update($itemId, 2, $revision, $this->productRequestNormalizer),
+                    'remove' => $this->cartMutator->remove($itemId, $revision),
+                    'shippingCountry' => $this->cartMutator->updateShippingCountry('PT', $revision),
+                    default => $this->cartMutator->clear($revision),
                 };
                 $this->fail('Expected a revision rejection.');
             } catch (CartMutationException $error) {
@@ -184,7 +184,7 @@ final class CartMutatorTest extends TestCase
                 $this->assertSame('selection.invalid', $error->errorCode());
             }
 
-            $this->assertSame($added, $this->store->read());
+            $this->assertSame($added, $this->cartStore->read());
             $this->assertSame($calls, $this->resolutions);
         }
     }
@@ -199,9 +199,9 @@ final class CartMutatorTest extends TestCase
 
     public function testAnOlderMutatorAddsAgainstTheLatestStoreState(): void
     {
-        $other = $this->mutator();
-        $first = $this->cart->add(new ProductRequest('simple', 2), $this->requestNormalizer);
-        $added = $other->add(new ProductRequest('simple', 3), $this->requestNormalizer);
+        $other = $this->cartMutator();
+        $first = $this->cartMutator->add(new ProductRequest('simple', 2), $this->productRequestNormalizer);
+        $added = $other->add(new ProductRequest('simple', 3), $this->productRequestNormalizer);
 
         $this->assertCount(1, $added->entries());
         $this->assertSame(5, $added->entries()[0]->request()->quantity());
@@ -211,20 +211,26 @@ final class CartMutatorTest extends TestCase
     public function testMergedQuantityIsValidatedByTheResolverBeforeCommit(): void
     {
         $this->maximum = 5;
-        $added = $this->cart->add(new ProductRequest('simple', 3), $this->requestNormalizer);
-        $this->assertRejectedWithoutWrite(fn() => $this->cart->add(new ProductRequest('simple', 3), $this->requestNormalizer), ProductUnavailableException::class);
-        $this->assertSame($added, $this->store->read());
-        $this->assertRejectedWithoutWrite(fn() => $this->cart->update($added->entries()[0]->id(), 6, $added->revision(), $this->requestNormalizer), ProductUnavailableException::class);
+        $added = $this->cartMutator->add(new ProductRequest('simple', 3), $this->productRequestNormalizer);
+        $this->assertRejectedWithoutWrite(
+            fn() => $this->cartMutator->add(new ProductRequest('simple', 3), $this->productRequestNormalizer),
+            ProductUnavailableException::class,
+        );
+        $this->assertSame($added, $this->cartStore->read());
+        $this->assertRejectedWithoutWrite(
+            fn() => $this->cartMutator->update($added->entries()[0]->id(), 6, $added->revision(), $this->productRequestNormalizer),
+            ProductUnavailableException::class,
+        );
     }
 
     public function testRemovalAndClearRecoverDuringAResolverOutage(): void
     {
-        $this->cart->add(new ProductRequest('simple'), $this->requestNormalizer);
-        $added = $this->cart->add(new ProductRequest('other'), $this->requestNormalizer);
+        $this->cartMutator->add(new ProductRequest('simple'), $this->productRequestNormalizer);
+        $added = $this->cartMutator->add(new ProductRequest('other'), $this->productRequestNormalizer);
         $calls = $this->resolutions;
         $this->available = false;
-        $removed = $this->cart->remove($added->entries()[0]->id(), $added->revision());
-        $cleared = $this->cart->clear($removed->revision());
+        $removed = $this->cartMutator->remove($added->entries()[0]->id(), $added->revision());
+        $cleared = $this->cartMutator->clear($removed->revision());
 
         $this->assertSame([], $cleared->entries());
         $this->assertSame($added->id(), $cleared->id());
@@ -233,14 +239,17 @@ final class CartMutatorTest extends TestCase
 
     public function testFailedAddsUpdatesAndUnknownItemsLeaveStateUnchanged(): void
     {
-        $added = $this->cart->add(new ProductRequest('simple'), $this->requestNormalizer);
-        $this->assertRejectedWithoutWrite(fn() => $this->cart->update($added->entries()[0]->id(), 0, $added->revision(), $this->requestNormalizer), CheckoutInputException::class);
+        $added = $this->cartMutator->add(new ProductRequest('simple'), $this->productRequestNormalizer);
+        $this->assertRejectedWithoutWrite(
+            fn() => $this->cartMutator->update($added->entries()[0]->id(), 0, $added->revision(), $this->productRequestNormalizer),
+            CheckoutInputException::class,
+        );
 
         foreach (['remove', 'update'] as $operation) {
             try {
                 $operation === 'remove'
-                    ? $this->cart->remove('unknown', $added->revision())
-                    : $this->cart->update('unknown', 1, $added->revision(), $this->requestNormalizer);
+                    ? $this->cartMutator->remove('unknown', $added->revision())
+                    : $this->cartMutator->update('unknown', 1, $added->revision(), $this->productRequestNormalizer);
                 $this->fail('Expected a missing item.');
             } catch (CartMutationException $error) {
                 $this->assertSame('cart.item_not_found', $error->errorCode());
@@ -249,49 +258,61 @@ final class CartMutatorTest extends TestCase
         }
 
         $this->available = false;
-        $this->assertRejectedWithoutWrite(fn() => $this->cart->add(new ProductRequest('other'), $this->requestNormalizer), ProductUnavailableException::class);
-        $this->assertRejectedWithoutWrite(fn() => $this->cart->update($added->entries()[0]->id(), 2, $added->revision(), $this->requestNormalizer), ProductUnavailableException::class);
+        $this->assertRejectedWithoutWrite(
+            fn() => $this->cartMutator->add(new ProductRequest('other'), $this->productRequestNormalizer),
+            ProductUnavailableException::class,
+        );
+        $this->assertRejectedWithoutWrite(
+            fn() => $this->cartMutator->update($added->entries()[0]->id(), 2, $added->revision(), $this->productRequestNormalizer),
+            ProductUnavailableException::class,
+        );
     }
 
     public function testHundredEntryLimitStillAllowsMergingAnExistingEntry(): void
     {
         for ($index = 0; $index < 100; $index++) {
-            $this->cart->add(new ProductRequest('product-' . $index), $this->requestNormalizer);
+            $this->cartMutator->add(new ProductRequest('product-' . $index), $this->productRequestNormalizer);
         }
 
-        $merged = $this->cart->add(new ProductRequest('product-0'), $this->requestNormalizer);
+        $merged = $this->cartMutator->add(new ProductRequest('product-0'), $this->productRequestNormalizer);
         $this->assertCount(100, $merged->entries());
         $this->assertSame(2, $merged->entries()[0]->request()->quantity());
-        $this->assertRejectedWithoutWrite(fn() => $this->cart->add(new ProductRequest('product-101'), $this->requestNormalizer), CheckoutInputException::class);
+        $this->assertRejectedWithoutWrite(
+            fn() => $this->cartMutator->add(new ProductRequest('product-101'), $this->productRequestNormalizer),
+            CheckoutInputException::class,
+        );
     }
 
     public function testQuantitiesHaveNoBusinessCapButMergesAndTotalsCannotOverflow(): void
     {
-        $added = $this->cart->add(new ProductRequest('simple', PHP_INT_MAX), $this->requestNormalizer);
+        $added = $this->cartMutator->add(new ProductRequest('simple', PHP_INT_MAX), $this->productRequestNormalizer);
         $this->assertSame(PHP_INT_MAX, $added->entries()[0]->request()->quantity());
 
         foreach (['simple', 'other'] as $reference) {
-            $this->assertRejectedWithoutWrite(fn() => $this->cart->add(new ProductRequest($reference), $this->requestNormalizer), CheckoutInputException::class);
+            $this->assertRejectedWithoutWrite(
+                fn() => $this->cartMutator->add(new ProductRequest($reference), $this->productRequestNormalizer),
+                CheckoutInputException::class,
+            );
         }
     }
 
     public function testCartAndDirectSelectionsProduceTheSameCanonicalCollection(): void
     {
-        $requests = [
+        $productRequests = [
             new ProductRequest('page://shirt', 2, ['size' => 'large', 'colour' => 'blue']),
             new ProductRequest('other'),
             new ProductRequest('page://shirt', 3, ['colour' => 'blue', 'size' => 'large']),
         ];
 
-        foreach ($requests as $request) {
-            $this->cart->add($request, $this->requestNormalizer);
+        foreach ($productRequests as $productRequest) {
+            $this->cartMutator->add($productRequest, $this->productRequestNormalizer);
         }
 
-        $directSelection = new DirectSelection($requests);
+        $directSelection = new DirectSelection($productRequests);
 
         $this->assertEquals(
             $directSelection->items,
-            array_map(static fn(CartEntry $entry): ProductRequest => $entry->request(), $this->store->read()->entries()),
+            array_map(static fn(CartEntry $cartEntry): ProductRequest => $cartEntry->request(), $this->cartStore->read()->entries()),
         );
     }
 
@@ -301,7 +322,7 @@ final class CartMutatorTest extends TestCase
      */
     private function assertRejectedWithoutWrite(Closure $operation, string $exception): void
     {
-        $before = $this->store->read();
+        $before = $this->cartStore->read();
 
         try {
             $operation();
@@ -310,6 +331,6 @@ final class CartMutatorTest extends TestCase
             $this->assertInstanceOf($exception, $error);
         }
 
-        $this->assertSame($before, $this->store->read());
+        $this->assertSame($before, $this->cartStore->read());
     }
 }

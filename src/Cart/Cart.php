@@ -56,23 +56,23 @@ final class Cart
     /** @param array<string, string> $options */
     public function add(string $reference, int $quantity = 1, array $options = []): self
     {
-        return $this->mutate(fn(ProductRequestNormalizer $requestNormalizer): CartSnapshot => $this->cartMutator->add(
-            request: ProductRequestData::parse([
+        return $this->mutate(fn(ProductRequestNormalizer $productRequestNormalizer): CartSnapshot => $this->cartMutator->add(
+            productRequest: ProductRequestData::parse([
                 'reference' => $reference,
                 'quantity' => $quantity,
                 'selectedOptions' => $options,
             ]),
-            requestNormalizer: $requestNormalizer,
+            productRequestNormalizer: $productRequestNormalizer,
         ));
     }
 
     public function update(string $itemId, int $quantity, ?string $revision = null): self
     {
-        return $this->mutate(fn(ProductRequestNormalizer $requestNormalizer): CartSnapshot => $this->cartMutator->update(
+        return $this->mutate(fn(ProductRequestNormalizer $productRequestNormalizer): CartSnapshot => $this->cartMutator->update(
             itemId: $itemId,
             quantity: $quantity,
             revision: $revision ?? $this->revision(),
-            requestNormalizer: $requestNormalizer,
+            productRequestNormalizer: $productRequestNormalizer,
         ));
     }
 
@@ -180,13 +180,13 @@ final class Cart
     {
         $checkoutResolver = null;
         // Removal and clearing must remain possible without a working catalogue.
-        $resolver = function () use (&$checkoutResolver): CheckoutResolver {
+        $getCheckoutResolver = function () use (&$checkoutResolver): CheckoutResolver {
             return $checkoutResolver ??= $this->cartViewFactory->createCheckoutResolver();
         };
-        $requestNormalizer = new ProductRequestNormalizer(
-            resolveProduct: static fn(string $reference): Product => $resolver()->resolveProduct($reference),
-            acceptCartPurchase: static function (PurchaseItem $purchaseItem) use ($resolver): void {
-                $resolver()->acceptCartPurchase($purchaseItem);
+        $productRequestNormalizer = new ProductRequestNormalizer(
+            resolveProduct: static fn(string $reference): Product => $getCheckoutResolver()->resolveProduct($reference),
+            acceptCartPurchaseItem: static function (PurchaseItem $purchaseItem) use ($getCheckoutResolver): void {
+                $getCheckoutResolver()->acceptCartPurchaseItem($purchaseItem);
             },
         );
 
@@ -200,7 +200,7 @@ final class Cart
                 $this->lastCheckedUserId = $userId;
             }
 
-            $this->applySnapshot($operation($requestNormalizer));
+            $this->applySnapshot($operation($productRequestNormalizer));
 
             // Pass this write's resolver so the updated line reuses its accepted price and validation.
             $this->cartView($checkoutResolver);

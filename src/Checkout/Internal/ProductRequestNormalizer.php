@@ -19,11 +19,11 @@ final class ProductRequestNormalizer
 
     /**
      * @param Closure(string): Product $resolveProduct
-     * @param null|Closure(PurchaseItem): void $acceptCartPurchase
+     * @param null|Closure(PurchaseItem): void $acceptCartPurchaseItem
      */
     public function __construct(
         private readonly Closure $resolveProduct,
-        private readonly ?Closure $acceptCartPurchase = null,
+        private readonly ?Closure $acceptCartPurchaseItem = null,
     ) {}
 
     public function resolveProduct(string $reference): Product
@@ -31,24 +31,24 @@ final class ProductRequestNormalizer
         return ($this->resolveProduct)($reference);
     }
 
-    public function canonicalRequest(Product $product, ProductRequest $request): ProductRequest
+    public function canonicalRequest(Product $product, ProductRequest $productRequest): ProductRequest
     {
-        if ($product->reference() === $request->reference()) {
-            return $request;
+        if ($product->reference() === $productRequest->reference()) {
+            return $productRequest;
         }
 
-        return new ProductRequest($product->reference(), $request->quantity(), $request->selectedOptions());
+        return new ProductRequest($product->reference(), $productRequest->quantity(), $productRequest->selectedOptions());
     }
 
-    public function acceptCartRequest(Product $product, ProductRequest $request, bool $fromSavedCart = false): ProductRequest
+    public function acceptCartRequest(Product $product, ProductRequest $productRequest, bool $fromSavedCart = false): ProductRequest
     {
-        $purchaseItem = PurchaseItem::select($product, $request, $fromSavedCart);
+        $purchaseItem = PurchaseItem::select($product, $productRequest, $fromSavedCart);
 
-        if ($this->acceptCartPurchase !== null) {
-            ($this->acceptCartPurchase)($purchaseItem);
+        if ($this->acceptCartPurchaseItem !== null) {
+            ($this->acceptCartPurchaseItem)($purchaseItem);
         }
 
-        return $request;
+        return $productRequest;
     }
 
     public static function merge(ProductRequest $existing, ProductRequest $incoming): ProductRequest
@@ -64,8 +64,8 @@ final class ProductRequestNormalizer
     {
         $product = $this->resolveProduct($existing->reference());
 
-        $request = new ProductRequest($existing->reference(), $quantity, $existing->selectedOptions());
+        $productRequest = new ProductRequest($existing->reference(), $quantity, $existing->selectedOptions());
 
-        return $this->acceptCartRequest($product, $request, fromSavedCart: true);
+        return $this->acceptCartRequest($product, $productRequest, fromSavedCart: true);
     }
 }

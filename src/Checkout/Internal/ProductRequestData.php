@@ -134,12 +134,12 @@ final class ProductRequestData
     }
 
     /** @return array{reference: string, quantity: int, selectedOptions: array<string, string>} */
-    public static function toArray(ProductRequest $request): array
+    public static function toArray(ProductRequest $productRequest): array
     {
         return [
-            'reference' => $request->reference(),
-            'quantity' => $request->quantity(),
-            'selectedOptions' => $request->selectedOptions(),
+            'reference' => $productRequest->reference(),
+            'quantity' => $productRequest->quantity(),
+            'selectedOptions' => $productRequest->selectedOptions(),
         ];
     }
 

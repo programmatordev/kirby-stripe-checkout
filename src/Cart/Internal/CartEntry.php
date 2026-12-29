@@ -14,7 +14,7 @@ use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
  */
 final readonly class CartEntry
 {
-    public function __construct(private string $id, private ProductRequest $request)
+    public function __construct(private string $id, private ProductRequest $productRequest)
     {
         ProductData::identifier($id);
     }
@@ -26,6 +26,6 @@ final readonly class CartEntry
 
     public function request(): ProductRequest
     {
-        return $this->request;
+        return $this->productRequest;
     }
 }

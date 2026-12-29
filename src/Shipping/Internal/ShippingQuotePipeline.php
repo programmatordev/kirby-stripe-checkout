@@ -21,32 +21,32 @@ final readonly class ShippingQuotePipeline
 
     public function __construct(
         private App $kirby,
-        private ShippingResolverInterface $resolver,
+        private ShippingResolverInterface $shippingResolver,
     ) {}
 
     public function resolve(
-        CheckoutContext $checkout,
-        ShippingContext $shipping,
+        CheckoutContext $checkoutContext,
+        ShippingContext $shippingContext,
     ): ?ShippingQuote {
-        if ($checkout->shippableItems() === []) {
+        if ($checkoutContext->shippableItems() === []) {
             return null;
         }
 
         try {
-            $quote = $this->resolver->resolve($checkout, $shipping);
+            $shippingQuote = $this->shippingResolver->resolve($checkoutContext, $shippingContext);
         } catch (Throwable $error) {
             // Expected customer-facing failures are explicit unavailable quotes;
             // thrown resolver details must never cross this boundary.
             throw new InvalidShippingQuoteException(ShippingErrorCode::RESOLVER_FAILED, $error);
         }
 
-        $this->validate($quote, $checkout);
+        $this->validate($shippingQuote, $checkoutContext);
 
         try {
-            $quote = $this->kirby->apply(self::FILTER, [
-                'quote' => $quote,
-                'checkout' => $checkout,
-                'shipping' => $shipping,
+            $shippingQuote = $this->kirby->apply(self::FILTER, [
+                'quote' => $shippingQuote,
+                'checkout' => $checkoutContext,
+                'shipping' => $shippingContext,
             ], 'quote');
         } catch (Throwable $error) {
             throw new InvalidShippingQuoteException(
@@ -55,25 +55,25 @@ final readonly class ShippingQuotePipeline
             );
         }
 
-        if ($quote instanceof ShippingQuote === false) {
+        if ($shippingQuote instanceof ShippingQuote === false) {
             throw new InvalidShippingQuoteException(ShippingErrorCode::FILTER_INVALID);
         }
 
-        $this->validate($quote, $checkout);
+        $this->validate($shippingQuote, $checkoutContext);
 
-        return $quote;
+        return $shippingQuote;
     }
 
-    private function validate(ShippingQuote $quote, CheckoutContext $checkout): void
+    private function validate(ShippingQuote $shippingQuote, CheckoutContext $checkoutContext): void
     {
-        if ($quote->status() !== ShippingQuoteStatus::Available) {
+        if ($shippingQuote->status() !== ShippingQuoteStatus::Available) {
             return;
         }
 
-        $currency = $checkout->currency()->getCurrencyCode();
+        $currency = $checkoutContext->currency()->getCurrencyCode();
 
-        foreach ($quote->options() as $option) {
-            if ($option->amount()->getCurrency()->getCurrencyCode() !== $currency) {
+        foreach ($shippingQuote->options() as $shippingOption) {
+            if ($shippingOption->amount()->getCurrency()->getCurrencyCode() !== $currency) {
                 throw new InvalidShippingQuoteException(ShippingErrorCode::CURRENCY_MISMATCH);
             }
         }

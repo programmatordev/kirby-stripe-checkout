@@ -36,32 +36,32 @@ final readonly class PurchaseItem
     /** @param list<string> $imageUrls */
     private function __construct(
         public Product $product,
-        public ProductRequest $request,
-        public ?ProductVariant $variant,
+        public ProductRequest $productRequest,
+        public ?ProductVariant $productVariant,
         public Price|StripePriceReference $price,
         public bool $requiresShipping,
         public ?TaxCode $taxCode,
         public array $imageUrls,
     ) {}
 
-    public static function select(Product $product, ProductRequest $request, bool $fromSavedCart = false): self
+    public static function select(Product $product, ProductRequest $productRequest, bool $fromSavedCart = false): self
     {
-        if ($product->reference() !== $request->reference()) {
+        if ($product->reference() !== $productRequest->reference()) {
             // A saved Cart line was canonical when accepted. A mismatch now means the catalogue changed.
             throw $fromSavedCart
                 ? new InvalidProductException(ProductErrorCode::RESOLVER_CHANGED_REQUEST)
                 : new CheckoutInputException(SelectionErrorCode::INVALID);
         }
 
-        $variant = $product->variantForPurchase($request->selectedOptions());
+        $productVariant = $product->variantForPurchase($productRequest->selectedOptions());
 
         // Variant values already include inheritance. A missing effective value cannot fall back to the base again.
-        $selection = $variant ?? $product;
+        $selection = $productVariant ?? $product;
 
         return new self(
             product: $product,
-            request: $request,
-            variant: $variant,
+            productRequest: $productRequest,
+            productVariant: $productVariant,
             price: $selection->sourcePrice() ?? throw new InvalidProductException(ProductErrorCode::PRICE_MISSING),
             requiresShipping: $selection->requiresShipping() ?? throw new InvalidProductException(ProductErrorCode::SHIPPING_MISSING),
             taxCode: $selection->taxCode(),
@@ -107,12 +107,17 @@ final readonly class PurchaseItem
         $options = [];
 
         // Requests sort IDs for matching. Preserve the catalogue's display order for Cart and Order labels.
-        foreach ($this->product->options() as $option) {
-            $valueId = $this->request->selectedOptions()[$option->id()];
+        foreach ($this->product->options() as $productOption) {
+            $valueId = $this->productRequest->selectedOptions()[$productOption->id()];
 
-            foreach ($option->values() as $value) {
-                if ($value->id() === $valueId) {
-                    $options[] = new SelectedOption($option->id(), $option->name(), $valueId, $value->name());
+            foreach ($productOption->values() as $productOptionValue) {
+                if ($productOptionValue->id() === $valueId) {
+                    $options[] = new SelectedOption(
+                        optionId: $productOption->id(),
+                        optionName: $productOption->name(),
+                        valueId: $valueId,
+                        valueName: $productOptionValue->name(),
+                    );
                     break;
                 }
             }
@@ -121,14 +126,16 @@ final readonly class PurchaseItem
         return $options;
     }
 
-    public function applyHooks(ProductResolutionContext $context): self
+    public function applyHooks(ProductResolutionContext $productResolutionContext): self
     {
-        $kirby = $context->site()->kirby();
+        $kirby = $productResolutionContext->site()->kirby();
+
+        // Kirby binds hook parameters by name, so these keys are part of the public purchase hook API.
         $arguments = [
             'product' => $this->product,
-            'variant' => $this->variant,
-            'request' => $this->request,
-            'context' => $context,
+            'variant' => $this->productVariant,
+            'request' => $this->productRequest,
+            'context' => $productResolutionContext,
         ];
         $price = $this->price instanceof Price ? $this->price->price() : $this->price;
 
@@ -153,8 +160,8 @@ final readonly class PurchaseItem
 
         return new self(
             product: $this->product,
-            request: $this->request,
-            variant: $this->variant,
+            productRequest: $this->productRequest,
+            productVariant: $this->productVariant,
             price: $purchasePrice,
             requiresShipping: $this->requiresShipping,
             taxCode: $this->taxCode,
@@ -162,10 +169,10 @@ final readonly class PurchaseItem
         );
     }
 
-    public function matches(ProductRequest $request): bool
+    public function matches(ProductRequest $productRequest): bool
     {
-        return $this->request->quantity() === $request->quantity()
-            && ProductRequestData::sameItem($this->request, $request);
+        return $this->productRequest->quantity() === $productRequest->quantity()
+            && ProductRequestData::sameItem($this->productRequest, $productRequest);
     }
 
     private static function normalizePurchasePrice(Price|StripePriceReference $sourcePrice, mixed $price): Price|StripePriceReference

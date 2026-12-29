@@ -23,62 +23,67 @@ use ProgrammatorDev\StripeCheckout\Product\ProductResolverInterface;
 final class KirbyPageProductResolver implements ProductResolverInterface
 {
     public function __construct(
-        private readonly ProductConfiguration $configuration,
-        private readonly KirbyPageLocator $locator = new KirbyPageLocator(),
-        private readonly ProductCommerceResolver $commerce = new ProductCommerceResolver(),
+        private readonly ProductConfiguration $productConfiguration,
+        private readonly KirbyPageLocator $kirbyPageLocator = new KirbyPageLocator(),
+        private readonly ProductFieldResolver $productFieldResolver = new ProductFieldResolver(),
     ) {}
 
     public function resolve(
         string $reference,
         ProductResolutionContext $context,
     ): Product {
-        $page = $this->locator->find($context->site(), $reference);
-        $fields = $this->configuration->fields();
+        $page = $this->kirbyPageLocator->find($context->site(), $reference);
+        $productFields = $this->productConfiguration->fields();
         $language = Language::ensure($context->languageCode());
         $technicalContent = $page->content('default');
         $displayContent = $language->isDefault() ? $technicalContent : $page->content($language->code());
-        $productOptions = (new ProductOptionsFactory($this->configuration, $context, commerce: $this->commerce))->fromField(
-            $technicalContent,
-            $displayContent->get($fields->options()),
+        $productOptionsFactory = new ProductOptionsFactory(
+            productConfiguration: $this->productConfiguration,
+            productResolutionContext: $context,
+            productFieldResolver: $this->productFieldResolver,
         );
-        $description = $fields->description() === null
+        $productOptions = $productOptionsFactory->fromField(
+            $technicalContent,
+            $displayContent->get($productFields->options()),
+        );
+        $description = $productFields->description() === null
             ? null
-            : $this->localizedString($displayContent, $technicalContent, $fields->description());
-        $name = $this->localizedString($displayContent, $technicalContent, $fields->name());
+            : $this->localizedString($displayContent, $technicalContent, $productFields->description());
+        $name = $this->localizedString($displayContent, $technicalContent, $productFields->name());
 
         if ($name === null) {
             throw new InvalidProductException(ProductErrorCode::NAME_MISSING);
         }
 
         $product = new Product(
-            reference: $this->locator->canonicalReference($page),
+            reference: $this->kirbyPageLocator->canonicalReference($page),
             name: $name,
-            requiresShipping: $this->commerce->requiresShipping($technicalContent, $fields, $context),
+            requiresShipping: $this->productFieldResolver->requiresShipping($technicalContent, $productFields, $context),
             productOptions: $productOptions,
             description: $description,
-            sku: $this->optionalString($technicalContent->get($fields->sku())->value()),
-            taxCode: $this->commerce->taxCode($technicalContent, $fields, $context),
+            sku: $this->optionalString($technicalContent->get($productFields->sku())->value()),
+            taxCode: $this->productFieldResolver->taxCode($technicalContent, $productFields, $context),
         );
 
         return $product
-            ->withPagePrice($this->commerce->price($technicalContent, $fields, $context))
-            ->withPageImages(fn(): Files => $this->images($displayContent, $technicalContent, $fields->images()));
+            ->withPagePrice($this->productFieldResolver->price($technicalContent, $productFields, $context))
+            ->withPageImages(fn(): Files => $this->images($displayContent, $technicalContent, $productFields->images()));
     }
 
     /**
      * @param list<string> $fields
      * @return Files<File>
      */
-    private function images(Content $display, Content $technical, array $fields): Files
+    private function images(Content $displayContent, Content $technicalContent, array $fields): Files
     {
         $images = new Files();
 
         foreach ($fields as $field) {
             // A translation containing only documents should still use the default language's images.
-            $files = $display->get($field)->toFiles()->filter('type', 'image');
+            $files = $displayContent->get($field)->toFiles()->filter('type', 'image');
 
-            if ($files->isEmpty() && $display !== $technical) {
-                $files = $technical->get($field)->toFiles()->filter('type', 'image');
+            if ($files->isEmpty() && $displayContent !== $technicalContent) {
+                $files = $technicalContent->get($field)->toFiles()->filter('type', 'image');
             }
 
             // Kirby merges by file ID, so repeated selections keep their position without resolving URLs.
@@ -88,10 +93,10 @@ final class KirbyPageProductResolver implements ProductResolverInterface
         return $images;
     }
 
-    private function localizedString(Content $display, Content $technical, string $field): ?string
+    private function localizedString(Content $displayContent, Content $technicalContent, string $field): ?string
     {
-        return $this->optionalString($display->get($field)->value())
-            ?? $this->optionalString($technical->get($field)->value());
+        return $this->optionalString($displayContent->get($field)->value())
+            ?? $this->optionalString($technicalContent->get($field)->value());
     }
 
     private function optionalString(mixed $value): ?string

@@ -34,7 +34,7 @@ final class CartMutator
      * @param (Closure(): int)|null $clock
      */
     public function __construct(
-        private readonly CartStoreInterface $store,
+        private readonly CartStoreInterface $cartStore,
         private readonly Closure $newId,
         ?Closure $newRevision = null,
         ?Closure $clock = null,
@@ -43,19 +43,19 @@ final class CartMutator
         $this->clock = $clock ?? time(...);
     }
 
-    public function add(ProductRequest $request, ProductRequestNormalizer $requestNormalizer): CartSnapshot
+    public function add(ProductRequest $productRequest, ProductRequestNormalizer $productRequestNormalizer): CartSnapshot
     {
         // Add is relative to the latest quantity, so it needs no caller revision.
-        return $this->store->mutate(function (CartSnapshot $current) use ($request, $requestNormalizer): CartSnapshot {
+        return $this->cartStore->mutate(function (CartSnapshot $current) use ($productRequest, $productRequestNormalizer): CartSnapshot {
             // Resolve aliases before comparing so page IDs and UUIDs can merge into the same line when they identify the same product/options.
-            $product = $requestNormalizer->resolveProduct($request->reference());
-            $request = $requestNormalizer->canonicalRequest($product, $request);
+            $product = $productRequestNormalizer->resolveProduct($productRequest->reference());
+            $productRequest = $productRequestNormalizer->canonicalRequest($product, $productRequest);
             $entries = $current->entries();
 
-            foreach ($entries as $index => $entry) {
-                if (ProductRequestData::sameItem($entry->request(), $request)) {
-                    $request = ProductRequestNormalizer::merge($entry->request(), $request);
-                    $entries[$index] = new CartEntry($entry->id(), $requestNormalizer->acceptCartRequest($product, $request));
+            foreach ($entries as $index => $cartEntry) {
+                if (ProductRequestData::sameItem($cartEntry->request(), $productRequest)) {
+                    $productRequest = ProductRequestNormalizer::merge($cartEntry->request(), $productRequest);
+                    $entries[$index] = new CartEntry($cartEntry->id(), $productRequestNormalizer->acceptCartRequest($product, $productRequest));
 
                     return $this->changed($current, $entries, $current->shippingCountry());
                 }
@@ -65,15 +65,24 @@ final class CartMutator
                 throw new CheckoutInputException(SelectionErrorCode::LINE_LIMIT_EXCEEDED);
             }
 
-            $entries[] = new CartEntry(($this->newId)(), $requestNormalizer->acceptCartRequest($product, $request));
+            $entries[] = new CartEntry(($this->newId)(), $productRequestNormalizer->acceptCartRequest($product, $productRequest));
 
             return $this->changed($current, $entries, $current->shippingCountry());
         });
     }
 
-    public function update(string $itemId, int $quantity, string $revision, ProductRequestNormalizer $requestNormalizer): CartSnapshot
-    {
-        return $this->store->mutate(function (CartSnapshot $current) use ($itemId, $quantity, $revision, $requestNormalizer): CartSnapshot {
+    public function update(
+        string $itemId,
+        int $quantity,
+        string $revision,
+        ProductRequestNormalizer $productRequestNormalizer,
+    ): CartSnapshot {
+        return $this->cartStore->mutate(function (CartSnapshot $current) use (
+            $itemId,
+            $quantity,
+            $revision,
+            $productRequestNormalizer,
+        ): CartSnapshot {
             $this->requireRevision($current, $revision);
 
             if ($quantity < 1) {
@@ -82,16 +91,16 @@ final class CartMutator
 
             $entries = $current->entries();
             $index = $this->itemIndex($current, $itemId);
-            $entry = $entries[$index];
+            $cartEntry = $entries[$index];
             // Even an unchanged quantity must still pass current product rules;
             // a successful no-op then preserves the original snapshot/revision.
-            $request = $requestNormalizer->withQuantity($entry->request(), $quantity);
+            $productRequest = $productRequestNormalizer->withQuantity($cartEntry->request(), $quantity);
 
-            if ($quantity === $entry->request()->quantity()) {
+            if ($quantity === $cartEntry->request()->quantity()) {
                 return $current;
             }
 
-            $entries[$index] = new CartEntry($entry->id(), $request);
+            $entries[$index] = new CartEntry($cartEntry->id(), $productRequest);
 
             return $this->changed($current, array_values($entries), $current->shippingCountry());
         });
@@ -99,7 +108,7 @@ final class CartMutator
 
     public function remove(string $itemId, string $revision): CartSnapshot
     {
-        return $this->store->mutate(function (CartSnapshot $current) use ($itemId, $revision): CartSnapshot {
+        return $this->cartStore->mutate(function (CartSnapshot $current) use ($itemId, $revision): CartSnapshot {
             $this->requireRevision($current, $revision);
             $entries = $current->entries();
             unset($entries[$this->itemIndex($current, $itemId)]);
@@ -110,7 +119,7 @@ final class CartMutator
 
     public function updateShippingCountry(?string $shippingCountry, string $revision): CartSnapshot
     {
-        return $this->store->mutate(function (CartSnapshot $current) use ($shippingCountry, $revision): CartSnapshot {
+        return $this->cartStore->mutate(function (CartSnapshot $current) use ($shippingCountry, $revision): CartSnapshot {
             $this->requireRevision($current, $revision);
 
             // Zone membership belongs to quote resolution: a supported country with no matching zone is valid input that resolves as unavailable.
@@ -128,7 +137,7 @@ final class CartMutator
 
     public function clear(string $revision): CartSnapshot
     {
-        return $this->store->mutate(function (CartSnapshot $current) use ($revision): CartSnapshot {
+        return $this->cartStore->mutate(function (CartSnapshot $current) use ($revision): CartSnapshot {
             $this->requireRevision($current, $revision);
 
             return $current->entries() === [] && $current->shippingCountry() === null
@@ -140,7 +149,7 @@ final class CartMutator
     /** Clears only the exact originating cart; later verified Checkout bindings call this. */
     public function clearIfMatches(string $cartId, string $revision): CartSnapshot
     {
-        return $this->store->mutate(function (CartSnapshot $current) use ($cartId, $revision): CartSnapshot {
+        return $this->cartStore->mutate(function (CartSnapshot $current) use ($cartId, $revision): CartSnapshot {
             if ($current->id() !== $cartId || $current->revision() !== $revision) {
                 return $current;
             }
@@ -162,10 +171,10 @@ final class CartMutator
         }
     }
 
-    private function itemIndex(CartSnapshot $current, string $id): int
+    private function itemIndex(CartSnapshot $current, string $itemId): int
     {
-        foreach ($current->entries() as $index => $entry) {
-            if ($entry->id() === $id) {
+        foreach ($current->entries() as $index => $cartEntry) {
+            if ($cartEntry->id() === $itemId) {
                 return $index;
             }
         }

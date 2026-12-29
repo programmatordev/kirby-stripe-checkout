@@ -19,22 +19,22 @@ final class PriceCatalogueTest extends TestCase
         $first = self::record('price_first', 'First');
         $second = self::record('price_second', 'Second');
         $ineligible = self::record('price_recurring', 'Recurring', type: 'recurring');
-        $provider = new FakePriceProvider(pages: [
+        $priceProvider = new FakePriceProvider(pages: [
             'first' => new PriceListResult([$first], true),
             'price_first' => new PriceListResult([$ineligible, $second], false),
         ]);
         $cache = new MemoryCache();
-        $catalogue = new PriceCatalogue(
+        $priceCatalogue = new PriceCatalogue(
             cache: $cache,
-            provider: $provider,
-            resolver: new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: new PriceResolver($priceProvider),
             cacheKey: 'catalogue',
         );
 
-        $result = $catalogue->search('EUR');
+        $result = $priceCatalogue->search('EUR');
 
-        $this->assertSame([null, 'price_first'], $provider->listCursors);
-        $this->assertSame(['EUR', 'EUR'], $provider->listCurrencies);
+        $this->assertSame([null, 'price_first'], $priceProvider->listCursors);
+        $this->assertSame(['EUR', 'EUR'], $priceProvider->listCurrencies);
         $this->assertSame(['price_first', 'price_second'], array_map(
             static fn($price): string => $price->priceId(),
             $result->items(),
@@ -42,26 +42,26 @@ final class PriceCatalogueTest extends TestCase
         $this->assertSame(2, $result->total());
         $this->assertNotNull($result->state()->refreshedAt());
 
-        $catalogue->search('EUR');
-        $this->assertSame([null, 'price_first'], $provider->listCursors);
+        $priceCatalogue->search('EUR');
+        $this->assertSame([null, 'price_first'], $priceProvider->listCursors);
     }
 
     public function testEmptyPriceListIsCachedAsACompletedRefresh(): void
     {
-        $provider = new FakePriceProvider();
-        $catalogue = new PriceCatalogue(
+        $priceProvider = new FakePriceProvider();
+        $priceCatalogue = new PriceCatalogue(
             cache: new MemoryCache(),
-            provider: $provider,
-            resolver: new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: new PriceResolver($priceProvider),
             cacheKey: 'catalogue',
         );
 
-        $catalogue->load('EUR');
-        $state = $catalogue->load('EUR');
+        $priceCatalogue->load('EUR');
+        $state = $priceCatalogue->load('EUR');
 
         $this->assertSame('ready', $state->status());
         $this->assertSame([], $state->items());
-        $this->assertSame([null], $provider->listCursors);
+        $this->assertSame([null], $priceProvider->listCursors);
     }
 
     public function testSearchFiltersTheLocalCacheAndPaginatesWithoutStripe(): void
@@ -75,46 +75,46 @@ final class PriceCatalogueTest extends TestCase
             );
         }
 
-        $provider = new FakePriceProvider(pages: [
+        $priceProvider = new FakePriceProvider(pages: [
             'first' => new PriceListResult($records, false),
         ]);
-        $catalogue = new PriceCatalogue(
+        $priceCatalogue = new PriceCatalogue(
             cache: new MemoryCache(),
-            provider: $provider,
-            resolver: new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: new PriceResolver($priceProvider),
             cacheKey: 'catalogue',
         );
 
-        $secondPage = $catalogue->search('EUR', page: 2);
-        $match = $catalogue->search('EUR', 'Product 25');
+        $secondPage = $priceCatalogue->search('EUR', page: 2);
+        $match = $priceCatalogue->search('EUR', 'Product 25');
 
         $this->assertCount(5, $secondPage->items());
         $this->assertSame(2, $secondPage->pages());
         $this->assertSame('price_25', $match->items()[0]->priceId());
-        $this->assertSame([null], $provider->listCursors);
+        $this->assertSame([null], $priceProvider->listCursors);
     }
 
     public function testFindReturnsOneCachedPriceByItsExactId(): void
     {
-        $provider = new FakePriceProvider(pages: [
+        $priceProvider = new FakePriceProvider(pages: [
             'first' => new PriceListResult([
                 self::record('price_first', 'First'),
                 self::record('price_second', 'Second'),
             ], false),
         ]);
-        $catalogue = new PriceCatalogue(
+        $priceCatalogue = new PriceCatalogue(
             cache: new MemoryCache(),
-            provider: $provider,
-            resolver: new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: new PriceResolver($priceProvider),
             cacheKey: 'catalogue',
         );
 
         $this->assertSame(
             'price_second',
-            $catalogue->find('price_second', 'EUR')?->priceId(),
+            $priceCatalogue->find('price_second', 'EUR')?->priceId(),
         );
-        $this->assertNull($catalogue->find('price_missing', 'EUR'));
-        $this->assertSame([null], $provider->listCursors);
+        $this->assertNull($priceCatalogue->find('price_missing', 'EUR'));
+        $this->assertSame([null], $priceProvider->listCursors);
     }
 
     public function testInvalidCachedDomainDataIsDiscarded(): void
@@ -133,15 +133,15 @@ final class PriceCatalogueTest extends TestCase
             'failedAt' => null,
             'error' => null,
         ]);
-        $provider = new FakePriceProvider();
-        $catalogue = new PriceCatalogue(
+        $priceProvider = new FakePriceProvider();
+        $priceCatalogue = new PriceCatalogue(
             cache: $cache,
-            provider: $provider,
-            resolver: new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: new PriceResolver($priceProvider),
             cacheKey: 'catalogue',
         );
 
-        $state = $catalogue->cached('EUR');
+        $state = $priceCatalogue->cached('EUR');
 
         $this->assertSame([], $state->items());
         $this->assertNull($state->refreshedAt());
@@ -155,8 +155,8 @@ final class PriceCatalogueTest extends TestCase
         ]);
         (new PriceCatalogue(
             cache: $cache,
-            provider: $cachedProvider,
-            resolver: new PriceResolver($cachedProvider),
+            priceProvider: $cachedProvider,
+            priceResolver: new PriceResolver($cachedProvider),
             cacheKey: 'catalogue',
         ))->refresh('EUR');
         /** @var array<string, mixed> $cached */
@@ -167,13 +167,13 @@ final class PriceCatalogueTest extends TestCase
         $freshProvider = new FakePriceProvider(pages: [
             'first' => new PriceListResult([self::record('price_current', 'Current', amount: 2400)], false),
         ]);
-        $catalogue = new PriceCatalogue(
+        $priceCatalogue = new PriceCatalogue(
             cache: $cache,
-            provider: $freshProvider,
-            resolver: new PriceResolver($freshProvider),
+            priceProvider: $freshProvider,
+            priceResolver: new PriceResolver($freshProvider),
             cacheKey: 'catalogue',
         );
-        $result = $catalogue->load('EUR');
+        $result = $priceCatalogue->load('EUR');
 
         $this->assertSame([null], $freshProvider->listCursors);
         $this->assertSame('24.00', $result->items()[0]->price()->getAmount()->toString());
@@ -182,16 +182,16 @@ final class PriceCatalogueTest extends TestCase
     public function testLoadingAnExpiredCatalogueRespectsTheFailureCooldown(): void
     {
         $cache = new MemoryCache();
-        $provider = new FakePriceProvider(pages: [
+        $priceProvider = new FakePriceProvider(pages: [
             'first' => new PriceListResult([self::record('price_cached', 'Cached')], false),
         ]);
-        $catalogue = new PriceCatalogue(
+        $priceCatalogue = new PriceCatalogue(
             cache: $cache,
-            provider: $provider,
-            resolver: new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: new PriceResolver($priceProvider),
             cacheKey: 'catalogue',
         );
-        $catalogue->refresh('EUR');
+        $priceCatalogue->refresh('EUR');
         /** @var array<string, mixed> $cached */
         $cached = $cache->get('catalogue-eur');
         $cached['refreshedAt'] = time() - 86_401;
@@ -199,29 +199,29 @@ final class PriceCatalogueTest extends TestCase
         $cached['error'] = 'prices.refresh_failed';
         $cache->set('catalogue-eur', $cached);
 
-        $provider->listCursors = [];
-        $result = $catalogue->load('EUR');
+        $priceProvider->listCursors = [];
+        $result = $priceCatalogue->load('EUR');
 
-        $this->assertSame([], $provider->listCursors);
+        $this->assertSame([], $priceProvider->listCursors);
         $this->assertSame('price_cached', $result->items()[0]->priceId());
         $this->assertSame('prices.refresh_failed', $result->error());
     }
 
     public function testLoadingAnEmptyFailedCatalogueRespectsTheFailureCooldown(): void
     {
-        $provider = new FakePriceProvider();
-        $provider->failLists = true;
-        $catalogue = new PriceCatalogue(
+        $priceProvider = new FakePriceProvider();
+        $priceProvider->failLists = true;
+        $priceCatalogue = new PriceCatalogue(
             cache: new MemoryCache(),
-            provider: $provider,
-            resolver: new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: new PriceResolver($priceProvider),
             cacheKey: 'catalogue',
         );
 
-        $first = $catalogue->load('EUR');
-        $second = $catalogue->load('EUR');
+        $first = $priceCatalogue->load('EUR');
+        $second = $priceCatalogue->load('EUR');
 
-        $this->assertSame([null], $provider->listCursors);
+        $this->assertSame([null], $priceProvider->listCursors);
         $this->assertSame('prices.refresh_failed', $first->error());
         $this->assertEquals($first, $second);
     }
@@ -229,20 +229,20 @@ final class PriceCatalogueTest extends TestCase
     public function testFailedRefreshPreservesAndMarksTheLastGoodCatalogue(): void
     {
         $record = self::record('price_cached', 'Cached');
-        $provider = new FakePriceProvider(pages: [
+        $priceProvider = new FakePriceProvider(pages: [
             'first' => new PriceListResult([$record], false),
         ]);
-        $catalogue = new PriceCatalogue(
+        $priceCatalogue = new PriceCatalogue(
             cache: new MemoryCache(),
-            provider: $provider,
-            resolver: new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: new PriceResolver($priceProvider),
             cacheKey: 'catalogue',
         );
-        $catalogue->refresh('EUR');
-        $provider->failLists = true;
+        $priceCatalogue->refresh('EUR');
+        $priceProvider->failLists = true;
 
-        $failed = $catalogue->refresh('EUR');
-        $cached = $catalogue->cached('EUR');
+        $failed = $priceCatalogue->refresh('EUR');
+        $cached = $priceCatalogue->cached('EUR');
 
         $this->assertSame('prices.refresh_failed', $failed->error());
         $this->assertNotNull($failed->failedAt());
@@ -254,53 +254,53 @@ final class PriceCatalogueTest extends TestCase
     {
         $cached = self::record('price_current', 'Current');
         $fresh = self::record('price_current', 'Current', amount: 2400);
-        $provider = new FakePriceProvider(
+        $priceProvider = new FakePriceProvider(
             pages: ['first' => new PriceListResult([$cached], false)],
             prices: ['price_current' => $fresh],
         );
-        $resolver = new PriceResolver($provider);
-        $catalogue = new PriceCatalogue(
+        $priceResolver = new PriceResolver($priceProvider);
+        $priceCatalogue = new PriceCatalogue(
             cache: new MemoryCache(),
-            provider: $provider,
-            resolver: $resolver,
+            priceProvider: $priceProvider,
+            priceResolver: $priceResolver,
             cacheKey: 'catalogue',
         );
 
-        $listed = $catalogue->search('EUR')->items()[0];
-        $stripePrice = $resolver->resolve('price_current', 'EUR');
+        $listed = $priceCatalogue->search('EUR')->items()[0];
+        $stripePrice = $priceResolver->resolve('price_current', 'EUR');
 
         $this->assertSame('16.00', $listed->price()->getAmount()->toString());
         $this->assertSame('24.00', $stripePrice->price()->getAmount()->toString());
-        $this->assertSame(['price_current'], $provider->retrievedIds);
+        $this->assertSame(['price_current'], $priceProvider->retrievedIds);
     }
 
     public function testManualRefreshBypassesAgeAndFailureCooldown(): void
     {
         $cache = new MemoryCache();
-        $provider = new FakePriceProvider(pages: [
+        $priceProvider = new FakePriceProvider(pages: [
             'first' => new PriceListResult([self::record('price_current', 'Current')], false),
         ]);
-        $catalogue = new PriceCatalogue(
+        $priceCatalogue = new PriceCatalogue(
             cache: $cache,
-            provider: $provider,
-            resolver: new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: new PriceResolver($priceProvider),
             cacheKey: 'catalogue',
         );
-        $catalogue->load('EUR');
-        $provider->failLists = true;
-        $catalogue->refresh('EUR');
+        $priceCatalogue->load('EUR');
+        $priceProvider->failLists = true;
+        $priceCatalogue->refresh('EUR');
         $freshProvider = new FakePriceProvider(pages: [
             'first' => new PriceListResult([self::record('price_current', 'Updated', amount: 2400)], false),
         ]);
-        $catalogue = new PriceCatalogue(
+        $priceCatalogue = new PriceCatalogue(
             cache: $cache,
-            provider: $freshProvider,
-            resolver: new PriceResolver($freshProvider),
+            priceProvider: $freshProvider,
+            priceResolver: new PriceResolver($freshProvider),
             cacheKey: 'catalogue',
         );
-        $result = $catalogue->search('EUR', refresh: true);
+        $result = $priceCatalogue->search('EUR', refresh: true);
 
-        $this->assertSame([null, null], $provider->listCursors);
+        $this->assertSame([null, null], $priceProvider->listCursors);
         $this->assertSame([null], $freshProvider->listCursors);
         $this->assertSame('Updated', $result->items()[0]->name());
         $this->assertSame('24.00', $result->items()[0]->price()->getAmount()->toString());
@@ -319,14 +319,14 @@ final class PriceCatalogueTest extends TestCase
         ]);
         $first = new PriceCatalogue(
             cache: $cache,
-            provider: $firstProvider,
-            resolver: new PriceResolver($firstProvider),
+            priceProvider: $firstProvider,
+            priceResolver: new PriceResolver($firstProvider),
             cacheKey: 'first-credential',
         );
         $second = new PriceCatalogue(
             cache: $cache,
-            provider: $secondProvider,
-            resolver: new PriceResolver($secondProvider),
+            priceProvider: $secondProvider,
+            priceResolver: new PriceResolver($secondProvider),
             cacheKey: 'second-credential',
         );
         $first->refresh('EUR');

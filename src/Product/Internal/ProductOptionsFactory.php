@@ -24,15 +24,15 @@ use Throwable;
 final class ProductOptionsFactory
 {
     public function __construct(
-        private readonly ProductConfiguration $configuration,
-        private readonly ProductResolutionContext $context,
-        private readonly ProductOptionsSchema $schema = new ProductOptionsSchema(),
-        private readonly ProductCommerceResolver $commerce = new ProductCommerceResolver(),
+        private readonly ProductConfiguration $productConfiguration,
+        private readonly ProductResolutionContext $productResolutionContext,
+        private readonly ProductOptionsSchema $productOptionsSchema = new ProductOptionsSchema(),
+        private readonly ProductFieldResolver $productFieldResolver = new ProductFieldResolver(),
     ) {}
 
     public function fromField(Content $technicalContent, Field $field): ProductOptions
     {
-        $fields = $this->configuration->fields();
+        $productFields = $this->productConfiguration->fields();
 
         // The calling field can come from a different language than the current request.
         // Only the default language owns variant IDs, prices and availability.
@@ -40,43 +40,58 @@ final class ProductOptionsFactory
         $displayValue = $field->value() ?? $technicalValue;
 
         try {
-            $canonical = $this->schema->canonical($technicalValue);
+            $canonical = $this->productOptionsSchema->canonical($technicalValue);
             // Kirby falls back to default content for missing translations, so avoid parsing the same YAML twice.
             $localized = $displayValue === $technicalValue
                 ? $canonical
-                : $this->schema->localized($canonical, $displayValue);
+                : $this->productOptionsSchema->localized($canonical, $displayValue);
         } catch (Throwable $error) {
             throw new InvalidProductException(ProductErrorCode::OPTIONS_INVALID, $error);
         }
 
         $options = array_map(
-            static fn(OptionDefinition $option): ProductOption => new ProductOption(
-                $option->id(),
-                $option->label(),
+            static fn(OptionDefinition $optionDefinition): ProductOption => new ProductOption(
+                $optionDefinition->id(),
+                $optionDefinition->label(),
                 array_map(
-                    static fn(OptionValueDefinition $value): ProductOptionValue => new ProductOptionValue(
-                        $value->id(),
-                        $value->label(),
+                    static fn(OptionValueDefinition $optionValueDefinition): ProductOptionValue => new ProductOptionValue(
+                        $optionValueDefinition->id(),
+                        $optionValueDefinition->label(),
                     ),
-                    $option->values(),
+                    $optionDefinition->values(),
                 ),
             ),
             $localized->options(),
         );
         $variants = [];
 
-        foreach ($localized->variants() as $definition) {
-            $variant = new ProductVariant(
-                id: $definition->id(),
-                selectedOptions: $definition->selectedOptions(),
-                enabled: $definition->enabled(),
+        foreach ($localized->variants() as $variantDefinition) {
+            $productVariant = new ProductVariant(
+                id: $variantDefinition->id(),
+                selectedOptions: $variantDefinition->selectedOptions(),
+                enabled: $variantDefinition->enabled(),
                 price: null,
-                requiresShipping: $this->commerce->requiresShipping($technicalContent, $fields, $this->context, $definition),
-                sku: $definition->sku(),
-                taxCode: $this->commerce->taxCode($technicalContent, $fields, $this->context, $definition),
+                requiresShipping: $this->productFieldResolver->requiresShipping(
+                    technicalContent: $technicalContent,
+                    productFields: $productFields,
+                    productResolutionContext: $this->productResolutionContext,
+                    variantDefinition: $variantDefinition,
+                ),
+                sku: $variantDefinition->sku(),
+                taxCode: $this->productFieldResolver->taxCode(
+                    technicalContent: $technicalContent,
+                    productFields: $productFields,
+                    productResolutionContext: $this->productResolutionContext,
+                    variantDefinition: $variantDefinition,
+                ),
             );
-            $price = $this->commerce->price($technicalContent, $fields, $this->context, $definition);
-            $variants[] = $variant->withPagePrice($price);
+            $sourcePrice = $this->productFieldResolver->price(
+                technicalContent: $technicalContent,
+                productFields: $productFields,
+                productResolutionContext: $this->productResolutionContext,
+                variantDefinition: $variantDefinition,
+            );
+            $variants[] = $productVariant->withPagePrice($sourcePrice);
         }
 
         return new ProductOptions($options, $variants);

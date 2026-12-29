@@ -291,13 +291,13 @@ final class RuntimeFactory
             return null;
         }
 
-        $store = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
-        $cartMutator = new CartMutator($store, Uuid::generate(...));
+        $cartStore = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
+        $cartMutator = new CartMutator($cartStore, Uuid::generate(...));
 
         return new Cart(
             kirby: $this->kirby,
             completedCheckoutCartClearer: $this->createCompletedCheckoutCartClearer(
-                $store,
+                $cartStore,
                 $cartMutator,
                 new BrowserAttemptStore($this->kirby->session()),
             ),
@@ -309,9 +309,9 @@ final class RuntimeFactory
     /** Browser-return cleanup uses the same guarded mutation without depending on current cart enablement. */
     public function cartMutator(): CartMutator
     {
-        $store = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
+        $cartStore = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
 
-        return new CartMutator($store, Uuid::generate(...));
+        return new CartMutator($cartStore, Uuid::generate(...));
     }
 
     private function createCompletedCheckoutCartClearer(
@@ -330,18 +330,19 @@ final class RuntimeFactory
 
     public function product(string $reference): Product
     {
-        $resolver = $this->productResolver();
+        $productResolver = $this->productResolver();
 
-        return $resolver->resolve(ProductData::reference($reference), $this->productContext());
+        return $productResolver->resolve(ProductData::reference($reference), $this->productContext());
     }
 
     public function productOptionsFromField(Page $page, Field $field): ProductOptions
     {
-        $context = $this->productContext();
+        $productResolutionContext = $this->productContext();
         $productConfiguration = $this->configurationResolver->products($this->kirby->options());
-        $productOptions = (new ProductOptionsFactory($productConfiguration, $context))->fromField($page->content('default'), $field);
+        $productOptionsFactory = new ProductOptionsFactory($productConfiguration, $productResolutionContext);
+        $productOptions = $productOptionsFactory->fromField($page->content('default'), $field);
 
-        if ($context->priceSource() === PriceSource::Stripe) {
+        if ($productResolutionContext->priceSource() === PriceSource::Stripe) {
             return $productOptions->withStripePriceResolver($this->displayPriceResolver());
         }
 
@@ -383,30 +384,30 @@ final class RuntimeFactory
 
     public function stripePriceCatalogue(): PriceCatalogue
     {
-        $provider = $this->configuredStripePriceProvider();
+        $priceProvider = $this->configuredStripePriceProvider();
         $stripe = $this->stripeServerConfiguration();
 
         // Partition by credentials and currency so key rotation cannot reuse another account's or mode's last-good catalogue.
         return new PriceCatalogue(
             cache: $this->kirby->cache('programmatordev.stripe-checkout.prices'),
-            provider: $provider,
-            resolver: $provider === null ? null : new PriceResolver($provider),
+            priceProvider: $priceProvider,
+            priceResolver: $priceProvider === null ? null : new PriceResolver($priceProvider),
             cacheKey: $stripe->hasSecretKey() ? $stripe->secretKeyFingerprint('prices') : 'unconfigured',
         );
     }
 
     public function stripePriceResolver(): PriceResolver
     {
-        $provider = $this->configuredStripePriceProvider();
+        $priceProvider = $this->configuredStripePriceProvider();
 
-        if ($provider === null) {
+        if ($priceProvider === null) {
             throw new ConfigurationException(
                 ConfigurationErrorCode::CREDENTIAL_MISSING,
                 'stripe.secretKey',
             );
         }
 
-        return new PriceResolver($provider);
+        return new PriceResolver($priceProvider);
     }
 
     public function taxCodeCatalogue(): TaxCodeCatalogue
@@ -453,10 +454,10 @@ final class RuntimeFactory
 
         return new CheckoutResolver(
             settings: $this->settings(),
-            productContextFactory: $this->productContext(...),
+            productResolutionContextFactory: $this->productContext(...),
             productResolver: $this->productResolver(),
             stripePriceResolverFactory: $this->stripePriceResolver(...),
-            shippingQuotes: new ShippingQuotePipeline($this->kirby, $this->shippingResolver($shippingResolver)),
+            shippingQuotePipeline: new ShippingQuotePipeline($this->kirby, $this->shippingResolver($shippingResolver)),
             shippingCountryOptions: new ShippingCountryOptions($this->kirby),
             customShippingResolver: $shippingResolver !== null,
         );
@@ -584,14 +585,14 @@ final class RuntimeFactory
         $productConfiguration = $this->configurationResolver->products($this->kirby->options());
         $configured = $productConfiguration->resolver();
 
-        $resolver = match (true) {
+        $productResolver = match (true) {
             $configured instanceof ProductResolverInterface => $configured,
             $configured instanceof Closure => new ClosureProductResolver($configured),
             default => new KirbyPageProductResolver($productConfiguration),
         };
 
         return new GuardedProductResolver(
-            resolver: $resolver,
+            productResolver: $productResolver,
             stripePriceResolver: $this->displayPriceResolver(),
         );
     }
@@ -623,10 +624,10 @@ final class RuntimeFactory
     private function displayPriceResolver(): Closure
     {
         // Several variants can inherit the same Stripe Price. Share display lookups only within this catalogue read.
-        $prices = [];
+        $stripePrices = [];
 
-        return function (StripePriceReference $reference) use (&$prices): StripePrice {
-            return $prices[$reference->priceId()] ??= $this->productStripePrice($reference);
+        return function (StripePriceReference $stripePriceReference) use (&$stripePrices): StripePrice {
+            return $stripePrices[$stripePriceReference->priceId()] ??= $this->productStripePrice($stripePriceReference);
         };
     }
 

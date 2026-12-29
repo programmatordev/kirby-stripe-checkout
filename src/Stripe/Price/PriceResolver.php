@@ -20,7 +20,7 @@ use Throwable;
 final class PriceResolver
 {
     public function __construct(
-        private readonly PriceProviderInterface $provider,
+        private readonly PriceProviderInterface $priceProvider,
         private readonly StripeCurrencyRegistry $currencies = new StripeCurrencyRegistry(),
     ) {}
 
@@ -31,7 +31,7 @@ final class PriceResolver
             : (new StripePriceReference($reference))->priceId();
 
         try {
-            return $this->resolveRecord($this->provider->retrieve($priceId), $currency, $priceId);
+            return $this->resolveRecord($this->priceProvider->retrieve($priceId), $currency, $priceId);
         } catch (InvalidProductException $error) {
             throw $error;
         } catch (Throwable $error) {
@@ -40,32 +40,32 @@ final class PriceResolver
     }
 
     public function resolveRecord(
-        PriceRecord $record,
+        PriceRecord $priceRecord,
         string $currency,
         ?string $expectedPriceId = null,
     ): StripePrice {
         $currency = strtoupper($currency);
 
         // Catalogue entries have no single requested ID; direct retrieval must match the requested reference.
-        if ($expectedPriceId !== null && $record->priceId !== $expectedPriceId) {
+        if ($expectedPriceId !== null && $priceRecord->priceId !== $expectedPriceId) {
             throw new InvalidProductException(ProductErrorCode::STRIPE_PRICE_INELIGIBLE);
         }
 
         // New purchases require active catalogue records; historical order reads use their frozen snapshots instead.
-        if ($record->active === false) {
+        if ($priceRecord->active === false) {
             throw new InvalidProductException(ProductErrorCode::STRIPE_PRICE_INELIGIBLE);
         }
 
-        $this->assertSupportedPricing($record);
+        $this->assertSupportedPricing($priceRecord);
 
-        $productName = $record->productName;
-        $productId = $record->productId;
+        $productName = $priceRecord->productName;
+        $productId = $priceRecord->productId;
 
         if (is_string($productId) === false) {
             throw new InvalidProductException(ProductErrorCode::STRIPE_PRODUCT_INELIGIBLE);
         }
 
-        if ($record->productActive === false) {
+        if ($priceRecord->productActive === false) {
             throw new InvalidProductException(ProductErrorCode::STRIPE_PRODUCT_INELIGIBLE);
         }
 
@@ -73,7 +73,7 @@ final class PriceResolver
             throw new InvalidProductException(ProductErrorCode::STRIPE_PRODUCT_INELIGIBLE);
         }
 
-        $providerCurrency = strtoupper($record->currency);
+        $providerCurrency = strtoupper($priceRecord->currency);
 
         if ($providerCurrency !== $currency) {
             throw new InvalidProductException(ProductErrorCode::CURRENCY_MISMATCH);
@@ -83,7 +83,7 @@ final class PriceResolver
             throw new InvalidProductException(ProductErrorCode::CURRENCY_MISMATCH);
         }
 
-        $minorAmount = $this->minorAmount($record);
+        $minorAmount = $this->minorAmount($priceRecord);
 
         try {
             $unitPrice = $this->currencies->fromProviderAmount($minorAmount, $providerCurrency);
@@ -91,48 +91,48 @@ final class PriceResolver
             throw new InvalidProductException(ProductErrorCode::PRICE_INVALID, $error);
         }
 
-        $taxBehavior = $record->taxBehavior ?? Price::TAX_BEHAVIOR_UNSPECIFIED;
+        $taxBehavior = $priceRecord->taxBehavior ?? Price::TAX_BEHAVIOR_UNSPECIFIED;
 
         // The domain value owns name, image and optional-text validity; the resolver checks provider presence, correlation and eligibility.
         return new StripePrice(
-            priceId: $record->priceId,
+            priceId: $priceRecord->priceId,
             productId: $productId,
             name: $productName,
             unitPrice: $unitPrice,
             taxBehavior: $taxBehavior,
-            description: $record->productDescription,
-            images: $record->productImages,
-            nickname: $record->nickname,
-            taxCode: $record->productTaxCode,
+            description: $priceRecord->productDescription,
+            images: $priceRecord->productImages,
+            nickname: $priceRecord->nickname,
+            taxCode: $priceRecord->productTaxCode,
         );
     }
 
-    private function assertSupportedPricing(PriceRecord $record): void
+    private function assertSupportedPricing(PriceRecord $priceRecord): void
     {
-        if ($record->type !== Price::TYPE_ONE_TIME) {
+        if ($priceRecord->type !== Price::TYPE_ONE_TIME) {
             throw new InvalidProductException(ProductErrorCode::STRIPE_PRICE_INELIGIBLE);
         }
 
-        if ($record->billingScheme !== Price::BILLING_SCHEME_PER_UNIT) {
+        if ($priceRecord->billingScheme !== Price::BILLING_SCHEME_PER_UNIT) {
             throw new InvalidProductException(ProductErrorCode::STRIPE_PRICE_INELIGIBLE);
         }
 
         // The enum values alone do not rule out additional pricing features in untrusted provider data.
         if (
-            $record->hasCustomUnitAmount
-            || $record->hasRecurring
-            || $record->hasTiers
-            || $record->tiersMode !== null
-            || $record->hasQuantityTransform
+            $priceRecord->hasCustomUnitAmount
+            || $priceRecord->hasRecurring
+            || $priceRecord->hasTiers
+            || $priceRecord->tiersMode !== null
+            || $priceRecord->hasQuantityTransform
         ) {
             throw new InvalidProductException(ProductErrorCode::STRIPE_PRICE_INELIGIBLE);
         }
     }
 
-    private function minorAmount(PriceRecord $record): int
+    private function minorAmount(PriceRecord $priceRecord): int
     {
         try {
-            $unitAmountDecimal = $record->unitAmountDecimal;
+            $unitAmountDecimal = $priceRecord->unitAmountDecimal;
 
             // The snapshot requires integer provider units even when the record supplies a decimal string.
             if ($unitAmountDecimal !== null) {
@@ -142,18 +142,18 @@ final class PriceResolver
 
                 $minorAmount = BigDecimal::of($unitAmountDecimal)->toBigInteger()->toInt();
 
-                if ($record->unitAmount !== null && $record->unitAmount !== $minorAmount) {
+                if ($priceRecord->unitAmount !== null && $priceRecord->unitAmount !== $minorAmount) {
                     throw new InvalidProductException(ProductErrorCode::STRIPE_PRICE_INELIGIBLE);
                 }
 
                 return $minorAmount;
             }
 
-            if ($record->unitAmount === null || $record->unitAmount < 0) {
+            if ($priceRecord->unitAmount === null || $priceRecord->unitAmount < 0) {
                 throw new InvalidProductException(ProductErrorCode::STRIPE_PRICE_INELIGIBLE);
             }
 
-            return $record->unitAmount;
+            return $priceRecord->unitAmount;
         } catch (InvalidProductException $error) {
             throw $error;
         } catch (Throwable $error) {

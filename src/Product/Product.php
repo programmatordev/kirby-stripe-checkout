@@ -17,7 +17,7 @@ use Throwable;
 
 /**
  * Contains trusted product facts and optional request-scoped Kirby image access.
- * Native File objects are presentation handles, never persisted commerce data.
+ * Native Files are used for display. Only their eligible URLs are saved with the Order.
  */
 final class Product
 {

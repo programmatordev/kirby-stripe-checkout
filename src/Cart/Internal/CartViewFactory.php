@@ -59,8 +59,8 @@ final class CartViewFactory
         $shippingQuote = null;
         $shippingCountryOptions = [];
         $errors = [];
-        $items = [];
-        $checkoutItems = [];
+        $cartItems = [];
+        $checkoutLineItems = [];
 
         try {
             $checkoutResolver ??= $this->createCheckoutResolver();
@@ -80,27 +80,27 @@ final class CartViewFactory
             );
         }
 
-        foreach ($cartSnapshot->entries() as $entry) {
+        foreach ($cartSnapshot->entries() as $cartEntry) {
             $itemErrors = [];
 
             try {
-                $purchaseItem = $checkoutResolver->resolveCartPurchase($entry->request());
-                $lineItem = $checkoutResolver->checkoutLineItem($purchaseItem);
-                $checkoutItems[] = $lineItem;
+                $purchaseItem = $checkoutResolver->resolveCartPurchaseItem($cartEntry->request());
+                $checkoutLineItem = $checkoutResolver->checkoutLineItem($purchaseItem);
+                $checkoutLineItems[] = $checkoutLineItem;
             } catch (Throwable $error) {
                 $purchaseItem = null;
-                $lineItem = null;
-                $cartError = $this->error($error, $entry->id());
+                $checkoutLineItem = null;
+                $cartError = $this->error($error, $cartEntry->id());
                 $itemErrors[] = $cartError;
                 $errors[] = $cartError;
             }
 
-            $items[] = new CartItem(
-                id: $entry->id(),
-                request: $entry->request(),
+            $cartItems[] = new CartItem(
+                id: $cartEntry->id(),
+                request: $cartEntry->request(),
                 product: $purchaseItem?->product,
-                variant: $purchaseItem?->variant,
-                lineItem: $lineItem,
+                variant: $purchaseItem?->productVariant,
+                lineItem: $checkoutLineItem,
                 errors: $itemErrors,
             );
         }
@@ -110,7 +110,7 @@ final class CartViewFactory
         if ($cartSnapshot->entries() !== [] && $errors === []) {
             try {
                 $checkoutContext = $checkoutResolver->checkoutContext(
-                    $checkoutItems,
+                    $checkoutLineItems,
                     CheckoutSource::Cart,
                 );
                 $subtotal = $checkoutContext->subtotal();
@@ -151,7 +151,7 @@ final class CartViewFactory
             userId: $userId,
             languageCode: $languageCode,
             available: true,
-            items: $items,
+            items: $cartItems,
             currency: $currency,
             subtotal: $resolvedSubtotal,
             shippingQuote: $shippingQuote,

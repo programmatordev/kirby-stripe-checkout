@@ -25,7 +25,7 @@ final class GuardedProductResolver implements ProductResolverInterface
 {
     /** @param Closure(StripePriceReference): StripePrice $stripePriceResolver */
     public function __construct(
-        private readonly ProductResolverInterface $resolver,
+        private readonly ProductResolverInterface $productResolver,
         private readonly Closure $stripePriceResolver,
     ) {}
 
@@ -34,7 +34,7 @@ final class GuardedProductResolver implements ProductResolverInterface
         ProductResolutionContext $context,
     ): Product {
         try {
-            $product = $this->resolver->resolve($reference, $context);
+            $product = $this->productResolver->resolve($reference, $context);
         } catch (ProductException $error) {
             throw $error;
         } catch (Throwable $error) {

@@ -18,40 +18,40 @@ final class CartResponseMapper
     {
         $items = [];
 
-        foreach ($cart->items() as $item) {
-            $product = $item->product();
+        foreach ($cart->items() as $cartItem) {
+            $product = $cartItem->product();
             $options = [];
 
-            foreach ($item->options() as $option) {
+            foreach ($cartItem->options() as $selectedOption) {
                 $options[] = [
-                    'optionId' => $option->optionId(),
-                    'optionName' => $option->optionName(),
-                    'valueId' => $option->valueId(),
-                    'valueName' => $option->valueName(),
+                    'optionId' => $selectedOption->optionId(),
+                    'optionName' => $selectedOption->optionName(),
+                    'valueId' => $selectedOption->valueId(),
+                    'valueName' => $selectedOption->valueName(),
                 ];
             }
 
             $request = [
-                'reference' => $item->request()->reference(),
-                'quantity' => $item->quantity(),
+                'reference' => $cartItem->request()->reference(),
+                'quantity' => $cartItem->quantity(),
                 // Empty option maps remain JSON objects, not arrays.
-                'options' => (object) $item->request()->selectedOptions(),
+                'options' => (object) $cartItem->request()->selectedOptions(),
             ];
             $items[] = [
-                'id' => $item->id(),
+                'id' => $cartItem->id(),
                 'request' => $request,
                 'product' => $product === null ? null : [
                     'name' => $product->name(),
                     'description' => $product->description(),
-                    'images' => $item->imageUrls(),
-                    'sku' => $item->sku(),
-                    'requiresShipping' => $item->requiresShipping(),
+                    'images' => $cartItem->imageUrls(),
+                    'sku' => $cartItem->sku(),
+                    'requiresShipping' => $cartItem->requiresShipping(),
                     'options' => $options,
                 ],
-                'price' => self::money($item->price()),
-                'subtotal' => self::money($item->subtotal()),
-                'hasErrors' => $item->hasErrors(),
-                'errors' => array_map(self::error(...), $item->errors()),
+                'price' => self::money($cartItem->price()),
+                'subtotal' => self::money($cartItem->subtotal()),
+                'hasErrors' => $cartItem->hasErrors(),
+                'errors' => array_map(self::error(...), $cartItem->errors()),
             ];
         }
 
@@ -101,23 +101,23 @@ final class CartResponseMapper
      *     reasonCode: ?string
      * }|null
      */
-    private static function shippingQuote(?ShippingQuote $quote): ?array
+    private static function shippingQuote(?ShippingQuote $shippingQuote): ?array
     {
-        if ($quote === null) {
+        if ($shippingQuote === null) {
             return null;
         }
 
         return [
-            'status' => $quote->status()->value,
-            'options' => array_map(static fn(ShippingOption $option): array => [
-                'key' => $option->key(),
-                'label' => $option->label(),
-                'amount' => self::money($option->amount()),
-                'deliveryEstimate' => $option->deliveryEstimate()?->toArray(),
-                'taxBehavior' => $option->taxBehavior()->value,
-                'taxCode' => $option->taxCode(),
-            ], $quote->options()),
-            'reasonCode' => $quote->reasonCode(),
+            'status' => $shippingQuote->status()->value,
+            'options' => array_map(static fn(ShippingOption $shippingOption): array => [
+                'key' => $shippingOption->key(),
+                'label' => $shippingOption->label(),
+                'amount' => self::money($shippingOption->amount()),
+                'deliveryEstimate' => $shippingOption->deliveryEstimate()?->toArray(),
+                'taxBehavior' => $shippingOption->taxBehavior()->value,
+                'taxCode' => $shippingOption->taxCode(),
+            ], $shippingQuote->options()),
+            'reasonCode' => $shippingQuote->reasonCode(),
         ];
     }
 }

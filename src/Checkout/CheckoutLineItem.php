@@ -65,7 +65,7 @@ final readonly class CheckoutLineItem
         ?StripePrice $stripePrice = null,
     ) {
         $product = $purchaseItem->product;
-        $this->productRequest = $purchaseItem->request;
+        $this->productRequest = $purchaseItem->productRequest;
         $purchasePrice = $purchaseItem->price;
 
         if (
@@ -91,8 +91,8 @@ final readonly class CheckoutLineItem
         }
 
         $this->productReference = $this->productRequest->reference();
-        $this->variantId = $purchaseItem->variant?->id();
-        $this->sku = ($purchaseItem->variant ?? $product)->sku();
+        $this->variantId = $purchaseItem->productVariant?->id();
+        $this->sku = ($purchaseItem->productVariant ?? $product)->sku();
         // Local descriptions remain local even when Stripe owns the amount.
         $this->name = $product->name();
         $this->description = $product->description();

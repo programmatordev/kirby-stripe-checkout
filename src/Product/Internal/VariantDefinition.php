@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Product\Internal;
 
 /**
- * Stores one generated variant before product-level commerce fallbacks resolve.
+ * Stores one generated variant before it inherits values from the product.
  *
  * @internal
  */

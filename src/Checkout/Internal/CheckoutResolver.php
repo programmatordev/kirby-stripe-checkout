@@ -32,7 +32,7 @@ use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
 /** @internal Resolves one operation's product, price and shipping facts without persistence. */
 final class CheckoutResolver
 {
-    private ?ProductResolutionContext $context = null;
+    private ?ProductResolutionContext $productResolutionContext = null;
 
     private ?PurchaseItem $acceptedPurchaseItem = null;
 
@@ -44,15 +44,15 @@ final class CheckoutResolver
      * shipping-only work needs no product context, and Kirby-priced lines need no Stripe Price resolver.
      * The product context is captured once per resolver operation, not per line.
      *
-     * @param Closure(): ProductResolutionContext $productContextFactory
+     * @param Closure(): ProductResolutionContext $productResolutionContextFactory
      * @param Closure(): PriceResolver $stripePriceResolverFactory
      */
     public function __construct(
         private readonly Settings $settings,
-        private readonly Closure $productContextFactory,
+        private readonly Closure $productResolutionContextFactory,
         private readonly GuardedProductResolver $productResolver,
         private readonly Closure $stripePriceResolverFactory,
-        private readonly ShippingQuotePipeline $shippingQuotes,
+        private readonly ShippingQuotePipeline $shippingQuotePipeline,
         private readonly ShippingCountryOptions $shippingCountryOptions,
         private readonly bool $customShippingResolver,
     ) {}
@@ -84,9 +84,9 @@ final class CheckoutResolver
         $this->stripePrices = [];
 
         // Check every selection before invoking the first purchase hook.
-        foreach ($requests as $request) {
-            $product = $products[$request->reference()] ??= $this->resolveProduct($request->reference());
-            $purchaseItems[] = PurchaseItem::select($product, $request, fromSavedCart: $checkoutSource === CheckoutSource::Cart);
+        foreach ($requests as $productRequest) {
+            $product = $products[$productRequest->reference()] ??= $this->resolveProduct($productRequest->reference());
+            $purchaseItems[] = PurchaseItem::select($product, $productRequest, fromSavedCart: $checkoutSource === CheckoutSource::Cart);
         }
 
         $lineItems = [];
@@ -107,7 +107,7 @@ final class CheckoutResolver
         return new CheckoutLineItem($purchaseItem, $stripePrice);
     }
 
-    public function acceptCartPurchase(PurchaseItem $purchaseItem): void
+    public function acceptCartPurchaseItem(PurchaseItem $purchaseItem): void
     {
         $purchaseItem = $purchaseItem->applyHooks($this->productContext());
 
@@ -120,17 +120,17 @@ final class CheckoutResolver
         $this->acceptedPurchaseItem = $purchaseItem;
     }
 
-    public function resolveCartPurchase(ProductRequest $request): PurchaseItem
+    public function resolveCartPurchaseItem(ProductRequest $productRequest): PurchaseItem
     {
         $acceptedPurchaseItem = $this->acceptedPurchaseItem;
 
-        if ($acceptedPurchaseItem !== null && $acceptedPurchaseItem->matches($request)) {
+        if ($acceptedPurchaseItem !== null && $acceptedPurchaseItem->matches($productRequest)) {
             return $acceptedPurchaseItem;
         }
 
-        $product = $this->resolveProduct($request->reference());
+        $product = $this->resolveProduct($productRequest->reference());
 
-        return PurchaseItem::select($product, $request, fromSavedCart: true)->applyHooks($this->productContext());
+        return PurchaseItem::select($product, $productRequest, fromSavedCart: true)->applyHooks($this->productContext());
     }
 
     /**
@@ -140,8 +140,8 @@ final class CheckoutResolver
      */
     public function checkoutContext(array $lineItems, CheckoutSource $checkoutSource): CheckoutContext
     {
-        $productContext = $this->productContext();
-        $user = $productContext->user();
+        $productResolutionContext = $this->productContext();
+        $user = $productResolutionContext->user();
         $userUuid = $user?->uuid()?->toString();
 
         // Cart previews can request a shipping quote before Checkout checks its configuration.
@@ -149,19 +149,19 @@ final class CheckoutResolver
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'content.uuid');
         }
 
-        $context = new CheckoutContext(
+        $checkoutContext = new CheckoutContext(
             items: $lineItems,
-            languageCode: $productContext->languageCode(),
-            locale: $productContext->locale(),
+            languageCode: $productResolutionContext->languageCode(),
+            locale: $productResolutionContext->locale(),
             userUuid: $userUuid,
             checkoutSource: $checkoutSource,
             uiMode: $this->settings->uiMode(),
         );
 
         // Individually valid lines can still exceed provider-unit integer bounds when their subtotals are combined.
-        (new StripeCurrencyRegistry())->fromMoney($context->subtotal());
+        (new StripeCurrencyRegistry())->fromMoney($checkoutContext->subtotal());
 
-        return $context;
+        return $checkoutContext;
     }
 
     public function directShippingContext(?string $shippingCountry = null): ShippingContext
@@ -192,12 +192,12 @@ final class CheckoutResolver
     }
 
     public function resolveShippingQuote(
-        CheckoutContext $checkout,
-        ShippingContext $shipping,
+        CheckoutContext $checkoutContext,
+        ShippingContext $shippingContext,
     ): ?ShippingQuote {
-        return $this->shippingQuotes->resolve(
-            $checkout,
-            $shipping,
+        return $this->shippingQuotePipeline->resolve(
+            $checkoutContext,
+            $shippingContext,
         );
     }
 
@@ -212,14 +212,14 @@ final class CheckoutResolver
 
     private function productContext(): ProductResolutionContext
     {
-        return $this->context ??= ($this->productContextFactory)();
+        return $this->productResolutionContext ??= ($this->productResolutionContextFactory)();
     }
 
-    private function resolveStripePrice(StripePriceReference $reference): StripePrice
+    private function resolveStripePrice(StripePriceReference $stripePriceReference): StripePrice
     {
         // The resolver keeps one currency and Stripe configuration for the operation, so the Price ID is sufficient as the key.
-        $priceId = $reference->priceId();
+        $priceId = $stripePriceReference->priceId();
 
-        return $this->stripePrices[$priceId] ??= ($this->stripePriceResolverFactory)()->resolve($reference, $this->currency());
+        return $this->stripePrices[$priceId] ??= ($this->stripePriceResolverFactory)()->resolve($stripePriceReference, $this->currency());
     }
 }

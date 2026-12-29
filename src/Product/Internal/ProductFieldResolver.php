@@ -15,21 +15,21 @@ use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use ProgrammatorDev\StripeCheckout\Tax\TaxErrorCode;
 
 /**
- * Keeps commerce fallbacks identical for product resolution and storefront projections.
+ * Resolves price, shipping requirements and tax classification for both products and variants.
  *
  * @internal
  */
-final class ProductCommerceResolver
+final class ProductFieldResolver
 {
     public function price(
-        Content $content,
-        ProductFields $fields,
-        ProductResolutionContext $context,
-        ?VariantDefinition $variant = null,
+        Content $technicalContent,
+        ProductFields $productFields,
+        ProductResolutionContext $productResolutionContext,
+        ?VariantDefinition $variantDefinition = null,
     ): KirbyPriceInput|StripePriceReference|null {
-        if ($context->priceSource() === PriceSource::Stripe) {
-            $priceId = $variant?->stripePriceId();
-            $priceId ??= $this->optionalString($content->get($fields->stripePrice())->value());
+        if ($productResolutionContext->priceSource() === PriceSource::Stripe) {
+            $priceId = $variantDefinition?->stripePriceId();
+            $priceId ??= $this->optionalString($technicalContent->get($productFields->stripePrice())->value());
 
             if ($priceId === null) {
                 return null;
@@ -38,9 +38,9 @@ final class ProductCommerceResolver
             return new StripePriceReference($priceId);
         }
 
-        $amount = $variant?->price();
-        $amount ??= $this->optionalString($content->get($fields->price())->value());
-        $currency = $context->settings()->currency();
+        $amount = $variantDefinition?->price();
+        $amount ??= $this->optionalString($technicalContent->get($productFields->price())->value());
+        $currency = $productResolutionContext->settings()->currency();
 
         if ($amount === null || $currency === null) {
             return null;
@@ -50,28 +50,28 @@ final class ProductCommerceResolver
     }
 
     public function requiresShipping(
-        Content $content,
-        ProductFields $fields,
-        ProductResolutionContext $context,
-        ?VariantDefinition $variant = null,
+        Content $technicalContent,
+        ProductFields $productFields,
+        ProductResolutionContext $productResolutionContext,
+        ?VariantDefinition $variantDefinition = null,
     ): ?bool {
-        $shipping = $variant?->shippingOverride();
-        $shipping ??= $this->shippingValue($content->get($fields->requiresShipping())->value());
+        $requiresShipping = $variantDefinition?->shippingOverride();
+        $requiresShipping ??= $this->shippingValue($technicalContent->get($productFields->requiresShipping())->value());
 
-        return $shipping ?? $context->settings()->defaultRequiresShipping();
+        return $requiresShipping ?? $productResolutionContext->settings()->defaultRequiresShipping();
     }
 
     public function taxCode(
-        Content $content,
-        ProductFields $fields,
-        ProductResolutionContext $context,
-        ?VariantDefinition $variant = null,
+        Content $technicalContent,
+        ProductFields $productFields,
+        ProductResolutionContext $productResolutionContext,
+        ?VariantDefinition $variantDefinition = null,
     ): ?TaxCode {
-        if ($context->settings()->usesLocalTaxCodes() === false) {
+        if ($productResolutionContext->settings()->usesLocalTaxCodes() === false) {
             return null;
         }
 
-        $value = $variant?->taxCodeId() ?? $content->get($fields->taxCode())->value();
+        $value = $variantDefinition?->taxCodeId() ?? $technicalContent->get($productFields->taxCode())->value();
 
         // Omission delegates to Stripe's account preset; never invent a code.
         // https://docs.stripe.com/tax/products-prices-tax-codes-tax-behavior
