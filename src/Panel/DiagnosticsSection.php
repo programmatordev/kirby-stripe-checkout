@@ -89,7 +89,7 @@ final class DiagnosticsSection
         $report = (new LocalDiagnostics($kirby))->report();
         $runtime = new RuntimeFactory($kirby);
         $remoteReport = $runtime->diagnosticReportStore()->read();
-        $isStripeServerConfigured = $runtime->configurationReport()->configuration()?->stripe()->hasSecretKey() ?? false;
+        $isStripeServerConfigured = $runtime->hasStripeServerKey();
         $attentionItems = [];
         $groups = [
             'operations' => [],
@@ -204,7 +204,7 @@ final class DiagnosticsSection
             id: $idPrefix . $check->code(),
             label: in_array($check->code(), self::DESTINATION_CHECKS, true)
                 ? self::translate('settings.' . $check->code() . '.label')
-                : self::translate('diagnostics.' . $check->code()),
+                : self::translate('diagnostics.' . self::baseCheckCode($check)),
             message: self::template('diagnostics.' . $check->messageKey(), $context),
             status: $check->status(),
             buttons: self::checkButtons($kirby, $check, $isStripeServerConfigured),
@@ -388,16 +388,22 @@ final class DiagnosticsSection
         ];
     }
 
+    // Independent configuration failures have distinct row IDs but share one label and summary category.
+    private static function baseCheckCode(DiagnosticCheck $check): string
+    {
+        return explode('.', $check->code(), 2)[0];
+    }
+
     /**
      * @param list<string> $codes
      * @return list<DiagnosticCheck>
      */
     private static function checks(DiagnosticReport $report, array $codes): array
     {
-        return array_values(array_filter(array_map(
-            static fn(string $code): ?DiagnosticCheck => $report->check($code),
-            $codes,
-        )));
+        return array_values(array_filter(
+            $report->checks(),
+            static fn(DiagnosticCheck $check): bool => in_array(self::baseCheckCode($check), $codes, true),
+        ));
     }
 
     /** @param list<DiagnosticCheck|null> $checks */

@@ -29,6 +29,25 @@ final class StripeConfiguration
         return $this->secretKey;
     }
 
+    /** A mode mismatch blocks Checkout, but remote Diagnostics and catalogue reads can still use the server key. */
+    public function requireMatchingKeyModes(): void
+    {
+        $secretKeyMode = $this->secretKeyMode();
+        $publishableKeyMode = $this->publishableKeyMode();
+
+        // Only known modes can conflict. Embedded Checkout separately requires a recognized publishable key.
+        if (
+            $secretKeyMode !== CredentialMode::Unknown
+            && $publishableKeyMode !== CredentialMode::Unknown
+            && $secretKeyMode !== $publishableKeyMode
+        ) {
+            throw new ConfigurationException(
+                ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH,
+                'stripe.publishableKey',
+            );
+        }
+    }
+
     public function requirePublishableKey(): string
     {
         if ($this->publishableKey === null) {

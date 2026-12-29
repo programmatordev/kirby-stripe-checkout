@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Configuration\PageSettings;
 use ProgrammatorDev\StripeCheckout\Configuration\SettingSource;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Shipping\DeliveryEstimateUnit;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingTaxCode;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingZoneScope;
@@ -20,7 +21,7 @@ final class ShippingSettingsTest extends TestCase
 
     public function testDefaultsRemainDormantAndDoNotGuessShippingConfiguration(): void
     {
-        $settings = (new ConfigurationResolver())->resolve([])->configurationOrFail()->settings();
+        $settings = (new ConfigurationResolver())->settings([]);
 
         $this->assertSame([], $settings->shippingZones());
         $this->assertSame(TaxBehavior::StripeDefault, $settings->shippingTaxBehavior());
@@ -30,7 +31,7 @@ final class ShippingSettingsTest extends TestCase
 
     public function testResolvesLocalizedFixedOptionsWithinTheirZone(): void
     {
-        $settings = (new ConfigurationResolver(languageCode: 'pt'))->resolve([
+        $settings = (new ConfigurationResolver(languageCode: 'pt'))->settings([
             self::PREFIX . '.currency' => 'EUR',
             self::PREFIX . '.shippingTaxBehavior' => 'inclusive',
             self::PREFIX . '.shippingTaxCode' => 'shipping',
@@ -49,7 +50,7 @@ final class ShippingSettingsTest extends TestCase
                     ],
                 ]],
             ]],
-        ])->configurationOrFail()->settings();
+        ]);
         $zone = $settings->shippingZones()[0];
         $option = $zone->options()[0];
 
@@ -80,9 +81,9 @@ final class ShippingSettingsTest extends TestCase
             currency: 'EUR',
             shippingZones: [self::zone('Page zone', [self::option('page', 'Page delivery')])],
         );
-        $settings = (new ConfigurationResolver())->resolve([
+        $settings = (new ConfigurationResolver())->settings([
             self::PREFIX . '.shippingZones' => [self::zone('PHP zone', [self::option('php', 'PHP delivery')])],
-        ], $page)->configurationOrFail()->settings();
+        ], $page);
 
         $this->assertSame('PHP zone', $settings->shippingZones()[0]->name());
         $this->assertSame('php', $settings->shippingZones()[0]->options()[0]->key());
@@ -96,11 +97,11 @@ final class ShippingSettingsTest extends TestCase
     public function testPhpZonesCanUseThePageCurrencyWithoutLockingIt(): void
     {
         $page = new PageSettings(currency: 'EUR');
-        $settings = (new ConfigurationResolver())->resolve([
+        $settings = (new ConfigurationResolver())->settings([
             self::PREFIX . '.shippingZones' => [self::zone('Worldwide', [
                 self::option('standard', 'Standard delivery'),
             ])],
-        ], $page)->configurationOrFail()->settings();
+        ], $page);
 
         $option = $settings->shippingZones()[0]->options()[0];
         $this->assertSame('EUR', $option->amount()->getCurrency()->getCurrencyCode());
@@ -108,18 +109,36 @@ final class ShippingSettingsTest extends TestCase
         $this->assertFalse($settings->setting('currency')?->isLocked());
     }
 
+    public function testDottedKeysInsideAZoneCannotOverrideShippingAmounts(): void
+    {
+        $zone = self::zone('Worldwide', [self::option('standard', 'Standard delivery')]);
+        $zone['options.0.amount'] = '0.00';
+
+        try {
+            (new ConfigurationResolver())->settings([
+                self::PREFIX . '.currency' => 'EUR',
+                self::PREFIX . '.shippingZones' => [$zone],
+            ]);
+            $this->fail('Expected invalid shipping settings to be rejected.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame('configuration.option_unknown', $error->errorCode());
+            $this->assertSame('settings.shippingZones.0.options.0.amount', $error->path());
+        }
+    }
+
     /** @param array<string, mixed> $settings */
     #[DataProvider('invalidConfiguration')]
     public function testRejectsInvalidConfiguration(array $settings, string $path): void
     {
-        $report = (new ConfigurationResolver())->resolve([
-            'programmatordev.stripe-checkout' => ['settings' => $settings],
-        ]);
-        $error = $report->error();
-
-        $this->assertNotNull($error);
-        $this->assertSame('configuration.value_invalid', $error->errorCode());
-        $this->assertSame($path, $error->path());
+        try {
+            (new ConfigurationResolver())->settings([
+                'programmatordev.stripe-checkout' => ['settings' => $settings],
+            ]);
+            $this->fail('Expected invalid shipping settings to be rejected.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame('configuration.value_invalid', $error->errorCode());
+            $this->assertSame($path, $error->path());
+        }
     }
 
     /** @return iterable<string, array{array<string, mixed>, string}> */

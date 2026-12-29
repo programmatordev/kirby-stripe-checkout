@@ -177,13 +177,12 @@ final class StripeCheckoutArea
             && PluginPermissions::allows($kirby, 'settings.update');
         $props['permissions'] = $permissions;
         $view['props'] = $props;
-        $report = (new RuntimeFactory($kirby))->configurationReport();
 
-        if ($report->isValid() === false) {
+        try {
+            $settings = (new RuntimeFactory($kirby))->settings();
+        } catch (ConfigurationException) {
             return $view;
         }
-
-        $settings = $report->configurationOrFail()->settings();
 
         /** @var array<string, \stdClass> $versions */
         $versions = $props['versions'];
@@ -371,7 +370,7 @@ final class StripeCheckoutArea
     {
         PluginPermissions::require($kirby, 'diagnostics.read');
 
-        if (self::isStripeServerConfigurationReady($kirby) === false) {
+        if ((new RuntimeFactory($kirby))->hasStripeServerKey() === false) {
             throw new KirbyException(
                 message: self::translate('diagnostics.actions.runRemoteUnavailable'),
                 httpCode: self::HTTP_CONFLICT,
@@ -415,7 +414,7 @@ final class StripeCheckoutArea
         PluginPermissions::require($kirby, 'diagnostics.read');
         PluginPermissions::require($kirby, 'housekeeping.run');
 
-        if (self::isStripeServerConfigurationReady($kirby) === false) {
+        if ((new RuntimeFactory($kirby))->hasStripeServerKey() === false) {
             throw new KirbyException(
                 message: self::translate('housekeeping.actions.runUnavailable'),
                 httpCode: self::HTTP_CONFLICT,
@@ -681,14 +680,6 @@ final class StripeCheckoutArea
         } catch (OrderDataException|OrderQueryException) {
             return false;
         }
-    }
-
-    private static function isStripeServerConfigurationReady(App $kirby): bool
-    {
-        $report = (new RuntimeFactory($kirby))->configurationReport();
-
-        return $report->isValid()
-            && $report->configurationOrFail()->stripe()->hasSecretKey();
     }
 
     private static function isOrderManuallyDeletable(App $kirby, string $orderId): bool

@@ -17,6 +17,7 @@ use ProgrammatorDev\StripeCheckout\Cart\CartRenderContext;
 use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartResponseMapper;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
@@ -717,9 +718,25 @@ final class CartRoutesTest extends KirbyTestCase
         $resolver = new ConfigurationResolver();
         $renderer = static fn(): string => '';
         $this->assertSame($renderer, $resolver->cartRenderer(['programmatordev.stripe-checkout.cart.renderer' => $renderer]));
-        $this->assertFalse($resolver->resolve(['programmatordev.stripe-checkout' => ['cart' => ['renderer' => 'snippet']]])->isValid());
+
+        $this->expectException(ConfigurationException::class);
+        $resolver->cartRenderer(['programmatordev.stripe-checkout' => ['cart' => ['renderer' => 'snippet']]]);
+    }
+
+    public function testInvalidRendererRejectsHtmlBeforeWritingButLeavesPhpAndJsonAvailable(): void
+    {
         $this->restart(['cart' => ['renderer' => 'not-callable']]);
-        $this->assertSame(422, $this->send('GET')->code());
+        $cart = $this->cart()->add($this->product()->id());
+        $revision = $cart->revision();
+
+        $html = $this->send('DELETE', '', ['revision' => $revision], ['Accept' => 'text/html']);
+        $this->assertSame(422, $html->code());
+        $this->assertSame($revision, $this->cart()->revision());
+        $this->assertSame(1, $this->cart()->totalQuantity());
+
+        $json = $this->send('DELETE', '', ['revision' => $revision]);
+        $this->assertSame(200, $json->code());
+        $this->assertTrue($this->data($json, 'data.cart.empty'));
     }
 
     public function testMultilingualRoutesResolveCurrentLanguageWithoutChangingRevision(): void
@@ -797,6 +814,17 @@ final class CartRoutesTest extends KirbyTestCase
         $this->assertNull($this->data($response, 'data.cart.items.0.product'));
         $this->assertStringNotContainsString('PRIVATE', $response->body());
         $this->assertSame(200, $this->send('DELETE', body: ['revision' => $cart->revision()])->code());
+    }
+
+    public function testUnknownPriceMappingLeavesTheDefaultFieldInUse(): void
+    {
+        $this->restart(['products.fields.prce' => 'salePrice']);
+        $product = $this->product()->update(['salePrice' => '12.00']);
+
+        $response = $this->send('POST', '/items', ['reference' => $product->id()]);
+
+        $this->assertSame(200, $response->code());
+        $this->assertSame('16.00', $this->data($response, 'data.cart.items.0.price.amount'));
     }
 
     public function testStripeSourceProjectionAndProviderFailureAreSanitized(): void

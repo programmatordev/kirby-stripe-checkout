@@ -171,9 +171,9 @@ final class RetentionPolicyTest extends TestCase
     /** @param array<string, mixed> $settings */
     private function policy(array $settings = []): RetentionPolicy
     {
-        return new RetentionPolicy((new ConfigurationResolver())->resolve([
+        return new RetentionPolicy((new ConfigurationResolver())->settings([
             'programmatordev.stripe-checkout' => ['settings' => $settings],
-        ])->configurationOrFail()->settings());
+        ]));
     }
 
     /** @return array<string, mixed> */

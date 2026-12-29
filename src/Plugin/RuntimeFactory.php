@@ -38,12 +38,9 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestContextFactor
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestCustomizer;
 use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
-use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationReport;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
-use ProgrammatorDev\StripeCheckout\Configuration\ProductConfiguration;
 use ProgrammatorDev\StripeCheckout\Configuration\Settings;
-use ProgrammatorDev\StripeCheckout\Configuration\ShippingConfiguration;
 use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
 use ProgrammatorDev\StripeCheckout\Diagnostics\Internal\DiagnosticReportStore;
 use ProgrammatorDev\StripeCheckout\Diagnostics\RemoteDiagnostics;
@@ -98,7 +95,13 @@ use Stripe\Util\ApiVersion;
  */
 final class RuntimeFactory
 {
-    private ?ConfigurationReport $configurationReport = null;
+    private readonly ConfigurationResolver $configurationResolver;
+
+    private ?Settings $settings = null;
+
+    private ?StripeConfiguration $stripeConfiguration = null;
+
+    private ?Configuration $checkoutConfiguration = null;
 
     private ?CheckoutResolver $checkoutResolver = null;
 
@@ -110,13 +113,21 @@ final class RuntimeFactory
 
     public function __construct(
         private readonly App $kirby,
-    ) {}
+    ) {
+        $this->configurationResolver = new ConfigurationResolver(languageCode: $kirby->languageCode());
+    }
 
     public function settings(): Settings
     {
-        return $this->configurationReport()
-            ->configurationOrFail()
-            ->settings();
+        return $this->settings ??= $this->configurationResolver->settings(
+            $this->kirby->options(),
+            (new StripeCheckoutPageStore($this->kirby))->settings(),
+        );
+    }
+
+    public function stripeConfiguration(): StripeConfiguration
+    {
+        return $this->stripeConfiguration ??= $this->configurationResolver->stripe($this->kirby->options());
     }
 
     /** @return array<string, string> */
@@ -124,7 +135,7 @@ final class RuntimeFactory
     {
         return (new ShippingCountryOptions($this->kirby))->forCheckout(
             shippingZones: $this->settings()->shippingZones(),
-            customShippingResolver: $this->shipping()->resolver() !== null,
+            customShippingResolver: $this->configurationResolver->shippingResolver($this->kirby->options()) !== null,
         );
     }
 
@@ -205,7 +216,7 @@ final class RuntimeFactory
             orderPageStore: $this->orderPageStore(),
             checkoutSessionCreator: $checkoutSessionCreator,
             cartSubmissionFactory: new CartSubmissionFactory(
-                cartEnabled: $configuration->cartEnabled(),
+                cartEnabled: $this->configurationResolver->cartEnabled($this->kirby->options()),
                 session: $session,
                 cartStore: $cartStore,
                 completedCheckoutCartClearer: $completedCheckoutCartClearer,
@@ -221,7 +232,7 @@ final class RuntimeFactory
         );
     }
 
-    private function checkoutConfiguration(): Configuration
+    public function checkoutConfiguration(): Configuration
     {
         // UUIDs can be disabled between rendering and submitting a form.
         // Both requests need stable Order identity and must distinguish signed-in customers from guests.
@@ -229,16 +240,13 @@ final class RuntimeFactory
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'content.uuid');
         }
 
-        return $this->configurationReport()->configurationOrFail();
+        return $this->checkoutConfiguration ??= new Configuration(settings: $this->settings(), stripe: $this->stripeConfiguration());
     }
 
     public function cart(): ?Cart
     {
-        /** @var array<string, mixed> $options */
-        $options = $this->kirby->options();
-
         // Disabled carts must not open a browser session just to return null.
-        if ((new ConfigurationResolver())->cartEnabled($options) === false) {
+        if ($this->configurationResolver->cartEnabled($this->kirby->options()) === false) {
             return null;
         }
 
@@ -298,7 +306,8 @@ final class RuntimeFactory
     public function productOptionsFromField(Page $page, Field $field): ProductOptions
     {
         $context = $this->productContext();
-        $productOptions = (new ProductOptionsFactory($this->products(), $context))->fromField($page->content('default'), $field);
+        $productConfiguration = $this->configurationResolver->products($this->kirby->options());
+        $productOptions = (new ProductOptionsFactory($productConfiguration, $context))->fromField($page->content('default'), $field);
 
         if ($context->priceSource() === PriceSource::Stripe) {
             return $productOptions->withStripePriceResolver($this->displayPriceResolver());
@@ -345,7 +354,7 @@ final class RuntimeFactory
     public function stripePriceCatalogue(): PriceCatalogue
     {
         $provider = $this->configuredStripePriceProvider();
-        $stripe = $this->configurationReport()->configurationOrFail()->stripe();
+        $stripe = $this->stripeConfiguration();
 
         // Partition by credentials and currency so key rotation cannot reuse another account's or mode's last-good catalogue.
         return new PriceCatalogue(
@@ -372,7 +381,7 @@ final class RuntimeFactory
 
     public function taxCodeCatalogue(): TaxCodeCatalogue
     {
-        $stripe = $this->configurationReport()->configurationOrFail()->stripe();
+        $stripe = $this->stripeConfiguration();
 
         return new TaxCodeCatalogue(
             cache: $this->kirby->cache('programmatordev.stripe-checkout.taxCodes'),
@@ -405,6 +414,7 @@ final class RuntimeFactory
     private function createCheckoutResolver(bool $reuseStripePrices): CheckoutResolver
     {
         $taxCodeValidator = $this->taxCodeValidator();
+        $shippingResolver = $this->configurationResolver->shippingResolver($this->kirby->options());
 
         return new CheckoutResolver(
             settings: $this->settings(),
@@ -412,21 +422,18 @@ final class RuntimeFactory
             productResolver: $this->productResolver($taxCodeValidator),
             stripePriceResolverFactory: $this->stripePriceResolver(...),
             taxCodeValidator: $taxCodeValidator,
-            shippingQuotes: new ShippingQuotePipeline($this->kirby, $this->shippingResolver()),
+            shippingQuotes: new ShippingQuotePipeline($this->kirby, $this->shippingResolver($shippingResolver)),
             shippingCountryOptions: new ShippingCountryOptions($this->kirby),
-            customShippingResolver: $this->shipping()->resolver() !== null,
+            customShippingResolver: $shippingResolver !== null,
             reuseStripePrices: $reuseStripePrices,
         );
     }
 
     public function checkoutPreparationFactory(): CheckoutPreparationFactory
     {
-        /** @var array<string, mixed> $options */
-        $options = $this->kirby->options();
-
         return $this->checkoutPreparationFactory ??= new CheckoutPreparationFactory(
             resolver: $this->checkoutResolver(),
-            orderNumbers: new OrderNumberFormatter((new ConfigurationResolver())->orderNumberFormatter($options)),
+            orderNumbers: new OrderNumberFormatter($this->configurationResolver->orderNumberFormatter($this->kirby->options())),
             requestBuilder: new SessionRequestBuilder(
                 kirby: $this->kirby,
                 settings: $this->settings(),
@@ -438,10 +445,8 @@ final class RuntimeFactory
 
     public function checkoutSessionCreator(): CheckoutSessionCreator
     {
-        $configuration = $this->configurationReport()->configurationOrFail();
-
         return $this->checkoutSessionCreator ??= new CheckoutSessionCreator(
-            configuration: $configuration,
+            configuration: $this->checkoutConfiguration(),
             requestContextFactory: new SessionRequestContextFactory($this->kirby),
             orderPageStore: new OrderPageStore($this->kirby),
             browserAttemptStore: $this->browserAttemptStore(),
@@ -451,16 +456,12 @@ final class RuntimeFactory
         );
     }
 
-    /** Historical order reads need server credentials, not a valid current storefront or presentation key. */
+    /** Reconciliation uses the saved Order and can run when current storefront settings are invalid. */
     public function checkoutSessionReconciler(?StripeConfiguration $stripe = null): CheckoutSessionReconciler
     {
         // The signed HTTP edge has already resolved these credentials for verification.
         // Reuse that immutable value within the operation instead of validating configuration twice.
-        if ($stripe === null) {
-            /** @var array<string, mixed> $options */
-            $options = $this->kirby->options();
-            $stripe = (new ConfigurationResolver())->stripe($options);
-        }
+        $stripe ??= $this->stripeConfiguration();
 
         $client = (new StripeApiClientFactory())->create($stripe, App::plugin(PluginMetadata::NAME)?->version());
 
@@ -475,34 +476,15 @@ final class RuntimeFactory
         );
     }
 
-    public function configurationReport(): ConfigurationReport
-    {
-        /** @var array<string, mixed> $options */
-        $options = $this->kirby->options();
-
-        if ($this->configurationReport !== null) {
-            return $this->configurationReport;
-        }
-
-        $resolver = new ConfigurationResolver(
-            languageCode: $this->kirby->languageCode(),
-        );
-
-        try {
-            $pageSettings = (new StripeCheckoutPageStore($this->kirby))->settings();
-        } catch (ConfigurationException $error) {
-            return $this->configurationReport = ConfigurationReport::invalid($error);
-        }
-
-        return $this->configurationReport = $resolver->resolve(
-            $options,
-            $pageSettings,
-        );
-    }
-
     public function housekeepingRunner(): HousekeepingRunner
     {
-        $configuration = $this->configurationReport()->configurationOrFail();
+        $options = $this->kirby->options();
+        $housekeeping = $this->configurationResolver->housekeeping($options);
+        $pageSettings = (new StripeCheckoutPageStore($this->kirby))->settings();
+        // Defaults are valid on a readable Settings Page. A missing Page cannot authorize retention work.
+        $retentionPolicy = $pageSettings === null
+            ? null
+            : new RetentionPolicy($this->configurationResolver->settings($options, $pageSettings));
         $orders = new OrderPageStore($this->kirby);
 
         // Housekeeping establishes Checkout/payment outcomes only;
@@ -510,7 +492,7 @@ final class RuntimeFactory
         $checkoutSessionReconciler = new CheckoutSessionReconciler(
             orders: $orders,
             retriever: new CheckoutSessionRetriever($this->checkoutSessionGateway()),
-            credentialMode: $configuration->stripe()->secretKeyMode(),
+            credentialMode: $this->stripeConfiguration()->secretKeyMode(),
         );
 
         return new HousekeepingRunner(
@@ -518,18 +500,24 @@ final class RuntimeFactory
             orders: $orders,
             orderReferenceSelector: new OrderReferenceSelector($orders),
             stateStore: new HousekeepingStateStore($this->kirby),
-            // Defaults are valid on a readable Settings Page. A missing Page cannot authorize retention work.
-            retentionPolicy: $configuration->hasSettingsPage() ? new RetentionPolicy($configuration->settings()) : null,
+            retentionPolicy: $retentionPolicy,
             checkoutSessionReconciler: $checkoutSessionReconciler,
-            batchSize: $configuration->housekeeping()->batchSize(),
+            batchSize: $housekeeping->batchSize(),
         );
+    }
+
+    public function hasStripeServerKey(): bool
+    {
+        try {
+            return $this->stripeConfiguration()->hasSecretKey();
+        } catch (ConfigurationException) {
+            return false;
+        }
     }
 
     public function remoteDiagnostics(): RemoteDiagnostics
     {
-        $stripe = $this->configurationReport()
-            ->configurationOrFail()
-            ->stripe();
+        $stripe = $this->stripeConfiguration();
 
         return new RemoteDiagnostics(
             gateway: new StripeApiDiagnosticsGateway($this->stripeClient()),
@@ -542,10 +530,9 @@ final class RuntimeFactory
     /** Resolves the cached report's scope without constructing a Stripe client. */
     public function diagnosticReportStore(): DiagnosticReportStore
     {
-        $stripe = $this->configurationReport()->configuration()?->stripe();
         // An SDK upgrade can change the expected webhook API version while the Stripe configuration stays the same.
-        $scope = $stripe?->hasSecretKey() === true
-            ? $stripe->secretKeyFingerprint('diagnostics:' . ApiVersion::CURRENT . ':' . WebhookRoutes::url($this->kirby))
+        $scope = $this->hasStripeServerKey()
+            ? $this->stripeConfiguration()->secretKeyFingerprint('diagnostics:' . ApiVersion::CURRENT . ':' . WebhookRoutes::url($this->kirby))
             : null;
 
         return new DiagnosticReportStore(
@@ -554,28 +541,15 @@ final class RuntimeFactory
         );
     }
 
-    private function products(): ProductConfiguration
-    {
-        return $this->configurationReport()
-            ->configurationOrFail()
-            ->products();
-    }
-
-    private function shipping(): ShippingConfiguration
-    {
-        return $this->configurationReport()
-            ->configurationOrFail()
-            ->shipping();
-    }
-
     private function productResolver(?TaxCodeValidator $taxCodeValidator): GuardedProductResolver
     {
-        $configured = $this->products()->resolver();
+        $productConfiguration = $this->configurationResolver->products($this->kirby->options());
+        $configured = $productConfiguration->resolver();
 
         $resolver = match (true) {
             $configured instanceof ProductResolverInterface => $configured,
             $configured instanceof Closure => new ClosureProductResolver($configured),
-            default => new KirbyPageProductResolver($this->products()),
+            default => new KirbyPageProductResolver($productConfiguration),
         };
 
         return new GuardedProductResolver(
@@ -585,10 +559,8 @@ final class RuntimeFactory
         );
     }
 
-    private function shippingResolver(): ShippingResolverInterface
+    private function shippingResolver(ShippingResolverInterface|Closure|null $configured): ShippingResolverInterface
     {
-        $configured = $this->shipping()->resolver();
-
         return match (true) {
             $configured instanceof ShippingResolverInterface => $configured,
             $configured instanceof Closure => new ClosureShippingResolver($configured),
@@ -623,9 +595,7 @@ final class RuntimeFactory
 
     private function configuredStripePriceProvider(): ?PriceProviderInterface
     {
-        $stripe = $this->configurationReport()
-            ->configurationOrFail()
-            ->stripe();
+        $stripe = $this->stripeConfiguration();
         $secretKey = $stripe->secretKey();
 
         return $secretKey === null
@@ -639,9 +609,7 @@ final class RuntimeFactory
             return $this->stripeClient;
         }
 
-        $configuration = $this->configurationReport()
-            ->configurationOrFail()
-            ->stripe();
+        $configuration = $this->stripeConfiguration();
         $version = App::plugin(PluginMetadata::NAME)?->version();
 
         return $this->stripeClient = (new StripeApiClientFactory())->create(

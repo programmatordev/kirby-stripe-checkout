@@ -19,7 +19,7 @@ final class TaxSettingsTest extends TestCase
 
     public function testDefaultsDoNotEnableTaxOrGuessItsInclusionPolicy(): void
     {
-        $settings = (new ConfigurationResolver())->resolve([])->configurationOrFail()->settings();
+        $settings = (new ConfigurationResolver())->settings([]);
 
         $this->assertFalse($settings->automaticTax());
         $this->assertSame(TaxBehavior::StripeDefault, $settings->taxBehavior());
@@ -32,16 +32,16 @@ final class TaxSettingsTest extends TestCase
     {
         $resolver = new ConfigurationResolver();
         $page = new PageSettings(automaticTax: 'true', taxBehavior: $taxBehavior->value);
-        $settings = $resolver->resolve([], $page)->configurationOrFail()->settings();
+        $settings = $resolver->settings([], $page);
 
         $this->assertTrue($settings->automaticTax());
         $this->assertSame($taxBehavior, $settings->taxBehavior());
         $this->assertSame(SettingSource::Page, $settings->setting('taxBehavior')?->source());
 
-        $locked = $resolver->resolve([
+        $locked = $resolver->settings([
             self::PREFIX . '.automaticTax' => false,
             self::PREFIX . '.taxBehavior' => $taxBehavior->value,
-        ], $page)->configurationOrFail()->settings();
+        ], $page);
 
         $this->assertFalse($locked->automaticTax());
         $this->assertSame($taxBehavior, $locked->taxBehavior());
@@ -61,10 +61,10 @@ final class TaxSettingsTest extends TestCase
 
     public function testNullPhpValuesLeavePageValuesUnlocked(): void
     {
-        $settings = (new ConfigurationResolver())->resolve([
+        $settings = (new ConfigurationResolver())->settings([
             self::PREFIX . '.automaticTax' => null,
             self::PREFIX . '.taxBehavior' => null,
-        ], new PageSettings(automaticTax: true, taxBehavior: 'inclusive'))->configurationOrFail()->settings();
+        ], new PageSettings(automaticTax: true, taxBehavior: 'inclusive'));
 
         $this->assertTrue($settings->automaticTax());
         $this->assertSame(TaxBehavior::Inclusive, $settings->taxBehavior());
@@ -74,11 +74,11 @@ final class TaxSettingsTest extends TestCase
 
     public function testBlankPageValuesUseDefaultsAndTaxIdCollectionRemainsIndependent(): void
     {
-        $settings = (new ConfigurationResolver())->resolve([], new PageSettings(
+        $settings = (new ConfigurationResolver())->settings([], new PageSettings(
             automaticTax: '',
             taxBehavior: '',
             taxIdCollection: 'optional',
-        ))->configurationOrFail()->settings();
+        ));
 
         $this->assertFalse($settings->automaticTax());
         $this->assertSame(TaxBehavior::StripeDefault, $settings->taxBehavior());
@@ -88,13 +88,15 @@ final class TaxSettingsTest extends TestCase
     #[DataProvider('invalidPhpValues')]
     public function testInvalidPhpValuesReturnTheExactSafePath(string $name, mixed $value, string $errorCode): void
     {
-        $error = (new ConfigurationResolver())->resolve([
-            self::PREFIX . '.' . $name => $value,
-        ])->error();
-
-        $this->assertNotNull($error);
-        $this->assertSame($errorCode, $error->errorCode());
-        $this->assertSame('settings.' . $name, $error->path());
+        try {
+            (new ConfigurationResolver())->settings([
+                self::PREFIX . '.' . $name => $value,
+            ]);
+            $this->fail('Expected invalid tax settings to be rejected.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame($errorCode, $error->errorCode());
+            $this->assertSame('settings.' . $name, $error->path());
+        }
     }
 
     /** @return iterable<string, array{string, mixed, string}> */

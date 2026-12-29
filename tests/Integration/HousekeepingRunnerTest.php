@@ -154,9 +154,9 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         int $batchSize = 25,
         array $settings = [],
     ): HousekeepingRunner {
-        $resolvedSettings = (new ConfigurationResolver())->resolve([
+        $resolvedSettings = (new ConfigurationResolver())->settings([
             'programmatordev.stripe-checkout' => ['settings' => $settings],
-        ])->configurationOrFail()->settings();
+        ]);
         $retentionPolicy = new RetentionPolicy($resolvedSettings);
         $reconciler = new CheckoutSessionReconciler(
             orders: $store,

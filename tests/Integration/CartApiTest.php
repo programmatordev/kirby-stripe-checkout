@@ -25,6 +25,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductUnavailableException;
@@ -85,11 +86,13 @@ final class CartApiTest extends KirbyTestCase
         $this->assertNull($this->kirby->session()->token());
         $resolver = new ConfigurationResolver();
         $this->assertFalse($resolver->cartEnabled(['programmatordev.stripe-checkout' => ['cart.enabled' => false]]));
-        $report = $resolver->resolve(['programmatordev.stripe-checkout' => [
-            'cart' => ['enabled' => true], 'cart.enabled' => false,
-        ]]);
-        $this->assertFalse($report->isValid());
-        $this->assertFalse($resolver->resolve(['programmatordev.stripe-checkout' => ['cart' => ['enabled' => 'false']]])->isValid());
+        $this->assertFalse($resolver->cartEnabled(['programmatordev.stripe-checkout' => [
+            'cart' => ['enabled' => true],
+            'cart.enabled' => false,
+        ]]));
+
+        $this->expectException(ConfigurationException::class);
+        $resolver->cartEnabled(['programmatordev.stripe-checkout' => ['cart' => ['enabled' => 'false']]]);
     }
 
     public function testCartCountsSkipProductAndShippingResolutionUntilDetailsAreNeeded(): void

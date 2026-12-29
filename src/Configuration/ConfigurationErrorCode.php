@@ -13,8 +13,6 @@ final class ConfigurationErrorCode
 
     public const NOT_READY = 'configuration.not_ready';
 
-    public const OPTION_DUPLICATE = 'configuration.option_duplicate';
-
     public const OPTION_UNKNOWN = 'configuration.option_unknown';
 
     public const REQUIRED_MISSING = 'configuration.required_missing';

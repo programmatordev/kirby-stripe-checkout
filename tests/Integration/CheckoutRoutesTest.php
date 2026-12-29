@@ -3873,6 +3873,17 @@ final class CheckoutRoutesTest extends KirbyTestCase
         yield 'Embedded return' => [UiMode::Embedded, 'returnDestination'];
     }
 
+    public function testDirectCheckoutDoesNotRequireTheCartRenderer(): void
+    {
+        $this->restart(options: ['cart' => ['enabled' => false, 'renderer' => 'invalid']]);
+        $this->assertNull((new StripeCheckout($this->kirby))->cart());
+
+        $submission = $this->submission(CheckoutSource::Direct);
+        $this->assertSame(201, $this->send($submission)->code());
+        $this->assertSame(200, $this->send($submission)->code());
+        $this->assertSame(1, $this->resolutions);
+    }
+
     public function testInvalidSettingsAndCallbackFailuresAreSafe(): void
     {
         $body = $this->submission();

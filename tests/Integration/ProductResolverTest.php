@@ -499,6 +499,36 @@ final class ProductResolverTest extends KirbyTestCase
         $this->assertTrue($product->requiresShipping());
     }
 
+    public function testNullDottedGroupPreservesThePriceMappingForTheProductAndCart(): void
+    {
+        $this->restart([self::PREFIX => [
+            'settings' => ['currency' => 'EUR'],
+            'products' => [
+                'fields' => ['description' => null],
+                'fields.price' => 'salePrice',
+            ],
+            'products.fields' => null,
+        ]]);
+        $page = $this->publishedProduct('book', [
+            'title' => 'Book',
+            'description' => 'Hidden description',
+            'price' => '19.00',
+            'salePrice' => '14.00',
+            'requiresShipping' => 'no',
+        ]);
+
+        $this->assertSame('salePrice', $this->kirby->option(self::PREFIX . '.products.fields.price'));
+        $stripeCheckout = $this->stripeCheckout();
+        $product = $stripeCheckout->product($page->id());
+        $this->assertNull($product->description());
+        $this->assertSame('14.00', (string) $product->price()?->getAmount());
+
+        $cart = $stripeCheckout->cart();
+        $this->assertNotNull($cart);
+        $cart->add($page->id());
+        $this->assertSame('14.00', (string) $cart->subtotal()?->getAmount());
+    }
+
     public function testProductKeepsAnIndependentGalleryOfOnlyTheSuppliedImages(): void
     {
         $page = $this->publishedProduct('shirt', ['title' => 'Shirt']);

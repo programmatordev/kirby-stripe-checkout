@@ -18,6 +18,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\RequestErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\SelectionErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Exception\InternalErrorCode;
 use ProgrammatorDev\StripeCheckout\Http\ResponseNegotiator;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
@@ -40,22 +41,27 @@ final class CartEndpoint
             return new Response('', code: 406, headers: self::HEADERS);
         }
 
-        $cart = null;
         $renderer = null;
+
+        // Reject unusable HTML requests before a Cart read can clear selections or a write can commit.
+        if ($type === 'text/html') {
+            try {
+                $renderer = (new ConfigurationResolver())->cartRenderer($this->kirby->options());
+            } catch (ConfigurationException) {
+                return new Response('', code: 422, headers: self::HEADERS);
+            }
+
+            if ($renderer === null) {
+                return new Response('', code: 406, headers: self::HEADERS);
+            }
+        }
+
+        $cart = null;
         $error = null;
         $status = 200;
         $runtimeFactory = new RuntimeFactory($this->kirby);
 
         try {
-            /** @var array<string, mixed> $options */
-            $options = $this->kirby->options();
-            $renderer = (new ConfigurationResolver())->cartRenderer($options);
-
-            // Negotiate before parsing or writing, including requests with invalid CSRF.
-            if ($type === 'text/html' && $renderer === null) {
-                return new Response('', code: 406, headers: self::HEADERS);
-            }
-
             /** @var StripeCheckout $stripeCheckout */
             /** @phpstan-ignore-next-line method.notFound */
             $stripeCheckout = $this->kirby->site()->stripeCheckout();
@@ -119,7 +125,7 @@ final class CartEndpoint
             };
         }
 
-        if ($type === 'text/html') {
+        if ($renderer !== null) {
             return $this->html($renderer, $cart, new CartRenderContext($operation, $status, $error));
         }
 
@@ -162,10 +168,10 @@ final class CartEndpoint
         return $itemId;
     }
 
-    private function html(?Closure $renderer, ?Cart $cart, CartRenderContext $context): Response
+    private function html(Closure $renderer, ?Cart $cart, CartRenderContext $context): Response
     {
         try {
-            $html = $renderer?->__invoke($cart, $context);
+            $html = $renderer($cart, $context);
 
             if (is_string($html) === false) {
                 throw new \UnexpectedValueException();

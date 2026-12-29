@@ -160,7 +160,7 @@ final class RetentionSettingsTest extends KirbyTestCase
         $this->assertSame('stripe_default', $versions['latest']['taxbehavior']);
         $this->assertSame($before, $page->version('latest')->read('default'));
         $this->assertFalse($page->version('changes')->exists('current'));
-        $settings = (new ConfigurationResolver())->resolve([], $store->settings())->configurationOrFail()->settings();
+        $settings = (new ConfigurationResolver())->settings([], $store->settings());
         $this->assertSame(SettingSource::InternalDefault, $settings->setting('unpaidOrderRetentionDays')?->source());
         $this->assertSame(SettingSource::InternalDefault, $settings->setting('automaticTax')?->source());
         $this->assertSame(SettingSource::InternalDefault, $settings->setting('taxBehavior')?->source());
@@ -308,7 +308,7 @@ final class RetentionSettingsTest extends KirbyTestCase
             'cleanupUnpaidOrders' => true,
             'unpaidOrderRetentionDays' => '45',
         ]);
-        $settings = (new ConfigurationResolver())->resolve([], $store->settings())->configurationOrFail()->settings();
+        $settings = (new ConfigurationResolver())->settings([], $store->settings());
         $this->assertFalse($settings->cleanupIncompleteOrders());
         $this->assertSame(14, $settings->incompleteOrderRetentionDays());
         $this->assertTrue($settings->cleanupUnpaidOrders());

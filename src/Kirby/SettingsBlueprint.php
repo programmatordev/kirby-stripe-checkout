@@ -98,7 +98,6 @@ final class SettingsBlueprint
         $resolver = new ConfigurationResolver(
             languageCode: $kirby->languageCode(),
         );
-        $report = $resolver->resolve($options);
 
         try {
             $lockedSettings = $resolver->lockedSettingNames($options);
@@ -112,9 +111,12 @@ final class SettingsBlueprint
             $customShippingResolver = false;
         }
 
-        $resolvedSettings = $report->isValid()
-            ? $report->configurationOrFail()->settings()
-            : null;
+        try {
+            $resolvedSettings = $resolver->settings($options);
+        } catch (ConfigurationException) {
+            // A PHP shipping zone can depend on a currency that only becomes available with the Page.
+            $resolvedSettings = null;
+        }
 
         foreach ($lockedSettings as $name) {
             $lockedValue = null;

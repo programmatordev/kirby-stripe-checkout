@@ -31,7 +31,7 @@ Credentials are optional until an implemented operation requires them. The gener
 
 Keep secret and webhook keys in environment or deployment configuration and never commit them. You can put the credential mapping in `site/config/env.php` instead of `site/config/config.php`. Kirby 6 gives values in `env.php` precedence over the main and host-specific configuration files.
 
-To override an option, use the same key format in both files. The plugin accepts nested and fully dotted keys, but treats the same option in both formats as a duplicate. Include only the keys you want to override, since a missing environment variable in this example sets the corresponding value to `null`.
+Use the same key format in both files so Kirby can apply the environment override directly. Include only the keys you want to override. A missing environment variable in this example sets the corresponding value to `null`.
 
 ```php
 <?php
@@ -46,6 +46,16 @@ return [
     ],
 ];
 ```
+
+## Option names and values
+
+Check the spelling of your PHP options. The plugin and Diagnostics ignore unrecognized names. A misspelled option has the same effect as omitting it, so the saved Panel value or the plugin default still applies. The plugin validates the values of recognized options and checks for required settings when an operation needs them.
+
+Within `programmatordev.stripe-checkout`, the plugin uses Kirby’s native option lookup. If both nested and dotted forms define the same option, a non-null dotted value takes precedence in either declaration order. A dotted `null` falls through to the nested value.
+
+A dotted key can also replace a whole group. For example, setting `'products.fields' => ['description' => null]` replaces the field mappings nested under `products`. This disables the description and restores the default `title` mapping for the product name. A `null` field map uses the defaults and still accepts individual overrides such as `'fields.price' => 'salePrice'` inside `products`.
+
+Use the documented array structure inside shipping zones, custom fields and the `translations` map. If you also set the top-level `programmatordev.stripe-checkout.translations` option, Kirby merges its messages with the nested map. The top-level option takes precedence for the same language and message key.
 
 ## Store settings
 
@@ -166,7 +176,11 @@ When PHP locks a setting, the Panel keeps the field visible, shows the effective
 
 Normal Panel saves, including partial saves and pending edits, never copy PHP overrides into Page content. Direct Page/API attempts to change a locked setting are rejected.
 
-Unknown options, wrong types, unsupported values, duplicate definitions, blank credentials, and recognizable test/live key mismatches are rejected when plugin configuration is used. Invalid plugin configuration does not prevent unrelated Kirby pages from booting.
+Diagnostics validates the values of recognized options using the same checks as the operations that read them. A test/live key mismatch appears under **Stripe publishable key** even when another section is invalid. Kirby manages the `cache` options in both nested and dotted form.
+
+Each operation reads the configuration it uses. For example, an invalid `cart.renderer` prevents HTML Cart requests from changing the Cart. The PHP Cart API, JSON requests and Direct Checkout still work. Translation overrides load independently of the Settings Page.
+
+Diagnostics lists both Cart and Checkout when a missing currency or an invalid product or shipping resolver prevents pricing. An invalid Order number formatter affects Checkout only.
 
 ## Automatic Tax configuration
 

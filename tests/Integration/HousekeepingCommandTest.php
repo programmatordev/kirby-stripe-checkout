@@ -119,6 +119,24 @@ final class HousekeepingCommandTest extends KirbyTestCase
         $this->assertSame('housekeeping.settings_unavailable', $result['errorCode']);
     }
 
+    public function testInvalidCleanupTogglePreventsDeletion(): void
+    {
+        $this->withSecretKey();
+        $order = $this->createIncompleteOrder();
+        $this->kirby = $this->kirby->clone([
+            'options' => ['programmatordev.stripe-checkout.settings.cleanupIncompleteOrders' => 'false'],
+        ]);
+        [$cli, $output] = $this->cli();
+
+        $exitCode = HousekeepingCommand::execute($cli);
+        $result = json_decode($output->get(), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertTrue($order->exists());
+        $this->assertSame(4, $exitCode);
+        $this->assertIsArray($result);
+        $this->assertSame('configuration.type_invalid', $result['errorCode']);
+    }
+
     public function testReadableSettingsPageAllowsDeletionWithDefaults(): void
     {
         $this->withSecretKey();

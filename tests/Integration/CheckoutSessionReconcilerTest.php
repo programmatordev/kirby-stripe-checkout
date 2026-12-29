@@ -555,7 +555,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
 
         $this->assertSame('creating', $this->data()['checkoutStatus']);
         $this->assertSame('pending', $this->entries('events')[0]['status']);
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings([]));
         $this->assertFalse($this->store->deleteEligible($this->order->pageUuid(), $policy, $this->createdAt->modify('+7 days')));
         $this->assertSame([], $this->deliveries());
         $this->reconciler($this->gateway($record))->reconcile($this->order->pageUuid(), 'cs_current', $this->event());
@@ -587,7 +587,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         $this->assertSame('failed', $this->entries('events')[0]['status']);
         $this->assertSame(CheckoutErrorCode::SESSION_UNAVAILABLE, $this->entries('events')[0]['errorCode']);
         $this->assertStringNotContainsString('SECRET_CANARY', json_encode($data, JSON_THROW_ON_ERROR));
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings([]));
         $checkedAt = $this->createdAt->modify('+7 days');
         $this->assertFalse($this->store->deleteEligible($this->order->pageUuid(), $policy, $checkedAt));
 
@@ -886,7 +886,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             ->reconcile($this->order->pageUuid(), 'cs_current');
         $before = $this->data();
         $sessionId = OrderData::string($before['stripeCheckoutSessionId']);
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings([]));
         $eligibleAt = $this->createdAt->modify('+7 days');
         $this->assertFalse($this->store->deleteEligible(uuid: $this->order->pageUuid(), policy: $policy, now: $eligibleAt));
 
@@ -935,7 +935,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
 
         $this->assertSame($before, $this->data());
         $this->assertSame([], $gateway->requests);
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings([]));
         $this->assertFalse($this->store->deleteEligible(uuid: $this->order->pageUuid(), policy: $policy, now: $this->createdAt->modify('+40 days')));
     }
 
@@ -948,7 +948,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             },
         ]]);
         $pageUuid = $this->order->pageUuid();
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings([]));
         $batchStartedAt = new DateTimeImmutable('-1 minute');
         $gateway = $this->gateway($this->record('expired', 'unpaid', 'canceled'));
         $this->reconciler($gateway)->reconcile($pageUuid, 'cs_current');
@@ -1056,7 +1056,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
     {
         $pageUuid = $this->order->pageUuid();
         $checkedAt = $this->createdAt->modify('+7 days');
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings([]));
         $this->assertTrue($policy->isEligible($this->data(), $checkedAt));
 
         $this->reconciler($this->gateway($this->record('complete', 'paid', 'succeeded')))
@@ -1238,7 +1238,7 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
             orders: $this->store,
             orderReferenceSelector: new OrderReferenceSelector($this->store),
             stateStore: new HousekeepingStateStore($this->kirby),
-            retentionPolicy: new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings()),
+            retentionPolicy: new RetentionPolicy((new ConfigurationResolver())->settings([])),
             checkoutSessionReconciler: $checkoutSessionReconciler,
             batchSize: 1,
         );

@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Translation;
 
 use Kirby\Cms\App;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 
 /**
  * Applies validated custom overrides after Kirby has loaded all plugins.
@@ -16,18 +17,17 @@ final class Registration
 {
     public static function applyCustomOverrides(App $kirby): void
     {
-        /** @var array<string, mixed> $options */
-        $options = $kirby->options();
-        $report = (new ConfigurationResolver())->resolve($options);
-
-        if ($report->isValid() === false) {
+        // The Settings Page may still be unavailable when Kirby registers translations.
+        try {
+            $translations = (new ConfigurationResolver())->translations($kirby->options());
+        } catch (ConfigurationException) {
             return;
         }
 
         $overrides = [];
 
-        foreach ($report->configurationOrFail()->translations() as $locale => $translations) {
-            foreach ($translations as $suffix => $value) {
+        foreach ($translations as $locale => $messages) {
+            foreach ($messages as $suffix => $value) {
                 $overrides[$locale][Catalogue::PREFIX . $suffix] = $value;
             }
         }

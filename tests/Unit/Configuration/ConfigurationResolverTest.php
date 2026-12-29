@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Unit\Configuration;
 
+use Closure;
 use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -12,7 +13,6 @@ use ProgrammatorDev\StripeCheckout\Collection\BillingAddressCollection;
 use ProgrammatorDev\StripeCheckout\Collection\CustomFieldType;
 use ProgrammatorDev\StripeCheckout\Collection\NameCollectionMode;
 use ProgrammatorDev\StripeCheckout\Collection\TaxIdCollection;
-use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationReport;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Configuration\PageSettings;
@@ -22,7 +22,6 @@ use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingResolverInterface;
-use SensitiveParameter;
 
 final class ConfigurationResolverTest extends TestCase
 {
@@ -31,16 +30,16 @@ final class ConfigurationResolverTest extends TestCase
     public function testRetentionDefaultsPageValuesAndPhpLocks(): void
     {
         $resolver = new ConfigurationResolver();
-        $defaults = $resolver->resolve([])->configurationOrFail()->settings();
+        $defaults = $resolver->settings([]);
         $this->assertTrue($defaults->cleanupIncompleteOrders());
         $this->assertSame(7, $defaults->incompleteOrderRetentionDays());
         $this->assertTrue($defaults->cleanupUnpaidOrders());
         $this->assertSame(30, $defaults->unpaidOrderRetentionDays());
         $page = new PageSettings(cleanupIncompleteOrders: 'false', incompleteOrderRetentionDays: '14', cleanupUnpaidOrders: 'false', unpaidOrderRetentionDays: '60');
-        $settings = $resolver->resolve([
+        $settings = $resolver->settings([
             self::PREFIX . '.settings.cleanupIncompleteOrders' => true,
             self::PREFIX . '.settings.unpaidOrderRetentionDays' => 90,
-        ], $page)->configurationOrFail()->settings();
+        ], $page);
         $this->assertTrue($settings->cleanupIncompleteOrders());
         $this->assertSame(14, $settings->incompleteOrderRetentionDays());
         $this->assertFalse($settings->cleanupUnpaidOrders());
@@ -102,14 +101,13 @@ final class ConfigurationResolverTest extends TestCase
         $defaults = $resolver->housekeeping([]);
         $this->assertSame(25, $defaults->batchSize());
         $this->assertSame(30, $defaults->lifecycleDeliveryPayloadRetentionDays());
-        $configured = $resolver->resolve([
+        $configured = $resolver->housekeeping([
             self::PREFIX . '.housekeeping.batchSize' => 100,
             self::PREFIX . '.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 14,
-        ])->configurationOrFail()->housekeeping();
+        ]);
         $this->assertSame(100, $configured->batchSize());
         $this->assertSame(14, $configured->lifecycleDeliveryPayloadRetentionDays());
         $invalid = [
-            ['intervalHours' => 24],
             ['batchSize' => 0],
             ['batchSize' => 101],
             ['batchSize' => 2.5],
@@ -118,25 +116,32 @@ final class ConfigurationResolverTest extends TestCase
             ['lifecycleDeliveryPayloadRetentionDays' => null],
             ['lifecycleDeliveryPayloadRetentionDays' => '30'],
             ['lifecycleDeliveryPayloadRetentionDays' => 1.5],
-            ['unknown' => 1],
         ];
 
         foreach ($invalid as $values) {
-            $this->assertFalse($resolver->resolve([self::PREFIX => ['housekeeping' => $values]])->isValid());
+            try {
+                $resolver->housekeeping([self::PREFIX => ['housekeeping' => $values]]);
+                $this->fail('Expected invalid housekeeping options to be rejected.');
+            } catch (ConfigurationException $error) {
+                $this->assertSame('housekeeping.' . array_key_first($values), $error->path());
+            }
         }
 
-        $this->assertFalse($resolver->resolve([
+        $this->assertSame(2, $resolver->housekeeping([
             self::PREFIX => ['housekeeping' => ['batchSize' => 1]],
             self::PREFIX . '.housekeeping.batchSize' => 2,
-        ])->isValid());
+        ])->batchSize());
     }
 
     #[DataProvider('invalidRetentionSettings')]
     public function testRejectsInvalidRetentionPhpValues(string $name, mixed $value): void
     {
-        $report = $this->resolve([self::PREFIX => ['settings' => [$name => $value]]]);
-        $this->assertFalse($report->isValid());
-        $this->assertSame('settings.' . $name, $report->error()?->path());
+        try {
+            (new ConfigurationResolver())->settings([self::PREFIX => ['settings' => [$name => $value]]]);
+            $this->fail('Expected invalid settings to be rejected.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame('settings.' . $name, $error->path());
+        }
     }
 
     /** @return iterable<array{string, mixed}> */
@@ -157,19 +162,24 @@ final class ConfigurationResolverTest extends TestCase
         $formatter = static fn(string $uuid): string => 'CUSTOM';
         $options = [self::PREFIX . '.orders.numberFormatter' => $formatter];
         $this->assertSame($formatter, $resolver->orderNumberFormatter($options));
-        $this->assertTrue($resolver->resolve($options)->isValid());
         $this->assertNull($resolver->orderNumberFormatter([]));
-        $invalid = [null, false, ['unknown' => true], ['numberFormatter' => 'trim']];
+        $invalid = [null, false, ['numberFormatter' => 'trim']];
 
         foreach ($invalid as $orders) {
-            $this->assertFalse($resolver->resolve([self::PREFIX => ['orders' => $orders]])->isValid());
+            try {
+                $resolver->orderNumberFormatter([self::PREFIX => ['orders' => $orders]]);
+                $this->fail('Expected invalid Order options to be rejected.');
+            } catch (ConfigurationException $error) {
+                $this->assertContains($error->path(), ['orders', 'orders.numberFormatter']);
+            }
         }
     }
 
     public function testResolvesTheInternalDefaultWithoutCredentials(): void
     {
-        $configuration = $this->resolve([])->configurationOrFail();
-        $settings = $configuration->settings();
+        $configurationResolver = new ConfigurationResolver();
+        $settings = $configurationResolver->settings([]);
+        $stripe = $configurationResolver->stripe([]);
         $priceSource = $settings->setting('priceSource');
 
         $this->assertSame(PriceSource::Kirby, $settings->priceSource());
@@ -194,14 +204,14 @@ final class ConfigurationResolverTest extends TestCase
         $this->assertFalse($settings->promotionsConsent());
         $this->assertSame([], $settings->customFields());
         $this->assertFalse($settings->allowPromotionCodes());
-        $this->assertFalse($configuration->stripe()->hasSecretKey());
-        $this->assertFalse($configuration->stripe()->hasPublishableKey());
-        $this->assertFalse($configuration->stripe()->hasWebhookSecret());
+        $this->assertFalse($stripe->hasSecretKey());
+        $this->assertFalse($stripe->hasPublishableKey());
+        $this->assertFalse($stripe->hasWebhookSecret());
     }
 
     public function testResolvesNestedPhpConfigurationAndProvenance(): void
     {
-        $configuration = $this->resolve([
+        $options = [
             self::PREFIX => [
                 'settings' => [
                     'currency' => 'EUR',
@@ -214,25 +224,28 @@ final class ConfigurationResolverTest extends TestCase
                     'webhookSecret' => 'whsec_example',
                 ],
             ],
-        ])->configurationOrFail();
-        $setting = $configuration->settings()->setting('priceSource');
+        ];
+        $configurationResolver = new ConfigurationResolver();
+        $settings = $configurationResolver->settings($options);
+        $stripe = $configurationResolver->stripe($options);
+        $setting = $settings->setting('priceSource');
 
-        $this->assertSame(PriceSource::Stripe, $configuration->settings()->priceSource());
-        $this->assertSame('EUR', $configuration->settings()->currency());
-        $this->assertFalse($configuration->settings()->defaultRequiresShipping());
+        $this->assertSame(PriceSource::Stripe, $settings->priceSource());
+        $this->assertSame('EUR', $settings->currency());
+        $this->assertFalse($settings->defaultRequiresShipping());
         $this->assertNotNull($setting);
         $this->assertSame(SettingSource::Php, $setting->source());
         $this->assertTrue($setting->isLocked());
-        $this->assertTrue($configuration->stripe()->hasSecretKey());
-        $this->assertTrue($configuration->stripe()->hasPublishableKey());
-        $this->assertTrue($configuration->stripe()->hasWebhookSecret());
-        $this->assertSame(CredentialMode::Test, $configuration->stripe()->secretKeyMode());
-        $this->assertSame(CredentialMode::Test, $configuration->stripe()->publishableKeyMode());
+        $this->assertTrue($stripe->hasSecretKey());
+        $this->assertTrue($stripe->hasPublishableKey());
+        $this->assertTrue($stripe->hasWebhookSecret());
+        $this->assertSame(CredentialMode::Test, $stripe->secretKeyMode());
+        $this->assertSame(CredentialMode::Test, $stripe->publishableKeyMode());
     }
 
     public function testResolvesFullyDottedConfiguration(): void
     {
-        $configuration = $this->resolve([
+        $options = [
             self::PREFIX . '.settings.priceSource' => 'stripe',
             self::PREFIX . '.settings.currency' => 'USD',
             self::PREFIX . '.settings.defaultRequiresShipping' => true,
@@ -255,31 +268,34 @@ final class ConfigurationResolverTest extends TestCase
             ]],
             self::PREFIX . '.stripe.secretKey' => 'custom-server-key',
             self::PREFIX . '.stripe.publishableKey' => 'custom-public-key',
-        ])->configurationOrFail();
+        ];
+        $configurationResolver = new ConfigurationResolver();
+        $settings = $configurationResolver->settings($options);
+        $stripe = $configurationResolver->stripe($options);
 
-        $this->assertSame(PriceSource::Stripe, $configuration->settings()->priceSource());
-        $this->assertSame('USD', $configuration->settings()->currency());
-        $this->assertTrue($configuration->settings()->defaultRequiresShipping());
-        $this->assertSame('embedded', $configuration->settings()->uiMode()->value);
-        $this->assertSame('/complete', $configuration->settings()->successDestination());
-        $this->assertSame('/cancel', $configuration->settings()->cancelDestination());
-        $this->assertSame('/return', $configuration->settings()->returnDestination());
-        $this->assertSame(BillingAddressCollection::Required, $configuration->settings()->billingAddressCollection());
-        $this->assertSame(NameCollectionMode::Required, $configuration->settings()->individualNameCollection());
-        $this->assertSame(NameCollectionMode::Optional, $configuration->settings()->businessNameCollection());
-        $this->assertTrue($configuration->settings()->phoneNumberCollection());
-        $this->assertSame(TaxIdCollection::RequiredIfSupported, $configuration->settings()->taxIdCollection());
-        $this->assertTrue($configuration->settings()->termsOfServiceConsent());
-        $this->assertTrue($configuration->settings()->promotionsConsent());
-        $this->assertTrue($configuration->settings()->allowPromotionCodes());
-        $this->assertSame('reference', $configuration->settings()->customFields()[0]->key());
-        $this->assertSame(CredentialMode::Unknown, $configuration->stripe()->secretKeyMode());
-        $this->assertSame(CredentialMode::Unknown, $configuration->stripe()->publishableKeyMode());
+        $this->assertSame(PriceSource::Stripe, $settings->priceSource());
+        $this->assertSame('USD', $settings->currency());
+        $this->assertTrue($settings->defaultRequiresShipping());
+        $this->assertSame('embedded', $settings->uiMode()->value);
+        $this->assertSame('/complete', $settings->successDestination());
+        $this->assertSame('/cancel', $settings->cancelDestination());
+        $this->assertSame('/return', $settings->returnDestination());
+        $this->assertSame(BillingAddressCollection::Required, $settings->billingAddressCollection());
+        $this->assertSame(NameCollectionMode::Required, $settings->individualNameCollection());
+        $this->assertSame(NameCollectionMode::Optional, $settings->businessNameCollection());
+        $this->assertTrue($settings->phoneNumberCollection());
+        $this->assertSame(TaxIdCollection::RequiredIfSupported, $settings->taxIdCollection());
+        $this->assertTrue($settings->termsOfServiceConsent());
+        $this->assertTrue($settings->promotionsConsent());
+        $this->assertTrue($settings->allowPromotionCodes());
+        $this->assertSame('reference', $settings->customFields()[0]->key());
+        $this->assertSame(CredentialMode::Unknown, $stripe->secretKeyMode());
+        $this->assertSame(CredentialMode::Unknown, $stripe->publishableKeyMode());
     }
 
     public function testAcceptsStripesMaximumCustomFieldIdentifierLengths(): void
     {
-        $configuration = $this->resolve([
+        $settings = (new ConfigurationResolver())->settings([
             self::PREFIX => [
                 'settings' => [
                     'customFields' => [[
@@ -293,16 +309,68 @@ final class ConfigurationResolverTest extends TestCase
                     ]],
                 ],
             ],
-        ])->configurationOrFail();
-        $customField = $configuration->settings()->customFields()[0];
+        ]);
+        $customField = $settings->customFields()[0];
 
         $this->assertSame(200, strlen($customField->key()));
         $this->assertSame(100, strlen($customField->options()[0]->value()));
     }
 
+    public function testOnlyRecognizedSettingsCanLockPanelFields(): void
+    {
+        $options = [
+            self::PREFIX => [
+                'settings' => [
+                    'curency' => 'GBP',
+                    'allowPromotionCodes' => false,
+                ],
+            ],
+            self::PREFIX . '.settings.extra' => 'ignored',
+        ];
+        $configurationResolver = new ConfigurationResolver();
+        $settings = $configurationResolver->settings($options, new PageSettings(currency: 'EUR'));
+
+        $this->assertSame(['allowPromotionCodes'], $configurationResolver->lockedSettingNames($options));
+        $this->assertSame('EUR', $settings->currency());
+    }
+
+    public function testDottedOptionsSelectTheWholeValueAndPreserveExplicitNullFields(): void
+    {
+        $configurationResolver = new ConfigurationResolver();
+        $renderer = static fn(): string => '';
+        $options = [
+            self::PREFIX => [
+                'cart' => ['renderer' => null],
+                'cart.renderer' => $renderer,
+                'products' => ['fields' => [
+                    'images' => ['cover', 'gallery'],
+                    'description' => null,
+                ]],
+            ],
+            self::PREFIX . '.products.fields.images' => ['photos'],
+        ];
+
+        $this->assertSame($renderer, $configurationResolver->cartRenderer($options));
+        $fields = $configurationResolver->products($options)->fields();
+        $this->assertSame(['photos'], $fields->images());
+        $this->assertNull($fields->description());
+    }
+
+    public function testDottedNullFallsThroughToTheNestedValueForSettingsAndLocks(): void
+    {
+        $configurationResolver = new ConfigurationResolver();
+        $options = [
+            self::PREFIX => ['settings' => ['currency' => 'GBP']],
+            self::PREFIX . '.settings.currency' => null,
+        ];
+
+        $this->assertSame('GBP', $configurationResolver->settings($options)->currency());
+        $this->assertSame(['currency'], $configurationResolver->lockedSettingNames($options));
+    }
+
     public function testResolvesKirbysNormalizedDottedConfiguration(): void
     {
-        $configuration = $this->resolve([
+        $options = [
             self::PREFIX => [
                 'settings.currency' => 'GBP',
                 'settings.defaultRequiresShipping' => false,
@@ -310,24 +378,27 @@ final class ConfigurationResolverTest extends TestCase
                 'stripe.secretKey' => 'sk_live_server',
                 'stripe.publishableKey' => 'pk_live_public',
             ],
-        ])->configurationOrFail();
+        ];
+        $configurationResolver = new ConfigurationResolver();
+        $settings = $configurationResolver->settings($options);
+        $stripe = $configurationResolver->stripe($options);
 
-        $this->assertSame(PriceSource::Stripe, $configuration->settings()->priceSource());
-        $this->assertSame('GBP', $configuration->settings()->currency());
-        $this->assertFalse($configuration->settings()->defaultRequiresShipping());
-        $this->assertSame(CredentialMode::Live, $configuration->stripe()->secretKeyMode());
-        $this->assertSame(CredentialMode::Live, $configuration->stripe()->publishableKeyMode());
+        $this->assertSame(PriceSource::Stripe, $settings->priceSource());
+        $this->assertSame('GBP', $settings->currency());
+        $this->assertFalse($settings->defaultRequiresShipping());
+        $this->assertSame(CredentialMode::Live, $stripe->secretKeyMode());
+        $this->assertSame(CredentialMode::Live, $stripe->publishableKeyMode());
     }
 
     public function testExplicitNullSettingFallsThroughToTheInternalDefault(): void
     {
-        $settings = $this->resolve([
+        $settings = (new ConfigurationResolver())->settings([
             self::PREFIX => [
                 'settings' => [
                     'priceSource' => null,
                 ],
             ],
-        ])->configurationOrFail()->settings();
+        ]);
         $setting = $settings->setting('priceSource');
 
         $this->assertSame(PriceSource::Kirby, $settings->priceSource());
@@ -338,7 +409,7 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testResolvesLocalizedCustomFieldsFromPhpConfiguration(): void
     {
-        $settings = (new ConfigurationResolver(languageCode: 'pt'))->resolve([
+        $settings = (new ConfigurationResolver(languageCode: 'pt'))->settings([
             self::PREFIX => [
                 'settings' => [
                     'customFields' => [
@@ -371,7 +442,7 @@ final class ConfigurationResolverTest extends TestCase
                     ],
                 ],
             ],
-        ])->configurationOrFail()->settings();
+        ]);
         $fields = $settings->customFields();
 
         $this->assertCount(2, $fields);
@@ -405,12 +476,12 @@ final class ConfigurationResolverTest extends TestCase
     #[DataProvider('invalidCollectionSettingProvider')]
     public function testRejectsInvalidCollectionSettings(string $name, mixed $value): void
     {
-        $report = $this->resolve([
-            self::PREFIX => ['settings' => [$name => $value]],
-        ]);
-
-        $this->assertFalse($report->isValid());
-        $this->assertSame('settings.' . $name, $report->error()?->path());
+        try {
+            (new ConfigurationResolver())->settings([self::PREFIX => ['settings' => [$name => $value]]]);
+            $this->fail('Expected invalid settings to be rejected.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame('settings.' . $name, $error->path());
+        }
     }
 
     /** @return iterable<string, array{string, mixed}> */
@@ -431,12 +502,12 @@ final class ConfigurationResolverTest extends TestCase
     #[DataProvider('invalidCustomFieldsProvider')]
     public function testRejectsInvalidCustomFieldConfiguration(array $customFields, string $path): void
     {
-        $report = $this->resolve([
-            self::PREFIX => ['settings' => ['customFields' => $customFields]],
-        ]);
-
-        $this->assertFalse($report->isValid());
-        $this->assertSame($path, $report->error()?->path());
+        try {
+            (new ConfigurationResolver())->settings([self::PREFIX => ['settings' => ['customFields' => $customFields]]]);
+            $this->fail('Expected invalid settings to be rejected.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame($path, $error->path());
+        }
     }
 
     /** @return iterable<string, array{array<mixed, mixed>, string}> */
@@ -498,7 +569,7 @@ final class ConfigurationResolverTest extends TestCase
     public function testResolvesProductDefaultsAndDottedFieldOverrides(): void
     {
         $resolver = static fn(): never => throw new LogicException('Not called.');
-        $products = $this->resolve([
+        $products = (new ConfigurationResolver())->products([
             self::PREFIX . '.products.resolver' => $resolver,
             self::PREFIX . '.products.fields.name' => 'productName',
             self::PREFIX . '.products.fields.description' => null,
@@ -506,7 +577,7 @@ final class ConfigurationResolverTest extends TestCase
             self::PREFIX . '.products.fields.price' => 'unitPrice',
             self::PREFIX . '.products.fields.stripePrice' => 'paymentPrice',
             self::PREFIX . '.products.fields.taxCode' => 'taxClass',
-        ])->configurationOrFail()->products();
+        ]);
 
         $this->assertSame($resolver, $products->resolver());
         $fields = $products->fields();
@@ -521,6 +592,26 @@ final class ConfigurationResolverTest extends TestCase
         $this->assertSame('options', $fields->options());
     }
 
+    public function testNullProductFieldMapKeepsDefaultsAndDottedOverrides(): void
+    {
+        $configurationResolver = new ConfigurationResolver();
+        $products = ['fields' => null];
+        $defaults = $configurationResolver->products([self::PREFIX => ['products' => $products]]);
+        $this->assertSame('price', $defaults->fields()->price());
+
+        $products['fields.price'] = 'salePrice';
+        $products['fields.images'] = null;
+        $overrides = $configurationResolver->products([self::PREFIX => ['products' => $products]]);
+        $this->assertSame('salePrice', $overrides->fields()->price());
+        $this->assertSame([], $overrides->fields()->images());
+
+        $replacement = $configurationResolver->products([self::PREFIX => [
+            'products' => $products,
+            'products.fields' => ['price' => 'unitPrice'],
+        ]]);
+        $this->assertSame(['productImages'], $replacement->fields()->images());
+    }
+
     public function testResolvesObjectAndDottedClosureShippingResolvers(): void
     {
         $objectResolver = new class implements ShippingResolverInterface {
@@ -531,27 +622,25 @@ final class ConfigurationResolverTest extends TestCase
                 return ShippingQuote::unavailable();
             }
         };
-        $objectConfiguration = $this->resolve([
-            self::PREFIX => ['shipping' => ['resolver' => $objectResolver]],
-        ])->configurationOrFail()->shipping();
+        $configurationResolver = new ConfigurationResolver();
+        $nested = [self::PREFIX => ['shipping' => ['resolver' => $objectResolver]]];
         $closureResolver = static fn(
             CheckoutContext $checkout,
             ShippingContext $shipping,
         ): ShippingQuote => ShippingQuote::unavailable();
-        $closureConfiguration = $this->resolve([
-            self::PREFIX . '.shipping.resolver' => $closureResolver,
-        ])->configurationOrFail()->shipping();
+        $dotted = [self::PREFIX . '.shipping.resolver' => $closureResolver];
 
-        $this->assertSame($objectResolver, $objectConfiguration->resolver());
-        $this->assertSame($closureResolver, $closureConfiguration->resolver());
+        $this->assertSame($objectResolver, $configurationResolver->shippingResolver($nested));
+        $this->assertSame($closureResolver, $configurationResolver->shippingResolver($dotted));
+        $this->assertSame($closureResolver, $configurationResolver->shippingResolver($nested + $dotted));
     }
 
     public function testPageSettingOverridesTheInternalDefault(): void
     {
-        $settings = (new ConfigurationResolver())->resolve(
+        $settings = (new ConfigurationResolver())->settings(
             [],
             new PageSettings(PriceSource::Stripe->value),
-        )->configurationOrFail()->settings();
+        );
         $setting = $settings->setting('priceSource');
 
         $this->assertSame(PriceSource::Stripe, $settings->priceSource());
@@ -563,14 +652,14 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testPhpSettingOverridesAndReportsThePageShadow(): void
     {
-        $settings = (new ConfigurationResolver())->resolve(
+        $settings = (new ConfigurationResolver())->settings(
             [
                 self::PREFIX => [
                     'settings' => ['priceSource' => PriceSource::Stripe->value],
                 ],
             ],
             new PageSettings(PriceSource::Kirby->value),
-        )->configurationOrFail()->settings();
+        );
         $setting = $settings->setting('priceSource');
 
         $this->assertSame(PriceSource::Stripe, $settings->priceSource());
@@ -583,7 +672,7 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testEveryCommerceSettingRetainsIndependentPageAndPhpProvenance(): void
     {
-        $settings = (new ConfigurationResolver())->resolve(
+        $settings = (new ConfigurationResolver())->settings(
             [
                 self::PREFIX => [
                     'settings' => [
@@ -600,7 +689,7 @@ final class ConfigurationResolverTest extends TestCase
                 uiMode: 'hosted',
                 successDestination: '/page-success',
             ),
-        )->configurationOrFail()->settings();
+        );
         $currency = $settings->setting('currency');
         $shipping = $settings->setting('defaultRequiresShipping');
         $uiMode = $settings->setting('uiMode');
@@ -633,29 +722,35 @@ final class ConfigurationResolverTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{array<string, mixed>, string, string|null}>
+     * @return iterable<string, array{Closure, array<string, mixed>, string, string|null}>
      */
     public static function invalidConfigurationProvider(): iterable
     {
+        $configurationResolver = new ConfigurationResolver();
+
         yield 'null root' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => null],
             'configuration.root_invalid',
             null,
         ];
         yield 'scalar root' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => false],
             'configuration.root_invalid',
             null,
         ];
-        yield 'duplicate nested and dotted value' => [
+        yield 'invalid dotted value overrides a valid nested value' => [
+            $configurationResolver->settings(...),
             [
                 self::PREFIX => ['settings' => ['priceSource' => 'kirby']],
-                self::PREFIX . '.settings.priceSource' => 'stripe',
+                self::PREFIX . '.settings.priceSource' => 'invalid',
             ],
-            'configuration.option_duplicate',
+            'configuration.value_invalid',
             'settings.priceSource',
         ];
         yield 'dotted value cannot replace malformed section' => [
+            $configurationResolver->settings(...),
             [
                 self::PREFIX => ['settings' => false],
                 self::PREFIX . '.settings.priceSource' => 'stripe',
@@ -663,217 +758,201 @@ final class ConfigurationResolverTest extends TestCase
             'configuration.type_invalid',
             'settings',
         ];
-        yield 'unknown root key' => [
-            [self::PREFIX => ['other' => true]],
-            'configuration.option_unknown',
-            'other',
-        ];
-        yield 'numeric root key' => [
-            [self::PREFIX => [0 => true]],
-            'configuration.option_unknown',
-            '0',
-        ];
-        yield 'unknown setting' => [
-            [self::PREFIX => ['settings' => ['other' => true]]],
-            'configuration.option_unknown',
-            'settings.other',
-        ];
-        yield 'removed expiration setting' => [
-            [self::PREFIX => ['settings' => ['checkoutExpirationMinutes' => 60]]],
-            'configuration.option_unknown',
-            'settings.checkoutExpirationMinutes',
-        ];
-        yield 'unknown dotted option' => [
-            [self::PREFIX . '.settings.other' => true],
-            'configuration.option_unknown',
-            'settings.other',
+        yield 'explicit null cannot enable the Cart by default' => [
+            $configurationResolver->cartEnabled(...),
+            [self::PREFIX => ['cart.enabled' => null]],
+            'configuration.type_invalid',
+            'cart.enabled',
         ];
         yield 'settings section has wrong type' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => 'stripe']],
             'configuration.type_invalid',
             'settings',
         ];
-        yield 'removed checkout configuration group' => [
-            [self::PREFIX => ['checkout' => ['sessionRequestFactory' => 'factory']]],
-            'configuration.option_unknown',
-            'checkout',
-        ];
         yield 'price source boolean has wrong type' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['priceSource' => false]]],
             'configuration.type_invalid',
             'settings.priceSource',
         ];
         yield 'price source integer has wrong type' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['priceSource' => 0]]],
             'configuration.type_invalid',
             'settings.priceSource',
         ];
         yield 'price source array has wrong type' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['priceSource' => []]]],
             'configuration.type_invalid',
             'settings.priceSource',
         ];
         yield 'empty price source is invalid' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['priceSource' => '']]],
             'configuration.value_invalid',
             'settings.priceSource',
         ];
         yield 'unknown price source is invalid' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['priceSource' => 'remote']]],
             'configuration.value_invalid',
             'settings.priceSource',
         ];
         yield 'currency boolean has wrong type' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['currency' => false]]],
             'configuration.type_invalid',
             'settings.currency',
         ];
         yield 'currency must be uppercase' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['currency' => 'eur']]],
             'configuration.value_invalid',
             'settings.currency',
         ];
         yield 'currency must be supported by Stripe' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['currency' => 'XXX']]],
             'configuration.value_invalid',
             'settings.currency',
         ];
         yield 'shipping default must be boolean' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['defaultRequiresShipping' => 'yes']]],
             'configuration.type_invalid',
             'settings.defaultRequiresShipping',
         ];
         yield 'UI mode must be a string' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['uiMode' => false]]],
             'configuration.type_invalid',
             'settings.uiMode',
         ];
         yield 'UI mode must be supported' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['uiMode' => 'inline']]],
             'configuration.value_invalid',
             'settings.uiMode',
         ];
         yield 'Checkout destination must be a string' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['successDestination' => false]]],
             'configuration.type_invalid',
             'settings.successDestination',
         ];
         yield 'Checkout destination cannot have surrounding whitespace' => [
+            $configurationResolver->settings(...),
             [self::PREFIX => ['settings' => ['returnDestination' => ' /return ']]],
             'configuration.value_invalid',
             'settings.returnDestination',
         ];
         yield 'product section has wrong type' => [
+            $configurationResolver->products(...),
             [self::PREFIX => ['products' => false]],
             'configuration.type_invalid',
             'products',
         ];
         yield 'product resolver must be typed or a Closure' => [
+            $configurationResolver->products(...),
             [self::PREFIX => ['products' => ['resolver' => 'resolver']]],
             'configuration.type_invalid',
             'products.resolver',
         ];
         yield 'shipping section has wrong type' => [
+            $configurationResolver->shippingResolver(...),
             [self::PREFIX => ['shipping' => false]],
             'configuration.type_invalid',
             'shipping',
         ];
         yield 'shipping resolver must be typed or a Closure' => [
+            $configurationResolver->shippingResolver(...),
             [self::PREFIX => ['shipping' => ['resolver' => 'resolver']]],
             'configuration.type_invalid',
             'shipping.resolver',
         ];
-        yield 'unknown shipping option is rejected' => [
-            [self::PREFIX => ['shipping' => ['carrier' => 'custom']]],
-            'configuration.option_unknown',
-            'shipping.carrier',
-        ];
-        yield 'nested and dotted shipping resolvers cannot conflict' => [
-            [
-                self::PREFIX => ['shipping' => ['resolver' => static fn(): null => null]],
-                self::PREFIX . '.shipping.resolver' => static fn(): null => null,
-            ],
-            'configuration.option_duplicate',
-            'shipping.resolver',
-        ];
-        yield 'unknown product field mapping is rejected' => [
-            [self::PREFIX => ['products' => ['fields' => ['stock' => 'stock']]]],
-            'configuration.option_unknown',
-            'products.fields.stock',
+        yield 'non-array product field mapping is rejected' => [
+            $configurationResolver->products(...),
+            [self::PREFIX => ['products' => ['fields' => false]]],
+            'configuration.type_invalid',
+            'products.fields',
         ];
         yield 'invalid product field handle is rejected' => [
+            $configurationResolver->products(...),
             [self::PREFIX => ['products' => ['fields' => ['price' => 'unit.price']]]],
             'configuration.value_invalid',
             'products.fields.price',
         ];
         yield 'duplicate image mappings are rejected' => [
+            $configurationResolver->products(...),
             [self::PREFIX => ['products' => ['fields' => ['images' => ['gallery', 'gallery']]]]],
             'configuration.value_invalid',
             'products.fields.images',
         ];
         yield 'credential has wrong type' => [
+            $configurationResolver->stripe(...),
             [self::PREFIX => ['stripe' => ['secretKey' => false]]],
             'configuration.type_invalid',
             'stripe.secretKey',
         ];
         yield 'blank credential is invalid' => [
+            $configurationResolver->stripe(...),
             [self::PREFIX => ['stripe' => ['secretKey' => '']]],
             'configuration.value_invalid',
             'stripe.secretKey',
         ];
         yield 'credential with surrounding whitespace is invalid' => [
+            $configurationResolver->stripe(...),
             [self::PREFIX => ['stripe' => ['publishableKey' => ' pk_test_private ']]],
             'configuration.value_invalid',
             'stripe.publishableKey',
         ];
-        yield 'recognizable credential modes must match' => [
-            [
-                self::PREFIX => [
-                    'stripe' => [
-                        'secretKey' => 'sk_test_private',
-                        'publishableKey' => 'pk_live_public',
-                    ],
-                ],
-            ],
-            'configuration.credential_mode_mismatch',
-            'stripe.publishableKey',
-        ];
+
         yield 'translation locale must be text' => [
+            $configurationResolver->translations(...),
             [self::PREFIX => ['translations' => [0 => ['label' => 'Label']]]],
             'configuration.translation_invalid',
             'translations',
         ];
         yield 'translation locale cannot be blank' => [
+            $configurationResolver->translations(...),
             [self::PREFIX => ['translations' => [' ' => ['label' => 'Label']]]],
             'configuration.translation_invalid',
             'translations',
         ];
         yield 'translation locale must be a safe locale identifier' => [
+            $configurationResolver->translations(...),
             [self::PREFIX => ['translations' => ['../pt' => ['area.label' => 'Loja']]]],
             'configuration.translation_invalid',
             'translations',
         ];
         yield 'translation locale value must be a map' => [
+            $configurationResolver->translations(...),
             [self::PREFIX => ['translations' => ['en' => 'Label']]],
             'configuration.translation_invalid',
             'translations.en',
         ];
         yield 'translation key cannot be blank' => [
+            $configurationResolver->translations(...),
             [self::PREFIX => ['translations' => ['en' => [' ' => 'Label']]]],
             'configuration.translation_invalid',
             'translations.en',
         ];
         yield 'translation value cannot be blank' => [
+            $configurationResolver->translations(...),
             [self::PREFIX => ['translations' => ['en' => ['label' => ' ']]]],
             'configuration.translation_invalid',
             'translations.en.label',
         ];
         yield 'translation value must use valid UTF-8' => [
+            $configurationResolver->translations(...),
             [self::PREFIX => ['translations' => ['en' => ['label' => "Invalid\xff"]]]],
             'configuration.translation_invalid',
             'translations.en.label',
         ];
         yield 'translation value must be single-line text' => [
+            $configurationResolver->translations(...),
             [self::PREFIX => ['translations' => ['en' => ['label' => "Invalid\nlabel"]]]],
             'configuration.translation_invalid',
             'translations.en.label',
@@ -883,24 +962,41 @@ final class ConfigurationResolverTest extends TestCase
     /** @param array<string, mixed> $options */
     #[DataProvider('invalidConfigurationProvider')]
     public function testReportsStableConfigurationFailures(
+        Closure $resolve,
         array $options,
         string $errorCode,
         ?string $path,
     ): void {
-        $report = $this->resolve($options);
-        $error = $report->error();
+        try {
+            $resolve($options);
+            $this->fail('Expected invalid configuration to be rejected.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame($errorCode, $error->errorCode());
+            $this->assertSame($path, $error->path());
+            $this->assertStringNotContainsString('private', $error->getMessage());
+        }
+    }
 
-        $this->assertFalse($report->isValid());
-        $this->assertNull($report->configuration());
-        $this->assertInstanceOf(ConfigurationException::class, $error);
-        $this->assertSame($errorCode, $error->errorCode());
-        $this->assertSame($path, $error->path());
-        $this->assertStringNotContainsString('private', $error->getMessage());
+    public function testMismatchedKeysBlockCheckoutWithoutBlockingServerAccess(): void
+    {
+        $stripe = (new ConfigurationResolver())->stripe([
+            self::PREFIX . '.stripe.secretKey' => 'sk_test_private',
+            self::PREFIX . '.stripe.publishableKey' => 'pk_live_public',
+        ]);
+        $this->assertSame(CredentialMode::Test, $stripe->secretKeyMode());
+
+        try {
+            $stripe->requireMatchingKeyModes();
+            $this->fail('Expected Checkout to reject mismatched keys.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame('configuration.credential_mode_mismatch', $error->errorCode());
+            $this->assertSame('stripe.publishableKey', $error->path());
+        }
     }
 
     public function testSortsValidTranslationOverridesDeterministically(): void
     {
-        $translations = $this->resolve([
+        $translations = (new ConfigurationResolver())->translations([
             self::PREFIX => [
                 'translations' => [
                     'pt' => [
@@ -910,7 +1006,7 @@ final class ConfigurationResolverTest extends TestCase
                     'en' => ['diagnostics.summary.label' => 'Checks'],
                 ],
             ],
-        ])->configurationOrFail()->translations();
+        ]);
 
         $this->assertSame([
             'en' => ['diagnostics.summary.label' => 'Checks'],
@@ -923,12 +1019,12 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testPublicSettingsExposeOnlySafeRelativeKeys(): void
     {
-        $settings = $this->resolve([
+        $settings = (new ConfigurationResolver())->settings([
             self::PREFIX => [
                 'settings' => ['priceSource' => 'stripe'],
                 'stripe' => ['secretKey' => 'sk_test_private'],
             ],
-        ])->configurationOrFail()->settings();
+        ]);
 
         $this->assertSame(
             [
@@ -968,7 +1064,7 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testCredentialConfigurationCannotLeakThroughDebuggingOrSerialization(): void
     {
-        $stripe = $this->resolve([
+        $stripe = (new ConfigurationResolver())->stripe([
             self::PREFIX => [
                 'stripe' => [
                     'secretKey' => 'sk_test_private-value',
@@ -976,7 +1072,7 @@ final class ConfigurationResolverTest extends TestCase
                     'webhookSecret' => 'whsec_private-value',
                 ],
             ],
-        ])->configurationOrFail()->stripe();
+        ]);
 
         ob_start();
         var_dump($stripe);
@@ -994,19 +1090,12 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testConfigurationErrorsDoNotRetainCredentialArgumentsInTheirTrace(): void
     {
-        $error = $this->resolve([
-            self::PREFIX => [
-                'stripe' => [
-                    'secretKey' => ' sk_test_private-trace-value ',
-                ],
-            ],
-        ])->error();
-
-        $this->assertInstanceOf(ConfigurationException::class, $error);
-        $this->assertStringNotContainsString(
-            'private-trace-value',
-            print_r($error->getTrace(), true),
-        );
+        try {
+            (new ConfigurationResolver())->stripe([self::PREFIX . '.stripe.secretKey' => ' sk_test_private-trace-value ']);
+            $this->fail('Expected invalid credentials to be rejected.');
+        } catch (ConfigurationException $error) {
+            $this->assertStringNotContainsString('private-trace-value', print_r($error->getTrace(), true));
+        }
     }
 
     public function testConfigurationErrorsCanRetainASafeUnderlyingCause(): void
@@ -1020,11 +1109,5 @@ final class ConfigurationResolverTest extends TestCase
 
         $this->assertSame($cause, $error->getPrevious());
         $this->assertStringNotContainsString($cause->getMessage(), $error->getMessage());
-    }
-
-    /** @param array<string, mixed> $options */
-    private function resolve(#[SensitiveParameter] array $options): ConfigurationReport
-    {
-        return (new ConfigurationResolver())->resolve($options);
     }
 }

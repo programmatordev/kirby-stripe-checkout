@@ -107,10 +107,11 @@ The view shows the latest sanitized report from Kirby's cache when it matches th
 
 A role with both `diagnostics.read` and `housekeeping.run` can also start one housekeeping batch after confirming its retention effects. The action uses the same runner, batch limit, continuation state and non-overlapping lock as the CLI command. The refreshed view shows the latest retained outcome; it does not start a scheduler or an independent cleanup flow.
 
-Configuration errors expose a stable code and safe option path:
+Diagnostics reports independent configuration problems together. For example, a broken Cart renderer and an invalid shipping zone each get a separate entry. Each check reports its first failure with a stable code and a safe option path. After fixing it, check again for any remaining issues in that section.
 
-- `configuration.root_invalid`, `configuration.option_duplicate`, `configuration.option_unknown`, `configuration.type_invalid`, `configuration.value_invalid`, and `configuration.combination_invalid` identify malformed options.
-- `configuration.required_missing`, `configuration.setting_locked`, `configuration.credential_missing`, `configuration.credential_mode_mismatch`, and `configuration.translation_invalid` identify operation or setup failures.
+- `configuration.root_invalid`, `configuration.type_invalid` and `configuration.value_invalid` identify malformed options or values.
+- `configuration.option_unknown` identifies an unsupported property inside a shipping zone or custom field definition. Diagnostics ignores unrecognized PHP option names.
+- `configuration.required_missing`, `configuration.credential_missing`, `configuration.credential_mode_mismatch` and `configuration.translation_invalid` identify operation or setup failures.
 - `persistence.model_mismatch`, `persistence.owner_mismatch`, `persistence.schema_unsupported`, `persistence.content_invalid`, `persistence.write_failed`, and `persistence.verify_failed` identify protected Page failures.
 
 Fix the reported PHP configuration path. For Page ownership errors, move unrelated content away from the fixed `stripe-checkout` ID before trying again. Diagnostics never include the rejected value for a sensitive path.

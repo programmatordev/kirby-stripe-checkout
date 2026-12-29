@@ -60,17 +60,14 @@ final class CatalogueTest extends TestCase
 
     public function testUnknownSuffixIsRejectedWithASafePath(): void
     {
-        $report = (new ConfigurationResolver())->resolve([
-            'programmatordev.stripe-checkout' => [
-                'translations' => [
-                    'en' => ['settings.typo' => 'Typo'],
-                ],
-            ],
-        ]);
-        $error = $report->error();
-
-        $this->assertInstanceOf(ConfigurationException::class, $error);
-        $this->assertSame('configuration.translation_invalid', $error->errorCode());
-        $this->assertSame('translations.en.settings.typo', $error->path());
+        try {
+            (new ConfigurationResolver())->translations([
+                'programmatordev.stripe-checkout.translations' => ['en' => ['settings.typo' => 'Typo']],
+            ]);
+            $this->fail('Expected an unknown translation suffix to be rejected.');
+        } catch (ConfigurationException $error) {
+            $this->assertSame('configuration.translation_invalid', $error->errorCode());
+            $this->assertSame('translations.en.settings.typo', $error->path());
+        }
     }
 }

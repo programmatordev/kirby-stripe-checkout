@@ -9,9 +9,9 @@ use Kirby\Exception\NotFoundException;
 use Kirby\Http\Url;
 use Kirby\Uuid\Uuid;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
-use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
+use ProgrammatorDev\StripeCheckout\Configuration\Settings;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 
 /** @internal Resolves the active destinations independently so Diagnostics can report both problems at once. */
@@ -26,10 +26,11 @@ final readonly class CheckoutDestinationResolver
 
     public function __construct(
         private App $kirby,
-        Configuration $configuration,
+        Settings $settings,
+        CredentialMode $secretKeyMode,
         private ?string $languageCode,
     ) {
-        $this->requiresHttps = $configuration->stripe()->secretKeyMode() !== CredentialMode::Test;
+        $this->requiresHttps = $secretKeyMode !== CredentialMode::Test;
         // Stripe returns to this site even when both configured destinations are external.
         $this->siteUrl = CheckoutUrlValidator::normalize(
             value: $kirby->site()->url($languageCode),
@@ -37,7 +38,6 @@ final readonly class CheckoutDestinationResolver
             path: 'site.url',
         );
 
-        $settings = $configuration->settings();
         $activeDestinations = ['successDestination' => $settings->successDestination()];
 
         if ($settings->uiMode() === UiMode::Hosted) {

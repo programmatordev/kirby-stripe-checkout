@@ -63,7 +63,7 @@ return [
 ];
 ```
 
-A mapping tells the resolver where to read content. It does not create aliases or new Page methods. Unknown mapping keys, invalid field handles, and duplicate image fields are rejected.
+A mapping tells the resolver where to read content. It does not create aliases or new Page methods. The resolver ignores unknown mapping names and keeps the defaults for omitted mappings. It rejects invalid field handles and duplicate image fields.
 
 The available mappings and defaults are:
 

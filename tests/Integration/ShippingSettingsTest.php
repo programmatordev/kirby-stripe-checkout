@@ -18,6 +18,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingZoneScope;
 use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
+use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 
 final class ShippingSettingsTest extends KirbyTestCase
 {
@@ -217,8 +218,12 @@ final class ShippingSettingsTest extends KirbyTestCase
     public function testPhpZonesCanUsePageOwnedCurrency(): void
     {
         $this->environment->close();
-        $this->environment = \ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment::start(options: [
+        $this->environment = KirbyTestEnvironment::start(options: [
             'programmatordev.stripe-checkout.settings.shippingZones' => [self::fallbackZone()],
+            'programmatordev.stripe-checkout.translations' => ['en' => [
+                'area.label' => 'Tickets',
+                'cart.configuration_invalid' => 'Please try later.',
+            ]],
         ]);
         $this->kirby = $this->environment->app();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
@@ -227,6 +232,8 @@ final class ShippingSettingsTest extends KirbyTestCase
         $option = $settings->shippingZones()[0]->options()[0];
 
         $this->assertSame('EUR', $option->amount()->getCurrency()->getCurrencyCode());
+        $this->assertSame('Tickets', $this->kirby->translation('en')->get('programmatordev.stripe-checkout.area.label'));
+        $this->assertSame('Please try later.', Catalogue::translate('cart.configuration_invalid', $this->kirby));
         $this->assertTrue($page->blueprint()->field('shippingZones')['disabled'] ?? false);
         $this->assertFalse($page->blueprint()->field('currency')['disabled'] ?? false);
     }

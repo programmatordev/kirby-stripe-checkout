@@ -926,7 +926,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         ]);
         /** @var array<string, mixed> $options */
         $options = $this->kirby->options();
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve($options)->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings($options));
         $eligibleAt = $createdAt->add(new DateInterval('P7D'));
         $this->assertFalse($store->deleteEligible(uuid: $pageUuid, policy: $policy, now: $eligibleAt->sub(new DateInterval('PT1S'))));
         $this->assertNotNull($store->order($pageUuid));
@@ -977,7 +977,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         });
         /** @var array<string, mixed> $options */
         $options = $this->kirby->options();
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve($options)->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings($options));
         $createdAt = OrderData::date($store->data($page)['createdAt']);
         $this->assertFalse($store->deleteEligible($pageUuid, $policy, $createdAt->modify('+1 day')));
         $this->assertFalse($store->deleteManually(
@@ -1018,7 +1018,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         ]);
         $store = new OrderPageStore($this->kirby);
         $pageUuid = self::uuidString($this->createOrder());
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings([]));
         $future = new DateTimeImmutable('+8 days');
         $this->assertFalse($store->deleteManually($pageUuid, $future));
         $store->update($pageUuid, static fn(array $data): array => [
@@ -1121,7 +1121,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
             'taxTotal' => '0',
             'total' => '16.00',
         ]);
-        $policy = new RetentionPolicy((new ConfigurationResolver())->resolve([])->configurationOrFail()->settings());
+        $policy = new RetentionPolicy((new ConfigurationResolver())->settings([]));
         $future = new DateTimeImmutable('+31 days');
         $this->assertTrue($policy->isEligible($store->data($failed), $future));
         $store->update($pageUuid, static fn(array $data): array => [

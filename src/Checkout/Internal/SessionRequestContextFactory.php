@@ -88,7 +88,8 @@ final class SessionRequestContextFactory
     {
         $checkoutDestinationResolver = new CheckoutDestinationResolver(
             kirby: $this->kirby,
-            configuration: $configuration,
+            settings: $configuration->settings(),
+            secretKeyMode: $configuration->stripe()->secretKeyMode(),
             languageCode: $this->resolveLanguage($languageCode)?->code(),
         );
 

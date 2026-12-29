@@ -133,6 +133,15 @@ final class TaxCodeFieldTest extends KirbyTestCase
         $this->assertSame($fieldPriceSource, $props['priceSource']);
     }
 
+    public function testInvalidCredentialsDoNotHideTheStoreSettingsForVariants(): void
+    {
+        $page = $this->restart(secretKey: ' ');
+        $props = Form::for($page)->field('options')->toArray();
+
+        $this->assertTrue($props['automaticTax']);
+        $this->assertSame('EUR', $props['currency']);
+    }
+
     public function testFirstLoadRefreshesAndFreshReadsDoNotFetchAgain(): void
     {
         $page = $this->restart(secretKey: 'sk_test_tax_field');

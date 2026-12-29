@@ -1509,7 +1509,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         ]);
         $this->registerTestHooks();
 
-        return (new RuntimeFactory($this->kirby))->configurationReport()->configurationOrFail();
+        return (new RuntimeFactory($this->kirby))->checkoutConfiguration();
     }
 
     private function checkoutContext(

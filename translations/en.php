@@ -834,7 +834,6 @@ return [
     'programmatordev.stripe-checkout.credentialMode.live' => 'live',
     'programmatordev.stripe-checkout.credentialMode.unknown' => 'unknown',
     'programmatordev.stripe-checkout.error.configuration.root_invalid' => 'The Stripe Checkout option root must be an array.',
-    'programmatordev.stripe-checkout.error.configuration.option_duplicate' => 'The same option was configured more than once.',
     'programmatordev.stripe-checkout.error.configuration.option_unknown' => 'An unknown Stripe Checkout option was configured.',
     'programmatordev.stripe-checkout.error.configuration.type_invalid' => 'A Stripe Checkout option has the wrong type.',
     'programmatordev.stripe-checkout.error.configuration.value_invalid' => 'A Stripe Checkout option has an invalid value.',

@@ -10,10 +10,12 @@ use Kirby\Uuid\Uuid;
 use Kirby\Uuid\Uuids;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutDestinationResolver;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
-use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
+use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
+use ProgrammatorDev\StripeCheckout\Configuration\Settings;
+use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Exception\HousekeepingException;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingRunStatus;
@@ -59,89 +61,7 @@ final class LocalDiagnostics
             $this->storageWriteAccess(),
         ];
 
-        $runtime = new RuntimeFactory($this->kirby);
-        $configurationReport = $runtime->configurationReport();
-
-        if ($configurationReport->isValid() === false) {
-            $error = $configurationReport->error();
-            $checks[] = $this->failure(
-                code: 'configuration',
-                error: $error,
-                affectedOperations: ['checkout', 'webhook', 'order_sync', 'housekeeping', 'remote_diagnostics'],
-            );
-
-            foreach (['secretKey', 'publishableKey', 'webhookSecret'] as $id) {
-                $checks[] = $this->check($id, DiagnosticStatus::NotVerifiable, 'credential.unknown');
-            }
-
-            $checks[] = $this->check('currency', DiagnosticStatus::NotVerifiable, 'setting.unknown');
-
-        } else {
-            $checks[] = $this->check('configuration', DiagnosticStatus::Pass, 'configuration.ready');
-            $configuration = $configurationReport->configurationOrFail();
-            $stripe = $configuration->stripe();
-            $settings = $configuration->settings();
-
-            if ($settings->usesLocalTaxCodes()) {
-                $checks[] = $this->taxCodes($runtime);
-            }
-
-            if ($settings->priceSource() === PriceSource::Stripe) {
-                $checks[] = $this->prices($runtime, $settings->currency());
-            }
-
-            $checks[] = $this->credential(
-                code: 'secretKey',
-                configured: $stripe->hasSecretKey(),
-                mode: $stripe->secretKeyMode(),
-                affectedOperations: ['checkout', 'webhook', 'order_sync', 'housekeeping', 'remote_diagnostics'],
-            );
-            $isEmbedded = $settings->uiMode() === UiMode::Embedded;
-            $checks[] = match (true) {
-                $stripe->hasUnrecognizedPublishableKey() => $this->check(
-                    code: 'publishableKey',
-                    status: $isEmbedded ? DiagnosticStatus::Fail : DiagnosticStatus::Warning,
-                    messageKey: 'credential.invalidPublishableKey',
-                    affectedOperations: $isEmbedded ? ['checkout'] : [],
-                ),
-                $isEmbedded || $stripe->hasPublishableKey() => $this->credential(
-                    code: 'publishableKey',
-                    configured: $stripe->hasPublishableKey(),
-                    mode: $stripe->publishableKeyMode(),
-                    affectedOperations: ['checkout'],
-                ),
-                default => $this->check('publishableKey', DiagnosticStatus::Pass, 'credential.notRequired'),
-            };
-            $checks[] = $stripe->hasWebhookSecret()
-                ? $this->check('webhookSecret', DiagnosticStatus::Pass, 'webhookSecret.configured')
-                : $this->check(
-                    code: 'webhookSecret',
-                    status: DiagnosticStatus::Warning,
-                    messageKey: 'credential.missing',
-                    affectedOperations: ['webhook'],
-                );
-            $currency = $settings->currency();
-            $checks[] = $currency === null
-                ? $this->check('currency', DiagnosticStatus::Warning, 'setting.missing', affectedOperations: ['checkout'])
-                : $this->check('currency', DiagnosticStatus::Pass, 'setting.ready');
-            $checks = [...$checks, ...$this->destinationChecks($configuration)];
-        }
-
-        try {
-            $hubPage = (new StripeCheckoutPageStore($this->kirby))->page();
-            $checks[] = $hubPage === null
-                ? $this->check('hubPage', DiagnosticStatus::Warning, 'hubPage.missing')
-                : $this->check('hubPage', DiagnosticStatus::Pass, 'hubPage.ready');
-        } catch (ConfigurationException $error) {
-            $checks[] = $this->failure(
-                code: 'hubPage',
-                error: $error,
-                messageKey: 'hubPage.invalid',
-                affectedOperations: ['panel'],
-            );
-        }
-
-        $checks = [...$checks, ...$this->orderChecks()];
+        $checks = [...$checks, ...$this->configurationChecks(), ...$this->orderChecks()];
 
         if ((new OrderHookDispatcher($this->kirby))->hasFailedDeletionDelivery()) {
             $checks[] = $this->check('lifecycleDeletion', DiagnosticStatus::Warning, 'lifecycleDeletion.failed');
@@ -153,7 +73,192 @@ final class LocalDiagnostics
     }
 
     /** @return list<DiagnosticCheck> */
-    private function destinationChecks(Configuration $configuration): array
+    private function configurationChecks(): array
+    {
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $configurationResolver = new ConfigurationResolver(languageCode: $this->kirby->languageCode());
+
+        $options = $this->kirby->options();
+        $errors = [];
+        $settings = null;
+        $stripe = null;
+
+        // Report the Page separately so an invalid PHP override cannot make a readable Page look corrupt.
+        try {
+            $pageSettings = (new StripeCheckoutPageStore($this->kirby))->settings();
+            $hubPage = $pageSettings === null
+                ? $this->check('hubPage', DiagnosticStatus::Warning, 'hubPage.missing')
+                : $this->check('hubPage', DiagnosticStatus::Pass, 'hubPage.ready');
+
+            try {
+                $settings = $configurationResolver->settings($options, $pageSettings);
+            } catch (ConfigurationException $error) {
+                $errors['settings'] = $error;
+            }
+        } catch (ConfigurationException $error) {
+            $hubPage = $this->failure('hubPage', $error, 'hubPage.invalid', [
+                AffectedOperation::PANEL,
+                AffectedOperation::CART,
+                AffectedOperation::CHECKOUT,
+                AffectedOperation::HOUSEKEEPING,
+            ]);
+        }
+
+        try {
+            $stripe = $runtimeFactory->stripeConfiguration();
+        } catch (ConfigurationException $error) {
+            $errors['stripe'] = $error;
+        }
+
+        // Resolve the same options as their callers without executing store callbacks.
+        $sections = [
+            'cart' => $configurationResolver->cartEnabled(...),
+            'cartRenderer' => $configurationResolver->cartRenderer(...),
+            'products' => $configurationResolver->products(...),
+            'shipping' => $configurationResolver->shippingResolver(...),
+            'orders' => $configurationResolver->orderNumberFormatter(...),
+            'housekeeping' => $configurationResolver->housekeeping(...),
+            'translations' => $configurationResolver->translations(...),
+        ];
+
+        foreach ($sections as $section => $resolve) {
+            try {
+                $resolve($options);
+            } catch (ConfigurationException $error) {
+                $errors[$section] = $error;
+            }
+        }
+
+        $checks = $this->configurationFailures($errors);
+
+        if ($checks === [] && $settings !== null) {
+            $checks[] = $this->check('configuration', DiagnosticStatus::Pass, 'configuration.ready');
+        }
+
+        $checks = [...$checks, $hubPage, ...$this->credentialChecks($stripe, $settings)];
+        $checks[] = match (true) {
+            $settings === null => $this->check('currency', DiagnosticStatus::NotVerifiable, 'setting.unknown'),
+            $settings->currency() === null => $this->check(
+                'currency',
+                DiagnosticStatus::Warning,
+                'setting.missing',
+                affectedOperations: [AffectedOperation::CART, AffectedOperation::CHECKOUT],
+            ),
+            default => $this->check('currency', DiagnosticStatus::Pass, 'setting.ready'),
+        };
+
+        if ($settings === null || $stripe === null) {
+            return $checks;
+        }
+
+        if ($settings->usesLocalTaxCodes()) {
+            $checks[] = $this->taxCodes($runtimeFactory);
+        }
+
+        if ($settings->priceSource() === PriceSource::Stripe) {
+            $checks[] = $this->prices($runtimeFactory, $settings->currency());
+        }
+
+        return [...$checks, ...$this->destinationChecks($settings, $stripe->secretKeyMode())];
+    }
+
+    /**
+     * @param array<string, ConfigurationException> $errors
+     * @return list<DiagnosticCheck>
+     */
+    private function configurationFailures(array $errors): array
+    {
+        $failures = [];
+
+        foreach ($errors as $section => $error) {
+            if ($error->errorCode() === ConfigurationErrorCode::ROOT_INVALID) {
+                return [$this->failure('configuration', $error, affectedOperations: [
+                    AffectedOperation::CART,
+                    ...AffectedOperation::STRIPE_SERVER_OPERATIONS,
+                ])];
+            }
+
+            $affectedOperations = match ($section) {
+                'settings' => [AffectedOperation::CART, AffectedOperation::CHECKOUT, AffectedOperation::HOUSEKEEPING],
+                'stripe' => AffectedOperation::STRIPE_SERVER_OPERATIONS,
+                'cart' => [AffectedOperation::CART],
+                'cartRenderer' => [AffectedOperation::CART_HTML],
+                'products', 'shipping' => [AffectedOperation::CART, AffectedOperation::CHECKOUT],
+                'orders' => [AffectedOperation::CHECKOUT],
+                'housekeeping' => [AffectedOperation::HOUSEKEEPING],
+                default => [],
+            };
+
+            // A malformed Cart group blocks the whole Cart. Report it once, before the narrower renderer check.
+            $failures[$error->path()] ??= $this->failure('configuration.' . $section, $error, affectedOperations: $affectedOperations);
+        }
+
+        return array_values($failures);
+    }
+
+    /** @return list<DiagnosticCheck> */
+    private function credentialChecks(?StripeConfiguration $stripe, ?Settings $settings): array
+    {
+        if ($stripe === null) {
+            $checks = [];
+
+            foreach (['secretKey', 'publishableKey', 'webhookSecret'] as $id) {
+                $checks[] = $this->check($id, DiagnosticStatus::NotVerifiable, 'credential.unknown');
+            }
+
+            return $checks;
+        }
+
+        $checks = [];
+        $checks[] = $this->credential(
+            code: 'secretKey',
+            configured: $stripe->hasSecretKey(),
+            mode: $stripe->secretKeyMode(),
+            affectedOperations: AffectedOperation::STRIPE_SERVER_OPERATIONS,
+        );
+        $checks[] = $this->publishableKey($stripe, $settings);
+        $checks[] = $stripe->hasWebhookSecret()
+            ? $this->check('webhookSecret', DiagnosticStatus::Pass, 'webhookSecret.configured')
+            : $this->check(
+                code: 'webhookSecret',
+                status: DiagnosticStatus::Warning,
+                messageKey: 'credential.missing',
+                affectedOperations: [AffectedOperation::CHECKOUT, AffectedOperation::WEBHOOK],
+            );
+
+        return $checks;
+    }
+
+    private function publishableKey(StripeConfiguration $stripe, ?Settings $settings): DiagnosticCheck
+    {
+        try {
+            $stripe->requireMatchingKeyModes();
+        } catch (ConfigurationException $error) {
+            return $this->failure('publishableKey', $error, affectedOperations: [AffectedOperation::CHECKOUT]);
+        }
+
+        $isEmbedded = $settings?->uiMode() === UiMode::Embedded;
+
+        return match (true) {
+            $stripe->hasUnrecognizedPublishableKey() => $this->check(
+                code: 'publishableKey',
+                status: $isEmbedded ? DiagnosticStatus::Fail : DiagnosticStatus::Warning,
+                messageKey: 'credential.invalidPublishableKey',
+                affectedOperations: $isEmbedded ? [AffectedOperation::CHECKOUT] : [],
+            ),
+            $isEmbedded || $stripe->hasPublishableKey() => $this->credential(
+                code: 'publishableKey',
+                configured: $stripe->hasPublishableKey(),
+                mode: $stripe->publishableKeyMode(),
+                affectedOperations: [AffectedOperation::CHECKOUT],
+            ),
+            $settings === null => $this->check('publishableKey', DiagnosticStatus::NotVerifiable, 'credential.unknown'),
+            default => $this->check('publishableKey', DiagnosticStatus::Pass, 'credential.notRequired'),
+        };
+    }
+
+    /** @return list<DiagnosticCheck> */
+    private function destinationChecks(Settings $settings, CredentialMode $secretKeyMode): array
     {
         // Order identity already reports disabled UUIDs. Kirby cannot recognize saved Page references in that state.
         if (Uuids::enabled() === false) {
@@ -163,14 +268,14 @@ final class LocalDiagnostics
         try {
             $checkoutDestinationResolver = new CheckoutDestinationResolver(
                 kirby: $this->kirby,
-                configuration: $configuration,
+                settings: $settings,
+                secretKeyMode: $secretKeyMode,
                 languageCode: $this->kirby->languageCode(),
             );
         } catch (ConfigurationException) {
-            return [$this->check('siteUrl', DiagnosticStatus::Fail, 'siteUrl.invalid', affectedOperations: ['checkout'])];
+            return [$this->check('siteUrl', DiagnosticStatus::Fail, 'siteUrl.invalid', affectedOperations: [AffectedOperation::CHECKOUT])];
         }
 
-        $settings = $configuration->settings();
         $checks = [];
 
         foreach ($checkoutDestinationResolver->activeNames() as $name) {
@@ -184,7 +289,7 @@ final class LocalDiagnostics
                     $isLocked => 'destination.invalidPhp',
                     default => 'destination.invalid',
                 };
-                $checks[] = $this->check($name, DiagnosticStatus::Warning, $messageKey, affectedOperations: ['checkout']);
+                $checks[] = $this->check($name, DiagnosticStatus::Warning, $messageKey, affectedOperations: [AffectedOperation::CHECKOUT]);
 
                 continue;
             }
@@ -239,7 +344,11 @@ final class LocalDiagnostics
                     status: DiagnosticStatus::Fail,
                     messageKey: 'orders.invalidChildren',
                     context: ['count' => (string) $invalidCount],
-                    affectedOperations: ['webhook', 'order_sync', 'housekeeping'],
+                    affectedOperations: [
+                        AffectedOperation::WEBHOOK,
+                        AffectedOperation::ORDER_SYNC,
+                        AffectedOperation::HOUSEKEEPING,
+                    ],
                 ),
                 default => $this->check('orders', DiagnosticStatus::Pass, 'orders.ready'),
             };
@@ -278,7 +387,12 @@ final class LocalDiagnostics
                 status: DiagnosticStatus::Fail,
                 messageKey: 'orders.invalid',
                 context: ['code' => $error->errorCode()],
-                affectedOperations: ['checkout', 'webhook', 'order_sync', 'housekeeping'],
+                affectedOperations: [
+                    AffectedOperation::CHECKOUT,
+                    AffectedOperation::WEBHOOK,
+                    AffectedOperation::ORDER_SYNC,
+                    AffectedOperation::HOUSEKEEPING,
+                ],
             )];
         }
     }
@@ -293,7 +407,7 @@ final class LocalDiagnostics
                 status: DiagnosticStatus::Fail,
                 messageKey: 'housekeepingRun.invalid',
                 context: ['code' => $error->errorCode()],
-                affectedOperations: ['housekeeping'],
+                affectedOperations: [AffectedOperation::HOUSEKEEPING],
             );
         }
 
@@ -357,7 +471,7 @@ final class LocalDiagnostics
                 status: DiagnosticStatus::Fail,
                 messageKey: 'webhookRoute.invalid',
                 context: ['url' => $url],
-                affectedOperations: ['webhook'],
+                affectedOperations: [AffectedOperation::WEBHOOK],
             );
     }
 
@@ -389,7 +503,12 @@ final class LocalDiagnostics
                 status: DiagnosticStatus::Fail,
                 messageKey: 'storageWriteAccess.unavailable',
                 context: $context,
-                affectedOperations: ['checkout', 'webhook', 'order_sync', 'housekeeping'],
+                affectedOperations: [
+                    AffectedOperation::CHECKOUT,
+                    AffectedOperation::WEBHOOK,
+                    AffectedOperation::ORDER_SYNC,
+                    AffectedOperation::HOUSEKEEPING,
+                ],
             );
     }
 
@@ -470,7 +589,7 @@ final class LocalDiagnostics
                 code: 'orderIdentity',
                 status: DiagnosticStatus::Fail,
                 messageKey: 'orderIdentity.disabled',
-                affectedOperations: ['checkout'],
+                affectedOperations: [AffectedOperation::CHECKOUT],
             );
         }
 
@@ -497,7 +616,7 @@ final class LocalDiagnostics
                 code: 'orderIdentity',
                 status: DiagnosticStatus::Fail,
                 messageKey: 'orderIdentity.incompatible',
-                affectedOperations: ['checkout'],
+                affectedOperations: [AffectedOperation::CHECKOUT],
             );
         }
 
@@ -507,13 +626,13 @@ final class LocalDiagnostics
     /** @param list<string> $affectedOperations */
     private function failure(
         string $code,
-        ?ConfigurationException $error,
+        ConfigurationException $error,
         string $messageKey = 'configuration.invalid',
         array $affectedOperations = [],
     ): DiagnosticCheck {
         return $this->check($code, DiagnosticStatus::Fail, $messageKey, [
-            'code' => $error?->errorCode() ?? ConfigurationErrorCode::ROOT_INVALID,
-            'path' => $error?->path() ?? 'programmatordev.stripe-checkout',
+            'code' => $error->errorCode(),
+            'path' => $error->path() ?? 'programmatordev.stripe-checkout',
         ], $affectedOperations);
     }
 

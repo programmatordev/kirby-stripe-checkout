@@ -13,6 +13,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\SessionRequestContextFactor
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\Configuration;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
+use ProgrammatorDev\StripeCheckout\Configuration\PageSettings;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
@@ -56,9 +57,7 @@ final class SessionRequestContextTest extends KirbyTestCase
             'cancelDestination' => 'HTTPS://merchant.example/Cancel?keep=AbC#section',
             'returnDestination' => '//unused.example/return',
         ]);
-        $configuration = (new ConfigurationResolver())
-            ->resolve([], $store->settings())
-            ->configurationOrFail();
+        $configuration = $this->configuration([], $store->settings());
         $order = $this->order(languageCode: 'pt');
         $factory = new SessionRequestContextFactory($this->kirby);
         $context = $factory->create(
@@ -285,11 +284,15 @@ final class SessionRequestContextTest extends KirbyTestCase
     }
 
     /** @param array<string, mixed> $options */
-    private function configuration(array $options): Configuration
+    private function configuration(array $options, ?PageSettings $pageSettings = null): Configuration
     {
-        return (new ConfigurationResolver())->resolve([
-            self::PREFIX => $options,
-        ])->configurationOrFail();
+        $configurationResolver = new ConfigurationResolver();
+        $options = [self::PREFIX => $options];
+
+        return new Configuration(
+            settings: $configurationResolver->settings($options, $pageSettings),
+            stripe: $configurationResolver->stripe($options),
+        );
     }
 
     private function order(

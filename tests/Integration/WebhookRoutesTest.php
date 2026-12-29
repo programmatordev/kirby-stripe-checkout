@@ -653,8 +653,18 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertSame('payment.requiresAction', $this->delivered[2]->type()->value);
     }
 
-    public function testDispatchesACompletedCheckoutThroughTheRealRuntime(): void
+    /** @return iterable<string, array{array<string, mixed>}> */
+    public static function cacheOptions(): iterable
     {
+        yield 'nested' => [['programmatordev.stripe-checkout' => ['cache' => ['prices' => false]]]];
+        yield 'dotted' => [['programmatordev.stripe-checkout.cache.prices' => false]];
+    }
+
+    /** @param array<string, mixed> $options */
+    #[DataProvider('cacheOptions')]
+    public function testDispatchesACompletedCheckoutThroughTheRealRuntime(array $options): void
+    {
+        $this->kirby = $this->kirby->clone(['options' => $options]);
         $this->provider->session['status'] = 'complete';
         $this->provider->session['payment_status'] = 'paid';
         $this->provider->paymentIntent['status'] = 'succeeded';

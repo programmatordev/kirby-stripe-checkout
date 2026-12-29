@@ -10,6 +10,7 @@ use Kirby\Form\Field\InfoField;
 use Kirby\Form\Field\InputField;
 use Kirby\Reflection\Attributes\Prop;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Internal\ProductOptionsDefinition;
 use ProgrammatorDev\StripeCheckout\Product\Internal\ProductOptionsSchema;
@@ -58,7 +59,13 @@ final class OptionsField extends InputField
         /** @var array<string, mixed> $props */
         $props = parent::props();
         $runtime = new RuntimeFactory($this->kirby());
-        $settings = $runtime->configurationReport()->configuration()?->settings();
+
+        try {
+            $settings = $runtime->settings();
+        } catch (ConfigurationException) {
+            $settings = null;
+        }
+
         $automaticTax = $settings?->automaticTax() ?? false;
         $taxCodesReadable = PluginPermissions::allows($this->kirby(), 'taxCodes.read');
         $priceSource = $this->priceSource !== null && $this->priceSource !== ''
@@ -66,7 +73,9 @@ final class OptionsField extends InputField
             : ($settings?->priceSource() ?? PriceSource::Kirby);
 
         // A blueprint can override the store's price source. Refresh only when this field shows the Tax Code picker.
-        if ($taxCodesReadable && $automaticTax && $priceSource === PriceSource::Kirby) {
+        $showsTaxCodePicker = $taxCodesReadable && $automaticTax && $priceSource === PriceSource::Kirby;
+
+        if ($showsTaxCodePicker && $runtime->hasStripeServerKey()) {
             $runtime->taxCodeCatalogue()->load();
         }
 

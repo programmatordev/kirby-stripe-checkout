@@ -72,7 +72,12 @@ final readonly class RemoteDiagnostics
                 status: DiagnosticStatus::Fail,
                 messageKey: 'stripeAccount.modeMismatch',
                 context: $context,
-                affectedOperations: ['checkout', 'webhook', 'order_sync', 'housekeeping'],
+                affectedOperations: [
+                    AffectedOperation::CHECKOUT,
+                    AffectedOperation::WEBHOOK,
+                    AffectedOperation::ORDER_SYNC,
+                    AffectedOperation::HOUSEKEEPING,
+                ],
             );
         }
 
@@ -94,7 +99,7 @@ final readonly class RemoteDiagnostics
                 status: DiagnosticStatus::Fail,
                 messageKey: 'stripeWebhook.canonicalInvalid',
                 context: ['url' => $this->canonicalWebhookUrl],
-                affectedOperations: ['webhook'],
+                affectedOperations: [AffectedOperation::WEBHOOK],
             );
         }
 
@@ -129,7 +134,7 @@ final readonly class RemoteDiagnostics
                     'mode' => $mode->value,
                     'url' => $this->canonicalWebhookUrl,
                 ],
-                affectedOperations: $mode === CredentialMode::Live ? ['webhook'] : [],
+                affectedOperations: $mode === CredentialMode::Live ? [AffectedOperation::WEBHOOK] : [],
             );
         }
 
@@ -192,7 +197,7 @@ final readonly class RemoteDiagnostics
                 status: $mode === CredentialMode::Live ? DiagnosticStatus::Fail : DiagnosticStatus::Warning,
                 messageKey: 'stripeWebhook.incomplete',
                 context: $context,
-                affectedOperations: $mode === CredentialMode::Live ? ['webhook'] : [],
+                affectedOperations: $mode === CredentialMode::Live ? [AffectedOperation::WEBHOOK] : [],
             );
         }
 
@@ -240,8 +245,8 @@ final readonly class RemoteDiagnostics
         // A failed diagnostic read does not prove commerce is unavailable; rejected credentials do.
         $affectedOperations = match (true) {
             $error->errorCode() !== DiagnosticsErrorCode::AUTHENTICATION_FAILED => [],
-            $code === 'stripeAccount' => ['checkout', 'webhook', 'order_sync', 'housekeeping', 'remote_diagnostics'],
-            default => ['webhook', 'remote_diagnostics'],
+            $code === 'stripeAccount' => AffectedOperation::STRIPE_SERVER_OPERATIONS,
+            default => [AffectedOperation::WEBHOOK, AffectedOperation::REMOTE_DIAGNOSTICS],
         };
 
         return new DiagnosticCheck(

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Configuration;
 
 use Closure;
+use Kirby\Toolkit\A;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Collection\BillingAddressCollection;
 use ProgrammatorDev\StripeCheckout\Collection\NameCollectionMode;
@@ -20,201 +21,61 @@ use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 use SensitiveParameter;
 
 /**
- * Validates operation inputs and resolves the initial immutable configuration.
+ * Validates the options requested by each operation. Diagnostics checks all sections.
  *
  * @internal
  */
 final class ConfigurationResolver
 {
-    private const ROOT_KEYS = ['cart', 'housekeeping', 'orders', 'products', 'settings', 'shipping', 'stripe', 'translations'];
-    private const PRODUCT_FIELD_KEYS = [
-        'name',
-        'description',
-        'images',
-        'sku',
-        'price',
-        'stripePrice',
-        'taxCode',
-        'requiresShipping',
-        'options',
-    ];
-    private const PRODUCT_KEYS = ['fields', 'resolver'];
+    private const PREFIX = 'programmatordev.stripe-checkout';
     private const STRIPE_KEYS = ['publishableKey', 'secretKey', 'webhookSecret'];
 
     public function __construct(
-        private readonly OptionExtractor $extractor = new OptionExtractor(),
         private readonly StripeCurrencyRegistry $currencies = new StripeCurrencyRegistry(),
         private readonly ?string $languageCode = null,
     ) {}
 
     /**
-     * @param array<string, mixed> $options
-     */
-    public function resolve(
-        #[SensitiveParameter]
-        array $options,
-        ?PageSettings $pageSettings = null,
-    ): ConfigurationReport {
-        try {
-            $root = $this->resolveRoot($this->extractor->extract($options));
-            $this->resolveOrderNumberFormatter($root['orders']);
-            $housekeeping = $this->resolveHousekeeping($root['housekeeping']);
-            $cartEnabled = $this->resolveCart($root['cart']);
-            $products = $this->resolveProducts($root['products']);
-            $shipping = $this->resolveShipping($root['shipping']);
-            $stripe = $this->resolveStripe($root['stripe']);
-            $settings = $this->resolveSettings($root['settings'], $pageSettings);
-            $translations = $this->resolveTranslations($root['translations']);
-
-            $this->validateCredentialCombination($stripe);
-
-            return ConfigurationReport::valid(new Configuration(
-                settings: $settings,
-                hasSettingsPage: $pageSettings !== null,
-                stripe: $stripe,
-                translations: $translations,
-                products: $products,
-                shipping: $shipping,
-                cartEnabled: $cartEnabled,
-                housekeeping: $housekeeping,
-            ));
-        } catch (ConfigurationException $error) {
-            return ConfigurationReport::invalid($error);
-        }
-    }
-
-    /**
      * Resolve the structural switch independently so broken product settings cannot prevent customers from removing stale selections.
      *
-     * @param array<string, mixed> $options
+     * @param array<mixed> $options
      */
     public function cartEnabled(#[SensitiveParameter] array $options): bool
     {
-        return $this->resolveCart($this->cartOptions($options));
+        $this->validateGroup($options, 'cart');
+        $enabled = $this->optionWithDefault($options, 'cart', 'enabled', true);
+
+        if (is_bool($enabled) === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'cart.enabled');
+        }
+
+        return $enabled;
     }
 
     /**
      * Returns explicit non-null PHP setting leaves without resolving values that may depend on their Page-owned peers.
      *
-     * @param array<string, mixed> $options
+     * @param array<mixed> $options
      * @return list<string>
      */
     public function lockedSettingNames(#[SensitiveParameter] array $options): array
     {
-        $settings = $this->resolveRoot($this->extractor->extract($options))['settings'];
-        $this->assertKnownKeys($settings, array_keys(Defaults::SETTINGS), 'settings');
-        $locks = [];
-
-        foreach ($settings as $name => $value) {
-            if ($value !== null) {
-                $locks[] = $name;
-            }
-        }
-
-        return $locks;
+        return array_keys($this->phpSettings($options));
     }
 
-    /**
-     * Resolves only store-facing settings for Panel validation.
-     *
-     * This deliberately avoids making unrelated credentials or product configuration prerequisites for saving the protected Settings Page.
-     *
-     * @param array<string, mixed> $options
-     */
-    public function settings(
-        #[SensitiveParameter]
-        array $options,
-        ?PageSettings $pageSettings = null,
-    ): Settings {
-        $settings = $this->resolveRoot($this->extractor->extract($options))['settings'];
-
-        return $this->resolveSettings($settings, $pageSettings);
-    }
-
-    /** @param array<string, mixed> $options */
+    /** @param array<mixed> $options */
     public function housekeeping(#[SensitiveParameter] array $options): HousekeepingConfiguration
     {
-        $root = $this->extractor->extract($options);
-        $values = array_key_exists('housekeeping', $root) ? $root['housekeeping'] : [];
+        $this->validateGroup($options, 'housekeeping');
+        $batchSize = $this->optionWithDefault($options, 'housekeeping', 'batchSize', Defaults::HOUSEKEEPING_BATCH_SIZE);
 
-        if (is_array($values) === false) {
-            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'housekeeping');
-        }
-
-        /** @var array<string, mixed> $values */
-        return $this->resolveHousekeeping($values);
-    }
-
-    /** @param array<string, mixed> $options */
-    public function orderNumberFormatter(#[SensitiveParameter] array $options): ?Closure
-    {
-        $root = $this->extractor->extract($options);
-        $orders = array_key_exists('orders', $root) ? $root['orders'] : [];
-
-        if (is_array($orders) === false) {
-            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'orders');
-        }
-
-        /** @var array<string, mixed> $orders */
-        return $this->resolveOrderNumberFormatter($orders);
-    }
-
-    /** @param array<string, mixed> $options */
-    public function cartRenderer(#[SensitiveParameter] array $options): ?Closure
-    {
-        $cart = $this->cartOptions($options);
-        $this->resolveCart($cart);
-
-        /** @var Closure|null */
-        return $cart['renderer'] ?? null;
-    }
-
-    /** @param array<string, mixed> $options */
-    public function shippingResolver(
-        #[SensitiveParameter]
-        array $options,
-    ): ShippingResolverInterface|Closure|null {
-        $root = $this->extractor->extract($options);
-        $shipping = array_key_exists('shipping', $root) ? $root['shipping'] : [];
-
-        if (is_array($shipping) === false) {
-            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'shipping');
-        }
-
-        /** @var array<string, mixed> $shipping */
-        return $this->resolveShipping($shipping)->resolver();
-    }
-
-    /**
-     * @param array<string, mixed> $options
-     * @return array<string, mixed>
-     */
-    private function cartOptions(#[SensitiveParameter] array $options): array
-    {
-        $root = $this->extractor->extract($options);
-        $cart = array_key_exists('cart', $root) ? $root['cart'] : [];
-
-        if (is_array($cart) === false) {
-            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'cart');
-        }
-
-        /** @var array<string, mixed> $cart */
-        return $cart;
-    }
-
-    /**
-     * @param array<string, mixed> $values
-     */
-    private function resolveHousekeeping(array $values): HousekeepingConfiguration
-    {
-        $this->assertKnownKeys($values, ['batchSize', 'lifecycleDeliveryPayloadRetentionDays'], 'housekeeping');
-        $batchSize = array_key_exists('batchSize', $values)
-            ? $values['batchSize']
-            : Defaults::HOUSEKEEPING_BATCH_SIZE;
         // Payload retention bounds hook replay, not delivery metadata or merchant-configured order deletion.
-        $lifecycleDeliveryPayloadRetentionDays = array_key_exists('lifecycleDeliveryPayloadRetentionDays', $values)
-            ? $values['lifecycleDeliveryPayloadRetentionDays']
-            : Defaults::LIFECYCLE_DELIVERY_PAYLOAD_RETENTION_DAYS;
+        $lifecycleDeliveryPayloadRetentionDays = $this->optionWithDefault(
+            $options,
+            'housekeeping',
+            'lifecycleDeliveryPayloadRetentionDays',
+            Defaults::LIFECYCLE_DELIVERY_PAYLOAD_RETENTION_DAYS,
+        );
 
         if (is_int($batchSize) === false) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'housekeeping.batchSize');
@@ -238,11 +99,11 @@ final class ConfigurationResolver
         );
     }
 
-    /** @param array<string, mixed> $orders */
-    private function resolveOrderNumberFormatter(array $orders): ?Closure
+    /** @param array<mixed> $options */
+    public function orderNumberFormatter(#[SensitiveParameter] array $options): ?Closure
     {
-        $this->assertKnownKeys($orders, ['numberFormatter'], 'orders');
-        $formatter = $orders['numberFormatter'] ?? null;
+        $this->validateGroup($options, 'orders');
+        $formatter = A::get($options, self::PREFIX . '.orders.numberFormatter');
 
         if ($formatter !== null && $formatter instanceof Closure === false) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'orders.numberFormatter');
@@ -251,72 +112,29 @@ final class ConfigurationResolver
         return $formatter;
     }
 
-    /**
-     * @param array<string, mixed> $root
-     * @return array{cart: array<string, mixed>, housekeeping: array<string, mixed>, orders: array<string, mixed>, products: array<string, mixed>, settings: array<string, mixed>, shipping: array<string, mixed>, stripe: array<string, mixed>, translations: array<mixed, mixed>}
-     */
-    private function resolveRoot(#[SensitiveParameter] array $root): array
+    /** @param array<mixed> $options */
+    public function cartRenderer(#[SensitiveParameter] array $options): ?Closure
     {
-        $this->assertKnownKeys($root, self::ROOT_KEYS);
+        $this->validateGroup($options, 'cart');
+        $renderer = A::get($options, self::PREFIX . '.cart.renderer');
 
-        foreach (self::ROOT_KEYS as $key) {
-            if (array_key_exists($key, $root) && is_array($root[$key]) === false) {
-                throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, $key);
-            }
-        }
-
-        /** @var array{cart: array<string, mixed>, housekeeping: array<string, mixed>, orders: array<string, mixed>, products: array<string, mixed>, settings: array<string, mixed>, shipping: array<string, mixed>, stripe: array<string, mixed>, translations: array<mixed, mixed>} $resolved */
-        $resolved = [
-            'cart' => [],
-            'housekeeping' => [],
-            'orders' => [],
-            'products' => [],
-            'settings' => [],
-            'shipping' => [],
-            'stripe' => [],
-            'translations' => [],
-            ...$root,
-        ];
-
-        return $resolved;
-    }
-
-    /** @param array<string, mixed> $cart */
-    private function resolveCart(array $cart): bool
-    {
-        $this->assertKnownKeys($cart, ['enabled', 'renderer'], 'cart');
-
-        if (isset($cart['renderer']) && $cart['renderer'] instanceof Closure === false) {
+        if ($renderer !== null && $renderer instanceof Closure === false) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'cart.renderer');
         }
 
-        $enabled = array_key_exists('enabled', $cart) ? $cart['enabled'] : true;
-
-        if (is_bool($enabled) === false) {
-            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'cart.enabled');
-        }
-
-        return $enabled;
+        return $renderer;
     }
 
-    /** @param array<string, mixed> $products */
-    private function resolveProducts(array $products): ProductConfiguration
+    /** @param array<mixed> $options */
+    public function products(#[SensitiveParameter] array $options): ProductConfiguration
     {
-        $this->assertKnownKeys($products, self::PRODUCT_KEYS, 'products');
-        $resolver = $products['resolver'] ?? null;
+        $this->validateGroup($options, 'products');
+        $resolver = A::get($options, self::PREFIX . '.products.resolver');
 
         if ($resolver !== null && $resolver instanceof ProductResolverInterface === false && $resolver instanceof Closure === false) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'products.resolver');
         }
 
-        $fields = $products['fields'] ?? [];
-
-        if (is_array($fields) === false) {
-            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'products.fields');
-        }
-
-        /** @var array<string, mixed> $fields */
-        $this->assertKnownKeys($fields, self::PRODUCT_FIELD_KEYS, 'products.fields');
         $fields = [
             'name' => 'title',
             'description' => 'description',
@@ -327,13 +145,19 @@ final class ConfigurationResolver
             'taxCode' => 'taxCode',
             'requiresShipping' => 'requiresShipping',
             'options' => 'options',
-            ...$fields,
         ];
+        $fieldMappings = A::get($options, self::PREFIX . '.products.fields', []);
 
-        foreach (self::PRODUCT_FIELD_KEYS as $key) {
-            $value = $fields[$key];
+        if (is_array($fieldMappings) === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'products.fields');
+        }
+
+        foreach ($fields as $key => $default) {
+            $value = $this->optionWithDefault($options, 'products.fields', $key, $default);
 
             if ($key === 'description' && $value === null) {
+                $fields[$key] = null;
+
                 continue;
             }
 
@@ -346,6 +170,8 @@ final class ConfigurationResolver
             if ($this->validFieldHandle($value) === false) {
                 throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'products.fields.' . $key);
             }
+
+            $fields[$key] = $value;
         }
 
         /** @var array{name: string, description: ?string, images: list<string>, sku: string, price: string, stripePrice: string, taxCode: string, requiresShipping: string, options: string} $fields */
@@ -365,11 +191,11 @@ final class ConfigurationResolver
         );
     }
 
-    /** @param array<string, mixed> $shipping */
-    private function resolveShipping(array $shipping): ShippingConfiguration
+    /** @param array<mixed> $options */
+    public function shippingResolver(#[SensitiveParameter] array $options): ShippingResolverInterface|Closure|null
     {
-        $this->assertKnownKeys($shipping, ['resolver'], 'shipping');
-        $resolver = $shipping['resolver'] ?? null;
+        $this->validateGroup($options, 'shipping');
+        $resolver = A::get($options, self::PREFIX . '.shipping.resolver');
 
         if (
             $resolver !== null
@@ -379,7 +205,7 @@ final class ConfigurationResolver
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'shipping.resolver');
         }
 
-        return new ShippingConfiguration($resolver);
+        return $resolver;
     }
 
     /** @return list<string> */
@@ -417,33 +243,16 @@ final class ConfigurationResolver
     /**
      * Provider reads of saved orders must not depend on editable storefront settings.
      *
-     * @param array<string, mixed> $options
+     * @param array<mixed> $options
      */
     public function stripe(#[SensitiveParameter] array $options): StripeConfiguration
     {
-        $root = $this->extractor->extract($options);
-        $stripe = $root['stripe'] ?? [];
-
-        if (is_array($stripe) === false) {
-            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'stripe');
-        }
-
-        /** @var array<string, mixed> $stripe */
-        return $this->resolveStripe($stripe);
-    }
-
-    /** @param array<string, mixed> $stripe */
-    private function resolveStripe(#[SensitiveParameter] array $stripe): StripeConfiguration
-    {
-        $this->assertKnownKeys($stripe, self::STRIPE_KEYS, 'stripe');
+        $this->validateGroup($options, 'stripe');
+        $credentials = [];
 
         foreach (self::STRIPE_KEYS as $key) {
-            if (array_key_exists($key, $stripe) === false) {
-                continue;
-            }
-
-            $value = $stripe[$key];
             $path = 'stripe.' . $key;
+            $value = A::get($options, self::PREFIX . '.' . $path);
 
             if ($value !== null && is_string($value) === false) {
                 throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, $path);
@@ -452,16 +261,10 @@ final class ConfigurationResolver
             if ($value !== null && ($value === '' || trim($value) !== $value)) {
                 throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
             }
+
+            $credentials[$key] = $value;
         }
 
-        $credentials = [
-            'publishableKey' => null,
-            'secretKey' => null,
-            'webhookSecret' => null,
-            ...$stripe,
-        ];
-
-        /** @var array{publishableKey: string|null, secretKey: string|null, webhookSecret: string|null} $credentials */
         return new StripeConfiguration(
             secretKey: $credentials['secretKey'],
             publishableKey: $credentials['publishableKey'],
@@ -470,13 +273,38 @@ final class ConfigurationResolver
     }
 
     /**
-     * @param array<string, mixed> $settings
+     * @param array<mixed> $options
+     * @return array<string, mixed>
      */
-    private function resolveSettings(
-        array $settings,
-        ?PageSettings $pageSettings,
+    private function phpSettings(#[SensitiveParameter] array $options): array
+    {
+        $this->validateGroup($options, 'settings');
+        $settings = [];
+
+        // A dotted override can sit outside the settings array. Resolve each path the same way for Panel locks and runtime values.
+        foreach (array_keys(Defaults::SETTINGS) as $name) {
+            $value = A::get($options, self::PREFIX . '.settings.' . $name);
+
+            if ($value !== null) {
+                $settings[$name] = $value;
+            }
+        }
+
+        return $settings;
+    }
+
+    /**
+     * Store settings can depend on one another across PHP and the Settings Page.
+     * For example, PHP shipping zones can use the currency saved in the Panel.
+     *
+     * @param array<mixed> $options
+     */
+    public function settings(
+        #[SensitiveParameter]
+        array $options,
+        ?PageSettings $pageSettings = null,
     ): Settings {
-        $this->assertKnownKeys($settings, array_keys(Defaults::SETTINGS), 'settings');
+        $settings = $this->phpSettings($options);
 
         $priceSource = $settings['priceSource'] ?? null;
 
@@ -568,26 +396,16 @@ final class ConfigurationResolver
         ];
 
         foreach ($booleanSettings as $name) {
-            if (
-                array_key_exists($name, $settings)
-                && $settings[$name] !== null
-                && is_bool($settings[$name]) === false
-            ) {
+            if (isset($settings[$name]) && is_bool($settings[$name]) === false) {
                 throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'settings.' . $name);
             }
         }
 
-        if (array_key_exists('customFields', $settings) && $settings['customFields'] !== null) {
-            if (is_array($settings['customFields']) === false) {
-                throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'settings.customFields');
-            }
+        if (isset($settings['customFields']) && is_array($settings['customFields']) === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'settings.customFields');
         }
 
-        if (
-            array_key_exists('shippingZones', $settings)
-            && $settings['shippingZones'] !== null
-            && is_array($settings['shippingZones']) === false
-        ) {
+        if (isset($settings['shippingZones']) && is_array($settings['shippingZones']) === false) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'settings.shippingZones');
         }
 
@@ -603,17 +421,11 @@ final class ConfigurationResolver
             }
         }
 
-        /** @var array<string, mixed> $phpSettings */
-        $phpSettings = [
-            ...array_fill_keys(array_keys(Defaults::SETTINGS), null),
-            ...$settings,
-        ];
-
         /** @var array<string, Setting> $effective */
         $effective = [];
 
         foreach (Defaults::SETTINGS as $name => $default) {
-            $effective[$name] = $this->resolveSetting($phpSettings[$name], $pageSettings?->value($name), $default);
+            $effective[$name] = $this->resolveSetting($settings[$name] ?? null, $pageSettings?->value($name), $default);
         }
 
         $shippingTaxBehavior = $effective['shippingTaxBehavior']->value();
@@ -697,11 +509,25 @@ final class ConfigurationResolver
     }
 
     /**
-     * @param array<mixed> $translations
+     * @param array<mixed> $options
      * @return array<string, array<string, string>>
      */
-    private function resolveTranslations(array $translations): array
+    public function translations(#[SensitiveParameter] array $options): array
     {
+        $root = $this->pluginOptions($options);
+        $translationKey = self::PREFIX . '.translations';
+
+        // Translation registration runs before Kirby's App::bakeOptions() merges these two maps.
+        if (array_key_exists($translationKey, $options)) {
+            $root = array_replace_recursive($root, ['translations' => $options[$translationKey]]);
+        }
+
+        $translations = A::get($root, 'translations', array_key_exists('translations', $root) ? null : []);
+
+        if (is_array($translations) === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'translations');
+        }
+
         $translationOverrides = [];
         $knownSuffixes = array_fill_keys(Catalogue::suffixes(), true);
 
@@ -752,42 +578,72 @@ final class ConfigurationResolver
         return $translationOverrides;
     }
 
-    private function validateCredentialCombination(StripeConfiguration $stripe): void
+    /**
+     * @param array<mixed> $options
+     * @return array<mixed>
+     */
+    private function pluginOptions(#[SensitiveParameter] array $options): array
     {
-        $secretKeyMode = $stripe->secretKeyMode();
-        $publishableKeyMode = $stripe->publishableKeyMode();
+        $root = A::get($options, self::PREFIX, array_key_exists(self::PREFIX, $options) ? null : []);
 
-        // Only known modes can conflict. Embedded Checkout separately requires a recognized publishable key.
-        if (
-            $secretKeyMode !== CredentialMode::Unknown
-            && $publishableKeyMode !== CredentialMode::Unknown
-            && $secretKeyMode !== $publishableKeyMode
-        ) {
-            throw new ConfigurationException(
-                ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH,
-                'stripe.publishableKey',
-            );
+        if (is_array($root) === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::ROOT_INVALID);
+        }
+
+        return $root;
+    }
+
+    /** @param array<mixed> $options */
+    private function validateGroup(#[SensitiveParameter] array $options, string $section): void
+    {
+        $root = $this->pluginOptions($options);
+        $path = self::PREFIX . '.' . $section;
+        $declared = array_key_exists($section, $root) || array_key_exists($path, $options);
+        $values = A::get($options, $path, $declared ? null : []);
+
+        if (is_array($values) === false) {
+            throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, $section);
         }
     }
 
     /**
-     * @param array<mixed> $values
-     * @param list<string> $knownKeys
+     * Kirby treats null as missing. Only use the default when the option was omitted entirely.
+     * For example, a null image mapping explicitly disables product images.
+     *
+     * @param array<mixed> $options
      */
-    private function assertKnownKeys(
-        #[SensitiveParameter]
-        array $values,
-        array $knownKeys,
-        ?string $parent = null,
-    ): void {
-        foreach (array_keys($values) as $key) {
-            if (is_string($key) && in_array($key, $knownKeys, true)) {
-                continue;
-            }
+    private function optionWithDefault(#[SensitiveParameter] array $options, string $section, string $key, mixed $default): mixed
+    {
+        $path = self::PREFIX . '.' . $section;
+        $value = A::get($options, $path . '.' . $key);
 
-            $path = $parent === null ? (string) $key : $parent . '.' . $key;
-
-            throw new ConfigurationException(ConfigurationErrorCode::OPTION_UNKNOWN, $path);
+        if ($value !== null || array_key_exists($path . '.' . $key, $options)) {
+            return $value;
         }
+
+        $group = A::get($options, $path);
+
+        if (is_array($group) && array_key_exists($key, $group)) {
+            return null;
+        }
+
+        if (isset($options[$path])) {
+            return $default;
+        }
+
+        $root = $this->pluginOptions($options);
+
+        if (array_key_exists($section . '.' . $key, $root)) {
+            return null;
+        }
+
+        // A dotted field map replaces the mappings inside products, including keys like fields.images.
+        if ($section !== 'products.fields' || isset($root[$section])) {
+            return $default;
+        }
+
+        $products = A::get($options, self::PREFIX . '.products');
+
+        return is_array($products) && array_key_exists('fields.' . $key, $products) ? null : $default;
     }
 }
