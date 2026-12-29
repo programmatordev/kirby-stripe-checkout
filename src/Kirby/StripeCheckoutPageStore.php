@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Kirby\Cms\App;
 use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
+use Kirby\Exception\Exception as KirbyException;
 use ProgrammatorDev\StripeCheckout\Configuration\PageSettings;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use Throwable;
@@ -31,6 +32,11 @@ final class StripeCheckoutPageStore
 
         if ($existing !== null) {
             return $this->validate($existing);
+        }
+
+        // An existing Orders container rules out first-time setup. Recreating Settings could re-enable automatic deletion.
+        if ((new OrderPageStore($this->kirby))->hasContainer()) {
+            throw new ConfigurationException(PersistenceErrorCode::SETTINGS_MISSING, StripeCheckoutPage::ID);
         }
 
         try {
@@ -181,7 +187,12 @@ final class StripeCheckoutPageStore
 
     private function fieldValue(Page $page, string $fieldName, string $language = 'default'): mixed
     {
-        return $page->content($language)->get($fieldName)->value();
+        try {
+            return $page->content($language)->get($fieldName)->value();
+        } catch (KirbyException $error) {
+            // A translation can fail to load even after the default Settings Page was verified.
+            throw new ConfigurationException(PersistenceErrorCode::CONTENT_INVALID, $fieldName, $error);
+        }
     }
 
     /** @return list<array<string, mixed>>|null */

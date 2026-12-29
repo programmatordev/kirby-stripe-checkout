@@ -68,20 +68,27 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->assertNotNull($this->delivery($store, $store->requirePage($second->id()))['payloadPrunedAt']);
     }
 
-    public function testMissingSettingsPageDoesNotBlockPruningByStoredDeadline(): void
+    public function testBootAfterSettingsLossPreservesOrdersAndStillPrunesByStoredDeadline(): void
     {
         $store = new OrderPageStore($this->kirby);
         $order = $this->createOrder($store, 'order-alpha', new DateTimeImmutable('-8 days'));
         $this->expireDeliveryPayload($store, $order, new DateTimeImmutable());
-        $settingsPage = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $settingsPage = (new StripeCheckoutPageStore($this->kirby))->initialize()->update([
+            'cleanupIncompleteOrders' => false,
+        ]);
         $this->assertTrue(Dir::remove($settingsPage->root()));
 
-        $outcome = (new RuntimeFactory($this->kirby))->housekeepingRunner()->run()->toArray();
+        $kirby = $this->kirby->clone();
+        $outcome = (new RuntimeFactory($kirby))->housekeepingRunner()->run()->toArray();
 
         $this->assertSame('partial_failure', $outcome['status']);
+        $this->assertSame(HousekeepingErrorCode::SETTINGS_UNAVAILABLE, $outcome['errorCode']);
         $this->assertSame(0, $outcome['failedOrders']);
         $this->assertSame(0, $outcome['deletedOrders']);
         $this->assertSame(1, $outcome['prunedDeliveries']);
+        $this->assertNull((new StripeCheckoutPageStore($kirby))->page());
+
+        $store = new OrderPageStore($kirby);
         $this->assertNotNull($this->delivery($store, $store->requirePage($order->id()))['payloadPrunedAt']);
     }
 

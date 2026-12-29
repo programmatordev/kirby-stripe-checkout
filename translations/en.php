@@ -849,6 +849,7 @@ return [
     'programmatordev.stripe-checkout.error.persistence.model_mismatch' => 'The fixed Stripe Checkout Page has an unexpected model or location.',
     'programmatordev.stripe-checkout.error.persistence.owner_mismatch' => 'The fixed Stripe Checkout Page belongs to another integration.',
     'programmatordev.stripe-checkout.error.persistence.schema_unsupported' => 'The Stripe Checkout Page uses an unsupported schema.',
+    'programmatordev.stripe-checkout.error.persistence.settings_missing' => 'The Settings Page is missing. Restore it from a backup. On a new installation, check whether another page uses the reserved ID stripe-checkout-orders.',
     'programmatordev.stripe-checkout.error.persistence.content_invalid' => 'The Stripe Checkout Page contains invalid protected data.',
     'programmatordev.stripe-checkout.error.persistence.write_failed' => 'Kirby could not create the Stripe Checkout Page.',
     'programmatordev.stripe-checkout.error.persistence.verify_failed' => 'Kirby created the Stripe Checkout Page but it could not be verified.',

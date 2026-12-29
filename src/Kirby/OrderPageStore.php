@@ -73,11 +73,21 @@ final class OrderPageStore
         return $this->container() ?? throw new OrderStorageException(PersistenceErrorCode::VERIFY_FAILED);
     }
 
+    private function findContainer(): ?Page
+    {
+        // A fresh native inventory must not reuse an earlier request-scoped collection or the temporary model left by a failed Page creation.
+        return $this->kirby->site()->clone()->findPageOrDraft(OrderSchema::ORDERS_PAGE_ID);
+    }
+
+    public function hasContainer(): bool
+    {
+        return $this->findContainer() !== null;
+    }
+
     /** @phpstan-impure Reads the current filesystem inventory. */
     public function container(): ?OrdersPage
     {
-        // A fresh native inventory must not reuse an earlier request-scoped collection or the temporary model left by a failed Page creation.
-        $page = $this->kirby->site()->clone()->findPageOrDraft(OrderSchema::ORDERS_PAGE_ID);
+        $page = $this->findContainer();
 
         if ($page === null) {
             return null;

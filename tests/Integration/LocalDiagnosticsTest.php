@@ -804,7 +804,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
         $this->assertSame('cart.renderer', $checks['configuration.cartRenderer']->context()['path']);
         $this->assertSame('hubPage.missing', $checks['hubPage']->messageKey());
-        $this->assertSame(['housekeeping_recovery', 'housekeeping_deletion'], $checks['hubPage']->affectedOperations());
+        $this->assertSame(['panel', 'checkout', 'housekeeping_recovery', 'housekeeping_deletion'], $checks['hubPage']->affectedOperations());
     }
 
     public function testReportsConfiguredCommerceDefaultsLocally(): void

@@ -23,6 +23,8 @@ final class PersistenceErrorCode
 
     public const SCHEMA_UNSUPPORTED = 'persistence.schema_unsupported';
 
+    public const SETTINGS_MISSING = 'persistence.settings_missing';
+
     public const USER_UUID_UNAVAILABLE = 'persistence.user_uuid_unavailable';
 
     public const UUID_UNAVAILABLE = 'persistence.uuid_unavailable';

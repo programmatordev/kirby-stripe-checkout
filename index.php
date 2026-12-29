@@ -148,18 +148,13 @@ App::plugin(
                 Registration::applyCustomOverrides($this);
 
                 try {
-                    // Composer cannot create site content while installing the package, so initialize it on the first Kirby boot instead.
+                    // Create Settings first so a failed installation can retry before the Orders container exists.
                     // @phpstan-ignore variable.undefined, argument.type
                     (new StripeCheckoutPageStore($this))->initialize();
-                } catch (ConfigurationException) {
-                    // Storage problems must remain recoverable through the Panel Settings error view and local diagnostics.
-                }
-
-                try {
                     // @phpstan-ignore variable.undefined, argument.type
                     (new OrderPageStore($this))->initialize();
-                } catch (OrderStorageException) {
-                    // Leave unowned/corrupt infrastructure untouched; queries report unavailable storage rather than an empty store.
+                } catch (ConfigurationException|OrderStorageException) {
+                    // The Panel and Diagnostics report setup failures without interrupting unrelated requests.
                 }
             },
         ],

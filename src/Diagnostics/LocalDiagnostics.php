@@ -86,7 +86,11 @@ final class LocalDiagnostics
         try {
             $pageSettings = (new StripeCheckoutPageStore($this->kirby))->settings();
             $hubPage = $pageSettings === null
-                ? $this->check('hubPage', DiagnosticStatus::Warning, 'hubPage.missing', affectedOperations: AffectedOperation::RETENTION_POLICY_OPERATIONS)
+                ? $this->check('hubPage', DiagnosticStatus::Warning, 'hubPage.missing', affectedOperations: [
+                    AffectedOperation::PANEL,
+                    AffectedOperation::CHECKOUT,
+                    ...AffectedOperation::RETENTION_POLICY_OPERATIONS,
+                ])
                 : $this->check('hubPage', DiagnosticStatus::Pass, 'hubPage.ready');
 
             try {

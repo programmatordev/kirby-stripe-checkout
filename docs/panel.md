@@ -2,7 +2,9 @@
 
 ## Automatic setup
 
-Composer installation automatically adds a **Stripe Checkout** area to Kirby's default Panel menu. On the first Kirby boot after installation, the plugin creates its protected `stripe-checkout` draft Page.
+Composer installation automatically adds a **Stripe Checkout** area to Kirby's default Panel menu. On first boot, the plugin creates the protected `stripe-checkout` Settings draft before the Orders container. If creation fails, Kirby retries setup on the next boot.
+
+If `stripe-checkout-orders` already exists, even when empty, the plugin won't recreate missing Settings with default cleanup rules. Restore the original `content/_drafts/stripe-checkout` directory from a backup. On a new installation, move any unrelated Page using the reserved `stripe-checkout-orders` ID.
 
 The area is Kirby's native Page view, with plugin-owned Overview, Orders, Settings, and Diagnostics blueprint tabs. Kirby provides the fields, validation, versions, permissions, locks, and save flow without a duplicated editor component. No separate setup action is required.
 

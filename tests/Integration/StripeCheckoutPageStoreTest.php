@@ -7,21 +7,28 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use Closure;
 use Kirby\Api\Controller\Changes;
 use Kirby\Cms\Page;
+use Kirby\Data\Data;
+use Kirby\Data\Txt;
 use Kirby\Data\Yaml;
+use Kirby\Exception\Exception as KirbyException;
 use Kirby\Exception\NotFoundException;
 use Kirby\Exception\PermissionException;
+use Kirby\Filesystem\Dir;
 use Kirby\Form\Fields;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Configuration\PriceSource;
 use ProgrammatorDev\StripeCheckout\Configuration\SettingSource;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
+use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPage;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Panel\StripeCheckoutArea;
+use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Tax\TaxBehavior;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
 use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
+use RuntimeException;
 use Throwable;
 
 final class StripeCheckoutPageStoreTest extends KirbyTestCase
@@ -75,6 +82,55 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         $this->assertSame(PriceSource::Kirby->value, $store->settings()?->priceSource());
         $this->assertNotNull($store->page());
         $this->assertCount(1, $this->kirby->site()->childrenAndDrafts());
+    }
+
+    public function testBootDoesNotRecreateSettingsEvenWhenTheOrdersContainerIsEmpty(): void
+    {
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $this->assertTrue(Dir::remove($page->root()));
+
+        $store = new StripeCheckoutPageStore($this->kirby->clone());
+
+        $this->assertNull($store->page());
+    }
+
+    public function testBootRetriesSetupAfterSettingsCreationFails(): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(hooks: [
+            'page.create:before' => function (Page $page): void {
+                if ($page instanceof StripeCheckoutPage) {
+                    throw new RuntimeException('Settings storage unavailable.');
+                }
+            },
+        ]);
+        $this->kirby = $this->environment->app();
+        $this->assertNull((new StripeCheckoutPageStore($this->kirby))->page());
+        $this->assertNull((new OrderPageStore($this->kirby))->container());
+
+        $kirby = $this->kirby->clone(['hooks' => null]);
+
+        $this->assertNotNull((new StripeCheckoutPageStore($kirby))->page());
+        $this->assertNotNull((new OrderPageStore($kirby))->container());
+    }
+
+    public function testPanelIdentifiesTheReservedOrdersFolderWhenItContainsUnrelatedPages(): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            beforeApp: static function (TestWorkspace $workspace): void {
+                $workspace->writeDraftPage('stripe-checkout-orders', 'default', ['title' => 'Unrelated']);
+                $workspace->writeDraftPage('stripe-checkout-orders/info', 'default', ['title' => 'Info']);
+            },
+        );
+        $this->kirby = $this->environment->app();
+
+        $view = StripeCheckoutArea::view($this->kirby);
+        $this->assertSame('k-error-view', $view['component']);
+        $this->assertNull((new StripeCheckoutPageStore($this->kirby))->page());
+        $this->assertIsArray($view['props']);
+        $this->assertIsString($view['props']['error']);
+        $this->assertStringContainsString('stripe-checkout-orders', $view['props']['error']);
     }
 
     public function testPageValuesRefreshThroughTheSiteApiAndPreserveUnknownExistingFields(): void
@@ -146,6 +202,36 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         $this->expectException(PermissionException::class);
         $this->expectExceptionMessage('locked by PHP configuration');
         $page->update(['priceSource' => PriceSource::Stripe->value]);
+    }
+
+    public function testUnreadableTranslationMakesSettingsUnavailableToHousekeeping(): void
+    {
+        $this->restartWithLanguages();
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $page->update(['successDestination' => 'https://example.test/loja'], 'pt');
+        $kirby = $this->kirby->clone();
+        $kirby->setCurrentLanguage('pt');
+
+        $reader = new class extends Txt {
+            /** @return array<mixed> */
+            public static function read(string $file): array
+            {
+                if (str_ends_with($file, '.pt.txt')) {
+                    throw new KirbyException(message: 'Cannot read translation');
+                }
+
+                return parent::read($file);
+            }
+        };
+        $original = Data::$handlers['txt'];
+        Data::$handlers['txt'] = $reader::class;
+
+        try {
+            $outcome = (new RuntimeFactory($kirby))->housekeepingRunner()->run()->toArray();
+            $this->assertSame('housekeeping.settings_unavailable', $outcome['errorCode']);
+        } finally {
+            Data::$handlers['txt'] = $original;
+        }
     }
 
     public function testTechnicalSettingsAreWrittenToTheDefaultLanguage(): void

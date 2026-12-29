@@ -849,6 +849,7 @@ return [
     'programmatordev.stripe-checkout.error.persistence.model_mismatch' => 'A página fixa do Stripe Checkout tem um modelo ou localização inesperados.',
     'programmatordev.stripe-checkout.error.persistence.owner_mismatch' => 'A página fixa do Stripe Checkout pertence a outra integração.',
     'programmatordev.stripe-checkout.error.persistence.schema_unsupported' => 'A página do Stripe Checkout usa um esquema não suportado.',
+    'programmatordev.stripe-checkout.error.persistence.settings_missing' => 'A página de definições não foi encontrada. Restaure-a a partir de uma cópia de segurança. Numa instalação nova, verifique se outra página usa o identificador reservado stripe-checkout-orders.',
     'programmatordev.stripe-checkout.error.persistence.content_invalid' => 'A página do Stripe Checkout contém dados protegidos inválidos.',
     'programmatordev.stripe-checkout.error.persistence.write_failed' => 'O Kirby não conseguiu criar a página do Stripe Checkout.',
     'programmatordev.stripe-checkout.error.persistence.verify_failed' => 'O Kirby criou a página do Stripe Checkout, mas não foi possível verificá-la.',
