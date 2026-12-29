@@ -38,25 +38,25 @@ final class CheckoutUrlBuilder
         return $this->localizedUrl(self::SUBMISSION_PATH, $languageCode);
     }
 
-    public function successUrl(SessionRequestContext $context): string
+    public function successUrl(SessionRequestContext $sessionRequestContext): string
     {
-        return $this->resultUrl(path: self::SUCCESS_PATH, context: $context, includeSessionId: true);
+        return $this->resultUrl(path: self::SUCCESS_PATH, sessionRequestContext: $sessionRequestContext, includeSessionId: true);
     }
 
-    public function cancelUrl(SessionRequestContext $context): string
+    public function cancelUrl(SessionRequestContext $sessionRequestContext): string
     {
-        return $this->resultUrl(path: self::CANCEL_PATH, context: $context, includeSessionId: false);
+        return $this->resultUrl(path: self::CANCEL_PATH, sessionRequestContext: $sessionRequestContext, includeSessionId: false);
     }
 
-    public function returnUrl(SessionRequestContext $context): string
+    public function returnUrl(SessionRequestContext $sessionRequestContext): string
     {
-        return $this->resultUrl(path: self::RETURN_PATH, context: $context, includeSessionId: true);
+        return $this->resultUrl(path: self::RETURN_PATH, sessionRequestContext: $sessionRequestContext, includeSessionId: true);
     }
 
-    public function formResultUrl(string $initiatingUrl, string $reference): string
+    public function formFailureUrl(string $initiatingUrl, string $reference): string
     {
         $url = new Uri($initiatingUrl);
-        $url->query()->merge([CheckoutUrlValidator::FORM_RESULT_QUERY_KEY => $reference]);
+        $url->query()->merge([CheckoutUrlValidator::FORM_FAILURE_QUERY_KEY => $reference]);
 
         return $url->toString();
     }
@@ -95,10 +95,10 @@ final class CheckoutUrlBuilder
         return (new Uri($url))->toString();
     }
 
-    private function resultUrl(string $path, SessionRequestContext $context, bool $includeSessionId): string
+    private function resultUrl(string $path, SessionRequestContext $sessionRequestContext, bool $includeSessionId): string
     {
-        $url = $this->localizedUrl($path, $context->languageCode())
-            . '?' . self::ORDER_QUERY_KEY . '=' . rawurlencode($context->order()->pageUuid());
+        $url = $this->localizedUrl($path, $sessionRequestContext->languageCode())
+            . '?' . self::ORDER_QUERY_KEY . '=' . rawurlencode($sessionRequestContext->order()->pageUuid());
 
         if ($includeSessionId) {
             // Stripe replaces this exact unencoded placeholder after creating the Session, so it must not pass through URL encoding.

@@ -27,11 +27,11 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
     public function testEarlierStartedIssuancePreservesTheActionCommittedByALaterRequest(): void
     {
         $session = $this->manualSessions()->create();
-        $store = new BrowserAttemptStore($session);
-        $context = $this->context();
+        $browserAttemptStore = new BrowserAttemptStore($session);
+        $browserAttemptContext = $this->browserAttemptContext();
         $earlierIssuedAt = new DateTimeImmutable('2026-10-09T10:00:00Z');
         $laterIssuedAt = $earlierIssuedAt->modify('+1 second');
-        $laterAttempt = $store->issue($context, 'https://shop.test/later', $laterIssuedAt);
+        $laterAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test/later', $laterIssuedAt);
         $nativeToken = $session->token();
         $this->assertNotNull($nativeToken);
         $earlierRequestSession = $this->manualSessions()->find($nativeToken);
@@ -39,10 +39,10 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 
         try {
             // The earlier request reaches the session lock after the later request has committed.
-            $earlierAttempt = $earlierRequestStore->issue($context, 'https://shop.test/earlier', $earlierIssuedAt);
+            $earlierAttempt = $earlierRequestStore->issue($browserAttemptContext, 'https://shop.test/earlier', $earlierIssuedAt);
             $checkedAt = $laterIssuedAt->modify('+1 second');
-            $this->assertSame($laterAttempt->token()->value(), $store->loadByToken($laterAttempt->token(), $context, $checkedAt)->token()->value());
-            $this->assertSame($earlierAttempt->token()->value(), $store->loadByToken($earlierAttempt->token(), $context, $checkedAt)->token()->value());
+            $this->assertSame($laterAttempt->token()->value(), $browserAttemptStore->loadByToken($laterAttempt->token(), $browserAttemptContext, $checkedAt)->token()->value());
+            $this->assertSame($earlierAttempt->token()->value(), $browserAttemptStore->loadByToken($earlierAttempt->token(), $browserAttemptContext, $checkedAt)->token()->value());
         } finally {
             $session->destroy();
             $earlierRequestSession->destroy();
@@ -52,26 +52,26 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
     public function testEarlierStartedBindingPreservesTheFirstAcceptanceCommittedByALaterRequest(): void
     {
         $session = $this->manualSessions()->create();
-        $store = new BrowserAttemptStore($session);
-        $context = $this->context();
+        $browserAttemptStore = new BrowserAttemptStore($session);
+        $browserAttemptContext = $this->browserAttemptContext();
         $issuedAt = new DateTimeImmutable('2026-10-09T10:00:00Z');
-        $attempt = $store->issue($context, 'https://shop.test/product', $issuedAt);
+        $browserAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test/product', $issuedAt);
         $nativeToken = $session->token();
         $this->assertNotNull($nativeToken);
         $earlierRequestSession = $this->manualSessions()->find($nativeToken);
         $earlierRequestStore = new BrowserAttemptStore($earlierRequestSession);
         $earlierBoundAt = $issuedAt->modify('+1 second');
         $boundAt = $issuedAt->modify('+2 seconds');
-        $binding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $context->guestReference());
-        $acceptedInput = $this->acceptedInput($attempt);
+        $attemptBinding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $browserAttemptContext->guestReference());
+        $acceptedInput = $this->acceptedInput($browserAttempt);
 
         try {
-            $earlierRequestStore->loadByToken($attempt->token(), $context, $earlierBoundAt);
-            $store->bindAttempt($acceptedInput, $context, $boundAt, $binding);
+            $earlierRequestStore->loadByToken($browserAttempt->token(), $browserAttemptContext, $earlierBoundAt);
+            $browserAttemptStore->bindAttempt($acceptedInput, $browserAttemptContext, $boundAt, $attemptBinding);
             // Reload must retain the newer first binding even when this request captured an earlier time.
-            $duplicate = $earlierRequestStore->bindAttempt($acceptedInput, $context, $earlierBoundAt, $binding);
+            $duplicate = $earlierRequestStore->bindAttempt($acceptedInput, $browserAttemptContext, $earlierBoundAt, $attemptBinding);
             $this->assertSame($boundAt->getTimestamp(), $duplicate->boundAt());
-            $this->assertSame($boundAt->getTimestamp(), $store->loadByToken($attempt->token(), $context, $boundAt->modify('+1 second'))->boundAt());
+            $this->assertSame($boundAt->getTimestamp(), $browserAttemptStore->loadByToken($browserAttempt->token(), $browserAttemptContext, $boundAt->modify('+1 second'))->boundAt());
         } finally {
             $session->destroy();
             $earlierRequestSession->destroy();
@@ -82,34 +82,34 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
     {
         $session = $this->manualSessions()->create();
         $first = new BrowserAttemptStore($session);
-        $context = $this->context();
+        $browserAttemptContext = $this->browserAttemptContext();
         $issuedAt = new DateTimeImmutable('2026-10-09T10:00:00Z');
-        $attempt = $first->issue($context, 'https://shop.test/product', $issuedAt);
+        $browserAttempt = $first->issue($browserAttemptContext, 'https://shop.test/product', $issuedAt);
         $nativeToken = $session->token();
         $this->assertNotNull($nativeToken);
         $secondSession = $this->manualSessions()->find($nativeToken);
         $second = new BrowserAttemptStore($secondSession);
-        $second->loadByToken($attempt->token(), $context, $issuedAt);
-        $other = $first->issue($context, 'https://shop.test/other', $issuedAt);
-        $this->assertSame($other->token()->value(), $second->loadByToken($other->token(), $context, $issuedAt)->token()->value());
-        $binding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $context->guestReference());
-        $acceptedInput = $this->acceptedInput($attempt);
+        $second->loadByToken($browserAttempt->token(), $browserAttemptContext, $issuedAt);
+        $other = $first->issue($browserAttemptContext, 'https://shop.test/other', $issuedAt);
+        $this->assertSame($other->token()->value(), $second->loadByToken($other->token(), $browserAttemptContext, $issuedAt)->token()->value());
+        $attemptBinding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $browserAttemptContext->guestReference());
+        $acceptedInput = $this->acceptedInput($browserAttempt);
         $boundAt = $issuedAt->modify('+1 minute');
-        $first->bindAttempt($acceptedInput, $context, $boundAt, $binding);
-        $duplicate = $second->bindAttempt($acceptedInput, $context, $boundAt->modify('+1 hour'), $binding);
+        $first->bindAttempt($acceptedInput, $browserAttemptContext, $boundAt, $attemptBinding);
+        $duplicate = $second->bindAttempt($acceptedInput, $browserAttemptContext, $boundAt->modify('+1 hour'), $attemptBinding);
         $this->assertSame($boundAt->getTimestamp(), $duplicate->boundAt());
         $this->assertSame('https://shop.test/product', $duplicate->initiatingUrl());
 
         try {
-            $changedBinding = AttemptBinding::direct([new ProductRequest('other')], str_repeat('a', 64), guestReference: $context->guestReference());
-            $second->bindAttempt($acceptedInput, $context, $boundAt, $changedBinding);
+            $changedBinding = AttemptBinding::direct([new ProductRequest('other')], str_repeat('a', 64), guestReference: $browserAttemptContext->guestReference());
+            $second->bindAttempt($acceptedInput, $browserAttemptContext, $boundAt, $changedBinding);
             $this->fail('An action cannot be rebound to another purchase.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_CONFLICT, $error->errorCode());
         }
 
-        $this->assertSame($boundAt->getTimestamp(), $first->bindAttempt($acceptedInput, $context, $boundAt, $binding)->boundAt());
-        $this->assertSame($other->token()->value(), $first->loadByToken($other->token(), $context, $boundAt)->token()->value());
+        $this->assertSame($boundAt->getTimestamp(), $first->bindAttempt($acceptedInput, $browserAttemptContext, $boundAt, $attemptBinding)->boundAt());
+        $this->assertSame($other->token()->value(), $first->loadByToken($other->token(), $browserAttemptContext, $boundAt)->token()->value());
         $session->destroy();
     }
 
@@ -117,12 +117,12 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
     {
         $firstSession = $this->manualSessions()->create();
         $otherSession = $this->manualSessions()->create();
-        $context = $this->context();
+        $browserAttemptContext = $this->browserAttemptContext();
         $issuedAt = new DateTimeImmutable();
-        $attempt = (new BrowserAttemptStore($firstSession))->issue($context, 'https://shop.test', $issuedAt);
+        $browserAttempt = (new BrowserAttemptStore($firstSession))->issue($browserAttemptContext, 'https://shop.test', $issuedAt);
 
         try {
-            (new BrowserAttemptStore($otherSession))->loadByToken($attempt->token(), $context, $issuedAt);
+            (new BrowserAttemptStore($otherSession))->loadByToken($browserAttempt->token(), $browserAttemptContext, $issuedAt);
             $this->fail('A token alone cannot authorize a different browser.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID, $error->errorCode());
@@ -135,24 +135,24 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 
     public function testEmbeddedAcceptanceRetainsOnlyItsExactResumableInput(): void
     {
-        $store = new BrowserAttemptStore($this->kirby->session());
-        $context = $this->context(uiMode: UiMode::Embedded);
+        $browserAttemptStore = new BrowserAttemptStore($this->kirby->session());
+        $browserAttemptContext = $this->browserAttemptContext(uiMode: UiMode::Embedded);
         $acceptedAt = new DateTimeImmutable();
-        $attempt = $store->issue($context, 'https://shop.test/product', $acceptedAt);
-        $binding = AttemptBinding::direct(
+        $browserAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test/product', $acceptedAt);
+        $attemptBinding = AttemptBinding::direct(
             [new ProductRequest('shirt')],
             str_repeat('a', 64),
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
         );
-        $acceptedInput = $this->acceptedInput($attempt);
-        $store->bindAttempt($acceptedInput, $context, $acceptedAt, $binding);
-        $pageUuid = OrderData::pageUuid($attempt->token()->orderUuid());
+        $acceptedInput = $this->acceptedInput($browserAttempt);
+        $browserAttemptStore->bindAttempt($acceptedInput, $browserAttemptContext, $acceptedAt, $attemptBinding);
+        $pageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
 
-        $resumed = $store->findAcceptedAttemptForOrder($pageUuid, $context, $acceptedAt);
+        $resumed = $browserAttemptStore->findAcceptedAttemptForOrder($pageUuid, $browserAttemptContext, $acceptedAt);
         $this->assertNotNull($resumed);
         $resumedInput = $resumed->acceptedInput();
         $this->assertNotNull($resumedInput);
-        $this->assertSame($attempt->token()->value(), $resumedInput->attemptToken()->value());
+        $this->assertSame($browserAttempt->token()->value(), $resumedInput->attemptToken()->value());
         $this->assertSame(['shirt'], array_map(
             static fn(ProductRequest $item): string => $item->reference(),
             $resumedInput->directSelection()->items,
@@ -162,26 +162,26 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
     public function testMatchingOrderUuidCannotAuthorizeADifferentAttemptToken(): void
     {
         $session = $this->kirby->session();
-        $store = new BrowserAttemptStore($session);
-        $context = $this->context(uiMode: UiMode::Embedded);
+        $browserAttemptStore = new BrowserAttemptStore($session);
+        $browserAttemptContext = $this->browserAttemptContext(uiMode: UiMode::Embedded);
         $now = new DateTimeImmutable();
-        $attempt = $store->issue($context, 'https://shop.test/product', $now);
-        $acceptedInput = $this->acceptedInput($attempt);
-        $binding = AttemptBinding::direct(
+        $browserAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test/product', $now);
+        $acceptedInput = $this->acceptedInput($browserAttempt);
+        $attemptBinding = AttemptBinding::direct(
             items: $acceptedInput->directSelection()->items,
             contextFingerprint: str_repeat('a', 64),
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
         );
-        $boundAttempt = $store->bindAttempt($acceptedInput, $context, $now, $binding);
-        $pageUuid = OrderData::pageUuid($attempt->token()->orderUuid());
-        $otherToken = AttemptToken::forOrder($attempt->token()->orderUuid());
+        $boundAttempt = $browserAttemptStore->bindAttempt($acceptedInput, $browserAttemptContext, $now, $attemptBinding);
+        $pageUuid = OrderData::pageUuid($browserAttempt->token()->orderUuid());
+        $otherToken = AttemptToken::forOrder($browserAttempt->token()->orderUuid());
 
-        $this->assertNull($store->findBoundContextForOrder(
+        $this->assertNull($browserAttemptStore->findBoundContextForOrder(
             pageUuid: $pageUuid,
             tokenHash: $otherToken->hash(),
-            bindingFingerprint: $binding->fingerprint(),
+            bindingFingerprint: $attemptBinding->fingerprint(),
             userUuid: null,
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
             checkedAt: $now,
         ));
 
@@ -190,20 +190,20 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
             'schema' => 1,
             'attempts' => [$otherToken->hash() => $boundAttempt->toArray()],
         ]);
-        $this->assertNull($store->findAcceptedAttemptForOrder($pageUuid, $context, $now));
+        $this->assertNull($browserAttemptStore->findAcceptedAttemptForOrder($pageUuid, $browserAttemptContext, $now));
 
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
-        $store->loadByToken($otherToken, $context, $now);
+        $browserAttemptStore->loadByToken($otherToken, $browserAttemptContext, $now);
     }
 
     #[DataProvider('changedContexts')]
     public function testChangedBrowserContextCannotReuseTheAction(string $change): void
     {
         $issuedAt = new DateTimeImmutable();
-        $context = $this->context(cart: new CartSnapshot('cart', 'revision', [], 1, 1));
-        $store = new BrowserAttemptStore($this->kirby->session());
-        $attempt = $store->issue($context, 'https://shop.test', $issuedAt);
+        $browserAttemptContext = $this->browserAttemptContext(cart: new CartSnapshot('cart', 'revision', [], 1, 1));
+        $browserAttemptStore = new BrowserAttemptStore($this->kirby->session());
+        $browserAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test', $issuedAt);
         $cart = match ($change) {
             'source' => null,
             'cart id' => new CartSnapshot('other-cart', 'revision', [], 1, 1),
@@ -220,7 +220,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         );
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_CONFLICT);
-        $store->loadByToken($attempt->token(), $changed, $issuedAt);
+        $browserAttemptStore->loadByToken($browserAttempt->token(), $changed, $issuedAt);
     }
 
     /** @return iterable<string, array{string}> */
@@ -235,53 +235,53 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 
     public function testAFullCollectionOfAcceptedPurchasesRejectsIssuanceWithoutEviction(): void
     {
-        $store = new BrowserAttemptStore($this->kirby->session());
-        $context = $this->context();
+        $browserAttemptStore = new BrowserAttemptStore($this->kirby->session());
+        $browserAttemptContext = $this->browserAttemptContext();
         $issuedAt = new DateTimeImmutable();
-        $binding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $context->guestReference());
-        $first = $store->issue($context, 'https://shop.test', $issuedAt);
-        $store->bindAttempt($this->acceptedInput($first), $context, $issuedAt, $binding);
+        $attemptBinding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $browserAttemptContext->guestReference());
+        $first = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test', $issuedAt);
+        $browserAttemptStore->bindAttempt($this->acceptedInput($first), $browserAttemptContext, $issuedAt, $attemptBinding);
 
         for ($index = 0; $index < 99; $index++) {
-            $attempt = $store->issue($context, 'https://shop.test', $issuedAt);
-            $store->bindAttempt($this->acceptedInput($attempt), $context, $issuedAt, $binding);
+            $browserAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test', $issuedAt);
+            $browserAttemptStore->bindAttempt($this->acceptedInput($browserAttempt), $browserAttemptContext, $issuedAt, $attemptBinding);
         }
 
         try {
-            $store->issue($context, 'https://shop.test', $issuedAt);
+            $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test', $issuedAt);
             $this->fail('Accepted purchases must not be evicted.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_LIMIT_REACHED, $error->errorCode());
         }
 
-        $this->assertSame($first->token()->value(), $store->loadByToken($first->token(), $context, $issuedAt)->token()->value());
+        $this->assertSame($first->token()->value(), $browserAttemptStore->loadByToken($first->token(), $browserAttemptContext, $issuedAt)->token()->value());
     }
 
     public function testRetentionNeverRenewsOnDuplicateBindingAndPreservesOtherSessionData(): void
     {
         $session = $this->kirby->session();
         $session->data()->set('other', 'keep');
-        $store = new BrowserAttemptStore($session);
-        $context = $this->context();
+        $browserAttemptStore = new BrowserAttemptStore($session);
+        $browserAttemptContext = $this->browserAttemptContext();
         $issuedAt = new DateTimeImmutable('2026-10-09T10:00:00Z');
-        $attempt = $store->issue($context, 'https://shop.test', $issuedAt);
-        $unused = $store->issue($context, 'https://shop.test/unused', $issuedAt);
-        $binding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $context->guestReference());
-        $acceptedInput = $this->acceptedInput($attempt);
+        $browserAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test', $issuedAt);
+        $unused = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test/unused', $issuedAt);
+        $attemptBinding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $browserAttemptContext->guestReference());
+        $acceptedInput = $this->acceptedInput($browserAttempt);
         $boundAt = $issuedAt->modify('+1 hour');
-        $store->bindAttempt($acceptedInput, $context, $boundAt, $binding);
-        $store->bindAttempt($acceptedInput, $context, $issuedAt->modify('+23 hours'), $binding);
-        $this->assertSame($boundAt->getTimestamp(), $store->loadByToken($attempt->token(), $context, $issuedAt->modify('+24 hours'))->boundAt());
+        $browserAttemptStore->bindAttempt($acceptedInput, $browserAttemptContext, $boundAt, $attemptBinding);
+        $browserAttemptStore->bindAttempt($acceptedInput, $browserAttemptContext, $issuedAt->modify('+23 hours'), $attemptBinding);
+        $this->assertSame($boundAt->getTimestamp(), $browserAttemptStore->loadByToken($browserAttempt->token(), $browserAttemptContext, $issuedAt->modify('+24 hours'))->boundAt());
 
         try {
-            $store->loadByToken($unused->token(), $context, $issuedAt->modify('+24 hours'));
+            $browserAttemptStore->loadByToken($unused->token(), $browserAttemptContext, $issuedAt->modify('+24 hours'));
             $this->fail('Unused form must expire.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID, $error->errorCode());
         }
 
         try {
-            $store->loadByToken($attempt->token(), $context, $boundAt->modify('+24 hours'));
+            $browserAttemptStore->loadByToken($browserAttempt->token(), $browserAttemptContext, $boundAt->modify('+24 hours'));
             $this->fail('Duplicate binding must not renew browser retention.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID, $error->errorCode());
@@ -292,39 +292,39 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 
     public function testIssuingManyFormsRetiresUnusedActionsButPreservesAnAcceptedPurchase(): void
     {
-        $store = new BrowserAttemptStore($this->kirby->session());
-        $context = $this->context();
+        $browserAttemptStore = new BrowserAttemptStore($this->kirby->session());
+        $browserAttemptContext = $this->browserAttemptContext();
         $issuedAt = new DateTimeImmutable();
-        $accepted = $store->issue($context, 'https://shop.test/accepted', $issuedAt);
-        $binding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $context->guestReference());
-        $store->bindAttempt($this->acceptedInput($accepted), $context, $issuedAt, $binding);
-        $oldestUnused = $store->issue($context, 'https://shop.test/unused', $issuedAt);
+        $accepted = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test/accepted', $issuedAt);
+        $attemptBinding = AttemptBinding::direct([new ProductRequest('shirt')], str_repeat('a', 64), guestReference: $browserAttemptContext->guestReference());
+        $browserAttemptStore->bindAttempt($this->acceptedInput($accepted), $browserAttemptContext, $issuedAt, $attemptBinding);
+        $oldestUnused = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test/unused', $issuedAt);
 
         for ($index = 0; $index < 99; $index++) {
-            $store->issue($context, 'https://shop.test/form', $issuedAt);
+            $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test/form', $issuedAt);
         }
 
-        $this->assertSame($accepted->token()->value(), $store->loadByToken($accepted->token(), $context, $issuedAt)->token()->value());
+        $this->assertSame($accepted->token()->value(), $browserAttemptStore->loadByToken($accepted->token(), $browserAttemptContext, $issuedAt)->token()->value());
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
-        $store->loadByToken($oldestUnused->token(), $context, $issuedAt);
+        $browserAttemptStore->loadByToken($oldestUnused->token(), $browserAttemptContext, $issuedAt);
     }
 
     #[DataProvider('corruptedDirectAttempts')]
     public function testCorruptedDirectAttemptsCannotAuthorizeARetry(UiMode $uiMode): void
     {
         $session = $this->kirby->session();
-        $store = new BrowserAttemptStore($session);
-        $context = $this->context(uiMode: $uiMode);
+        $browserAttemptStore = new BrowserAttemptStore($session);
+        $browserAttemptContext = $this->browserAttemptContext(uiMode: $uiMode);
         $acceptedAt = new DateTimeImmutable();
-        $attempt = $store->issue($context, 'https://shop.test/product', $acceptedAt);
-        $acceptedInput = $this->acceptedInput($attempt);
-        $binding = AttemptBinding::direct(
+        $browserAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test/product', $acceptedAt);
+        $acceptedInput = $this->acceptedInput($browserAttempt);
+        $attemptBinding = AttemptBinding::direct(
             items: $acceptedInput->directSelection()->items,
             contextFingerprint: str_repeat('a', 64),
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
         );
-        $bound = $store->bindAttempt($acceptedInput, $context, $acceptedAt, $binding);
+        $bound = $browserAttemptStore->bindAttempt($acceptedInput, $browserAttemptContext, $acceptedAt, $attemptBinding);
         $data = $bound->toArray();
 
         if ($uiMode === UiMode::Hosted) {
@@ -338,12 +338,12 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
 
         $session->data()->set(BrowserAttemptStore::KEY, [
             'schema' => 1,
-            'attempts' => [$attempt->token()->hash() => $data],
+            'attempts' => [$browserAttempt->token()->hash() => $data],
         ]);
 
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
-        $store->loadByToken($attempt->token(), $context, $acceptedAt);
+        $browserAttemptStore->loadByToken($browserAttempt->token(), $browserAttemptContext, $acceptedAt);
     }
 
     /** @return iterable<string, array{UiMode}> */
@@ -356,20 +356,20 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
     public function testCorruptedStorageCannotAuthorizeTheActionAndDoesNotEraseUnrelatedData(): void
     {
         $session = $this->kirby->session();
-        $store = new BrowserAttemptStore($session);
-        $context = $this->context();
+        $browserAttemptStore = new BrowserAttemptStore($session);
+        $browserAttemptContext = $this->browserAttemptContext();
         $issuedAt = new DateTimeImmutable();
-        $attempt = $store->issue($context, 'https://shop.test', $issuedAt);
-        $data = $attempt->toArray();
-        $data['context'] = [...$context->toArray(), 'userUuid' => ['untrusted']];
+        $browserAttempt = $browserAttemptStore->issue($browserAttemptContext, 'https://shop.test', $issuedAt);
+        $data = $browserAttempt->toArray();
+        $data['context'] = [...$browserAttemptContext->toArray(), 'userUuid' => ['untrusted']];
         $session->data()->set(BrowserAttemptStore::KEY, [
             'schema' => 1,
-            'attempts' => [$attempt->token()->hash() => $data],
+            'attempts' => [$browserAttempt->token()->hash() => $data],
         ]);
         $session->data()->set('other', 'keep');
 
         try {
-            $store->loadByToken($attempt->token(), $context, $issuedAt);
+            $browserAttemptStore->loadByToken($browserAttempt->token(), $browserAttemptContext, $issuedAt);
             $this->fail('Corrupted actor state must be rejected.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID, $error->errorCode());
@@ -377,7 +377,7 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         }
     }
 
-    private function context(?CartSnapshot $cart = null, UiMode $uiMode = UiMode::Hosted): BrowserAttemptContext
+    private function browserAttemptContext(?CartSnapshot $cart = null, UiMode $uiMode = UiMode::Hosted): BrowserAttemptContext
     {
         return BrowserAttemptContext::capture(
             checkoutSource: $cart === null ? CheckoutSource::Direct : CheckoutSource::Cart,
@@ -389,11 +389,11 @@ final class BrowserAttemptStoreTest extends KirbyTestCase
         );
     }
 
-    private function acceptedInput(BrowserAttempt $attempt): CheckoutSubmissionInput
+    private function acceptedInput(BrowserAttempt $browserAttempt): CheckoutSubmissionInput
     {
         return new CheckoutSubmissionInput(
             checkoutSource: CheckoutSource::Direct,
-            attemptToken: $attempt->token(),
+            attemptToken: $browserAttempt->token(),
             cartRevision: null,
             directSelection: new DirectSelection([new ProductRequest('shirt')]),
         );

@@ -19,7 +19,7 @@ final readonly class SavedPurchase
 {
     public CheckoutStatus $checkoutStatus;
     public SessionRequest $sessionRequest;
-    public SessionRequestContext $requestContext;
+    public SessionRequestContext $sessionRequestContext;
     public ?CheckoutSessionAssociation $openSessionAssociation;
     public ?string $guestReference;
     public string $bindingFingerprint;
@@ -50,7 +50,7 @@ final readonly class SavedPurchase
         /** @var array<string, mixed> $parameters Saved after customization so retries never rerun the filters. */
         $parameters = $checkoutAttempt['sessionRequest'];
         $this->sessionRequest = new SessionRequest($parameters);
-        $this->requestContext = new SessionRequestContext(
+        $this->sessionRequestContext = new SessionRequestContext(
             order: OrderSerializer::context($data),
             locale: OrderData::text($parameters['locale'] ?? null, 80),
             expiresAt: OrderData::date($data['checkoutExpiresAt']),

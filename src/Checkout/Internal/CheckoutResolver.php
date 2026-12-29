@@ -64,18 +64,18 @@ final class CheckoutResolver
 
     public function resolveProduct(string $reference): Product
     {
-        return $this->productResolver->resolve($reference, $this->productContext());
+        return $this->productResolver->resolve($reference, $this->productResolutionContext());
     }
 
-    public function directCheckoutContext(DirectSelection $selection): CheckoutContext
+    public function resolveDirectCheckoutContext(DirectSelection $directSelection): CheckoutContext
     {
-        return $this->purchaseContext($selection->items, CheckoutSource::Direct);
+        return $this->resolveCheckoutContext($directSelection->items, CheckoutSource::Direct);
     }
 
-    /** @param list<ProductRequest> $requests */
-    public function purchaseContext(array $requests, CheckoutSource $checkoutSource): CheckoutContext
+    /** @param list<ProductRequest> $productRequests */
+    public function resolveCheckoutContext(array $productRequests, CheckoutSource $checkoutSource): CheckoutContext
     {
-        if ($requests === []) {
+        if ($productRequests === []) {
             throw new CheckoutInputException(SelectionErrorCode::INVALID);
         }
 
@@ -84,18 +84,18 @@ final class CheckoutResolver
         $this->stripePrices = [];
 
         // Check every selection before invoking the first purchase hook.
-        foreach ($requests as $productRequest) {
+        foreach ($productRequests as $productRequest) {
             $product = $products[$productRequest->reference()] ??= $this->resolveProduct($productRequest->reference());
             $purchaseItems[] = PurchaseItem::select($product, $productRequest, fromSavedCart: $checkoutSource === CheckoutSource::Cart);
         }
 
-        $lineItems = [];
+        $checkoutLineItems = [];
 
         foreach ($purchaseItems as $purchaseItem) {
-            $lineItems[] = $this->checkoutLineItem($purchaseItem->applyHooks($this->productContext()));
+            $checkoutLineItems[] = $this->checkoutLineItem($purchaseItem->applyHooks($this->productResolutionContext()));
         }
 
-        return $this->checkoutContext($lineItems, $checkoutSource);
+        return $this->checkoutContextFromLineItems($checkoutLineItems, $checkoutSource);
     }
 
     public function checkoutLineItem(PurchaseItem $purchaseItem): CheckoutLineItem
@@ -109,7 +109,7 @@ final class CheckoutResolver
 
     public function acceptCartPurchaseItem(PurchaseItem $purchaseItem): void
     {
-        $purchaseItem = $purchaseItem->applyHooks($this->productContext());
+        $purchaseItem = $purchaseItem->applyHooks($this->productResolutionContext());
 
         if ($purchaseItem->price instanceof StripePriceReference) {
             $this->resolveStripePrice($purchaseItem->price);
@@ -130,17 +130,17 @@ final class CheckoutResolver
 
         $product = $this->resolveProduct($productRequest->reference());
 
-        return PurchaseItem::select($product, $productRequest, fromSavedCart: true)->applyHooks($this->productContext());
+        return PurchaseItem::select($product, $productRequest, fromSavedCart: true)->applyHooks($this->productResolutionContext());
     }
 
     /**
-     * Builds current-request facts and validates invariants shared by Cart and direct Checkout.
+     * Cart previews already have priced lines. Building their context must not run purchase hooks again.
      *
-     * @param list<CheckoutLineItem> $lineItems
+     * @param list<CheckoutLineItem> $checkoutLineItems
      */
-    public function checkoutContext(array $lineItems, CheckoutSource $checkoutSource): CheckoutContext
+    public function checkoutContextFromLineItems(array $checkoutLineItems, CheckoutSource $checkoutSource): CheckoutContext
     {
-        $productResolutionContext = $this->productContext();
+        $productResolutionContext = $this->productResolutionContext();
         $user = $productResolutionContext->user();
         $userUuid = $user?->uuid()?->toString();
 
@@ -150,7 +150,7 @@ final class CheckoutResolver
         }
 
         $checkoutContext = new CheckoutContext(
-            items: $lineItems,
+            items: $checkoutLineItems,
             languageCode: $productResolutionContext->languageCode(),
             locale: $productResolutionContext->locale(),
             userUuid: $userUuid,
@@ -210,7 +210,7 @@ final class CheckoutResolver
         );
     }
 
-    private function productContext(): ProductResolutionContext
+    private function productResolutionContext(): ProductResolutionContext
     {
         return $this->productResolutionContext ??= ($this->productResolutionContextFactory)();
     }

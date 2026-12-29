@@ -43,20 +43,20 @@ final class SessionRequestBuilder
     ) {}
 
     public function build(
-        SessionRequestContext $context,
-        ?InitiatingShippingSnapshot $initiatingShipping,
+        SessionRequestContext $sessionRequestContext,
+        ?InitiatingShippingSnapshot $initiatingShippingSnapshot,
     ): SessionRequest {
-        $order = $context->order();
-        $hasShipping = $initiatingShipping !== null;
+        $orderCreationContext = $sessionRequestContext->order();
+        $hasShipping = $initiatingShippingSnapshot !== null;
 
         // Certify the transient quote against the frozen purchase before its mapped request becomes the attempt's permanent initiating evidence.
-        if ($order->requiresShipping() !== $hasShipping) {
+        if ($orderCreationContext->requiresShipping() !== $hasShipping) {
             throw new LogicException(self::SHIPPING_QUOTE_MISMATCH_MESSAGE);
         }
 
-        if ($initiatingShipping !== null && (
-            $initiatingShipping->currency() !== $order->currency()
-            || $initiatingShipping->matches($order) === false
+        if ($initiatingShippingSnapshot !== null && (
+            $initiatingShippingSnapshot->currency() !== $orderCreationContext->currency()
+            || $initiatingShippingSnapshot->matches($orderCreationContext) === false
         )) {
             throw new LogicException(self::SHIPPING_QUOTE_MISMATCH_MESSAGE);
         }
@@ -64,40 +64,40 @@ final class SessionRequestBuilder
         // Keep the same order correlation on both Stripe resources because later lifecycle events may expose either the Session or PaymentIntent.
         $correlation = [
             PluginMetadata::OWNER_KEY => PluginMetadata::NAME,
-            PluginMetadata::ORDER_KEY => $order->pageUuid(),
+            PluginMetadata::ORDER_KEY => $orderCreationContext->pageUuid(),
         ];
         $parameters = [
             ...$this->settingsParameters(),
-            'client_reference_id' => $order->pageUuid(),
-            'currency' => strtolower($order->currency()),
-            'expires_at' => $context->expiresAt()->getTimestamp(),
+            'client_reference_id' => $orderCreationContext->pageUuid(),
+            'currency' => strtolower($orderCreationContext->currency()),
+            'expires_at' => $sessionRequestContext->expiresAt()->getTimestamp(),
             'integration_identifier' => $this->integrationIdentifier(),
-            'line_items' => $this->lineItems($context),
-            'locale' => $context->locale(),
+            'line_items' => $this->lineItems($sessionRequestContext),
+            'locale' => $sessionRequestContext->locale(),
             'metadata' => $correlation,
             'mode' => Session::MODE_PAYMENT,
             'payment_intent_data' => [
                 'metadata' => $correlation,
             ],
-            'ui_mode' => match ($context->uiMode()) {
+            'ui_mode' => match ($sessionRequestContext->uiMode()) {
                 UiMode::Hosted => Session::UI_MODE_HOSTED_PAGE,
                 UiMode::Embedded => Session::UI_MODE_EMBEDDED_PAGE,
             },
         ];
 
-        if ($initiatingShipping !== null) {
+        if ($initiatingShippingSnapshot !== null) {
             $parameters = [
                 ...$parameters,
-                ...$this->shippingParameters($context, $initiatingShipping),
+                ...$this->shippingParameters($sessionRequestContext, $initiatingShippingSnapshot),
             ];
         }
 
-        if ($context->uiMode() === UiMode::Hosted) {
-            $parameters['cancel_url'] = $this->checkoutUrlBuilder->cancelUrl($context);
-            $parameters['success_url'] = $this->checkoutUrlBuilder->successUrl($context);
+        if ($sessionRequestContext->uiMode() === UiMode::Hosted) {
+            $parameters['cancel_url'] = $this->checkoutUrlBuilder->cancelUrl($sessionRequestContext);
+            $parameters['success_url'] = $this->checkoutUrlBuilder->successUrl($sessionRequestContext);
         } else {
             $parameters['redirect_on_completion'] = Session::REDIRECT_ON_COMPLETION_ALWAYS;
-            $parameters['return_url'] = $this->checkoutUrlBuilder->returnUrl($context);
+            $parameters['return_url'] = $this->checkoutUrlBuilder->returnUrl($sessionRequestContext);
         }
 
         return new SessionRequest($parameters);
@@ -262,17 +262,17 @@ final class SessionRequestBuilder
     }
 
     /** @return list<array<string, mixed>> */
-    private function lineItems(SessionRequestContext $context): array
+    private function lineItems(SessionRequestContext $sessionRequestContext): array
     {
-        $order = $context->order();
+        $orderCreationContext = $sessionRequestContext->order();
         $lineItems = [];
 
-        foreach ($order->lineItems() as $index => $lineItem) {
+        foreach ($orderCreationContext->lineItems() as $index => $lineItem) {
             // The immutable order UUID and snapshot position identify the line without depending on product content that can change later.
             $metadata = [
                 PluginMetadata::OWNER_KEY => PluginMetadata::NAME,
-                PluginMetadata::ORDER_KEY => $order->pageUuid(),
-                PluginMetadata::LINE_KEY => hash('sha256', $order->pageUuid() . "\0" . $index),
+                PluginMetadata::ORDER_KEY => $orderCreationContext->pageUuid(),
+                PluginMetadata::LINE_KEY => hash('sha256', $orderCreationContext->pageUuid() . "\0" . $index),
             ];
             $requestLine = [
                 'metadata' => $metadata,
@@ -347,12 +347,12 @@ final class SessionRequestBuilder
 
     /** @return array<string, mixed> */
     private function shippingParameters(
-        SessionRequestContext $context,
-        InitiatingShippingSnapshot $shipping,
+        SessionRequestContext $sessionRequestContext,
+        InitiatingShippingSnapshot $initiatingShippingSnapshot,
     ): array {
         return [
             'shipping_address_collection' => [
-                'allowed_countries' => $shipping->allowedCountries(),
+                'allowed_countries' => $initiatingShippingSnapshot->allowedCountries(),
             ],
             // Checkout accepts no more than five options and preselects the first.
             // ShippingQuote preserves the validated merchant order.
@@ -360,35 +360,35 @@ final class SessionRequestBuilder
             'shipping_options' => array_map(
                 fn(ShippingOption $option): array => [
                     'shipping_rate_data' => $this->shippingRateData(
-                        context: $context,
-                        shipping: $shipping,
+                        sessionRequestContext: $sessionRequestContext,
+                        initiatingShippingSnapshot: $initiatingShippingSnapshot,
                         option: $option,
                     ),
                 ],
-                $shipping->options(),
+                $initiatingShippingSnapshot->options(),
             ),
         ];
     }
 
     /** @return array<string, mixed> */
     private function shippingRateData(
-        SessionRequestContext $context,
-        InitiatingShippingSnapshot $shipping,
+        SessionRequestContext $sessionRequestContext,
+        InitiatingShippingSnapshot $initiatingShippingSnapshot,
         ShippingOption $option,
     ): array {
-        $order = $context->order();
+        $orderCreationContext = $sessionRequestContext->order();
         $registry = new StripeCurrencyRegistry();
         $data = [
             'display_name' => $option->label(),
             'fixed_amount' => [
                 'amount' => $registry->fromMoney($option->amount())->minorAmount(),
-                'currency' => strtolower($shipping->currency()),
+                'currency' => strtolower($initiatingShippingSnapshot->currency()),
             ],
             'metadata' => [
                 PluginMetadata::OWNER_KEY => PluginMetadata::NAME,
-                PluginMetadata::ORDER_KEY => $order->pageUuid(),
+                PluginMetadata::ORDER_KEY => $orderCreationContext->pageUuid(),
                 PluginMetadata::SHIPPING_OPTION_KEY => $option->key(),
-                PluginMetadata::SHIPPING_QUOTE_KEY => $shipping->quoteFingerprint(),
+                PluginMetadata::SHIPPING_QUOTE_KEY => $initiatingShippingSnapshot->quoteFingerprint(),
             ],
             'type' => ShippingRate::TYPE_FIXED_AMOUNT,
         ];

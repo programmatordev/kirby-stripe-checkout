@@ -29,24 +29,24 @@ final readonly class CheckoutAttempt
     private DateTimeImmutable $retryUntil;
 
     public function __construct(
-        private OrderCreationContext $order,
-        private SessionRequestContext $requestContext,
+        private OrderCreationContext $orderCreationContext,
+        private SessionRequestContext $sessionRequestContext,
         private SessionRequest $sessionRequest,
-        private AttemptBinding $binding,
-        private AttemptToken $token,
+        private AttemptBinding $attemptBinding,
+        private AttemptToken $attemptToken,
         private ?string $guestReference,
         private string $stripeApiVersion,
         private CredentialMode $credentialMode,
         private string $credentialFingerprint,
         private DateTimeImmutable $createdAt,
     ) {
-        if ($requestContext->order() !== $order) {
+        if ($sessionRequestContext->order() !== $orderCreationContext) {
             throw new OrderDataException();
         }
 
         // The token and context must reserve the same future Kirby identity.
         // This invariant ensures that one token can address only one Order.
-        if ($token->orderUuid() !== $order->uuid()) {
+        if ($attemptToken->orderUuid() !== $orderCreationContext->uuid()) {
             throw new OrderDataException();
         }
 
@@ -56,20 +56,20 @@ final readonly class CheckoutAttempt
             throw new OrderDataException();
         }
 
-        if (($order->userUuid() === null) === ($guestReference === null)) {
+        if (($orderCreationContext->userUuid() === null) === ($guestReference === null)) {
             throw new OrderDataException();
         }
 
-        $binding->assertCompatibleOrder($order, $guestReference);
+        $attemptBinding->assertCompatibleOrder($orderCreationContext, $guestReference);
 
         if ($guestReference !== null) {
             OrderData::text($guestReference, 128);
         }
 
-        $this->idempotencyKey = 'stripe-checkout/session/' . $order->uuid();
+        $this->idempotencyKey = 'stripe-checkout/session/' . $orderCreationContext->uuid();
         $this->retryUntil = $createdAt->add(new DateInterval(self::RETRY_WINDOW));
 
-        if ($requestContext->expiresAt() != $createdAt->add(new DateInterval(self::SESSION_LIFETIME))) {
+        if ($sessionRequestContext->expiresAt() != $createdAt->add(new DateInterval(self::SESSION_LIFETIME))) {
             throw new OrderDataException();
         }
     }
@@ -81,12 +81,12 @@ final readonly class CheckoutAttempt
 
     public function order(): OrderCreationContext
     {
-        return $this->order;
+        return $this->orderCreationContext;
     }
 
-    public function requestContext(): SessionRequestContext
+    public function sessionRequestContext(): SessionRequestContext
     {
-        return $this->requestContext;
+        return $this->sessionRequestContext;
     }
 
     public function sessionRequest(): SessionRequest
@@ -101,17 +101,17 @@ final readonly class CheckoutAttempt
 
     public function expiresAt(): DateTimeImmutable
     {
-        return $this->requestContext->expiresAt();
+        return $this->sessionRequestContext->expiresAt();
     }
 
     /** @return array<string, mixed> */
     public function toArray(): array
     {
         return [
-            'tokenHash' => $this->token->hash(),
+            'tokenHash' => $this->attemptToken->hash(),
             // The binding identifies the customer action before an Order exists;
             // the request fingerprint protects the exact later Stripe mutation.
-            'bindingFingerprint' => $this->binding->fingerprint(),
+            'bindingFingerprint' => $this->attemptBinding->fingerprint(),
             'requestFingerprint' => $this->sessionRequest->fingerprint(),
             'sessionRequest' => $this->sessionRequest->parameters(),
             'idempotencyKey' => $this->idempotencyKey,
@@ -123,14 +123,14 @@ final readonly class CheckoutAttempt
             'credentialFingerprint' => $this->credentialFingerprint,
             'operation' => self::OPERATION,
             'retryUntil' => OrderData::timestamp($this->retryUntil),
-            'source' => $this->order->checkoutSource()->value,
-            'cartRevision' => $this->order->cartRevision(),
+            'source' => $this->orderCreationContext->checkoutSource()->value,
+            'cartRevision' => $this->orderCreationContext->cartRevision(),
             'guestReference' => $this->guestReference,
-            'uiMode' => $this->order->uiMode()->value,
-            'initiatingUrl' => $this->requestContext->initiatingUrl(),
-            'successUrl' => $this->requestContext->successDestination(),
-            'cancelUrl' => $this->requestContext->cancelDestination(),
-            'returnUrl' => $this->requestContext->returnDestination(),
+            'uiMode' => $this->orderCreationContext->uiMode()->value,
+            'initiatingUrl' => $this->sessionRequestContext->initiatingUrl(),
+            'successUrl' => $this->sessionRequestContext->successDestination(),
+            'cancelUrl' => $this->sessionRequestContext->cancelDestination(),
+            'returnUrl' => $this->sessionRequestContext->returnDestination(),
             'providerFailure' => null,
         ];
     }

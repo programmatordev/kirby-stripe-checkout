@@ -70,9 +70,9 @@ final class SessionRequestValidator
         'setup_future_usage',
     ];
 
-    public function validate(SessionRequest $request, SessionRequest $customizedRequest): SessionRequest
+    public function validate(SessionRequest $sessionRequest, SessionRequest $customizedRequest): SessionRequest
     {
-        $expected = $request->parameters();
+        $expected = $sessionRequest->parameters();
         $parameters = $customizedRequest->parameters();
 
         foreach (self::PROTECTED_TOP_LEVEL_FIELDS as $field) {

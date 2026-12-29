@@ -33,11 +33,11 @@ final class CheckoutBootstrapFactory
         private readonly CheckoutSettings $checkoutSettings,
         private readonly Closure $checkoutConfiguration,
         private readonly Closure $presentationCredentials,
-        private readonly SessionRequestContextFactory $requestContextFactory,
+        private readonly SessionRequestContextFactory $sessionRequestContextFactory,
         private readonly CheckoutUrlBuilder $checkoutUrlBuilder,
         private readonly Closure $currentCart,
         private readonly BrowserAttemptStore $browserAttemptStore,
-        private readonly CheckoutFormResultStore $formResultStore,
+        private readonly CheckoutFormFailureStore $checkoutFormFailureStore,
     ) {}
 
     public function create(
@@ -50,10 +50,10 @@ final class CheckoutBootstrapFactory
         // Only a GET URL is a safe browser return target. Do not read body or Referer destinations.
         $request = $this->kirby->request();
         $requestUrl = $request->method() === 'GET' ? $request->url() : null;
-        $reference = $requestUrl?->query()->get(CheckoutUrlValidator::FORM_RESULT_QUERY_KEY);
+        $reference = $requestUrl?->query()->get(CheckoutUrlValidator::FORM_FAILURE_QUERY_KEY);
         $now = new DateTimeImmutable();
-        $formResult = is_string($reference) ? $this->formResultStore->find($reference, $now) : null;
-        $hasReturn = $resumablePageUuid !== null || $formResult !== null;
+        $checkoutFormFailure = is_string($reference) ? $this->checkoutFormFailureStore->find($reference, $now) : null;
+        $hasReturn = $resumablePageUuid !== null || $checkoutFormFailure !== null;
 
         // Ordinary forms must fail before opening a browser session or clearing a completed Cart.
         if ($hasReturn === false) {
@@ -67,7 +67,7 @@ final class CheckoutBootstrapFactory
             $cartSnapshot = ($this->currentCart)()?->snapshot() ?? throw new CheckoutInputException(CheckoutErrorCode::CART_DISABLED);
         }
 
-        $initiatingUrl = $this->requestContextFactory->initiatingUrl($languageCode, $requestUrl?->toString());
+        $initiatingUrl = $this->sessionRequestContextFactory->initiatingUrl($languageCode, $requestUrl?->toString());
         $csrf = (string) $this->kirby->csrf();
         $browserAttemptContext = BrowserAttemptContext::capture(
             checkoutSource: $checkoutSource,
@@ -78,30 +78,30 @@ final class CheckoutBootstrapFactory
             cart: $cartSnapshot,
             formId: $formId,
         );
-        $formResult = $formResult?->forForm($browserAttemptContext, $initiatingUrl);
+        $checkoutFormFailure = $checkoutFormFailure?->forForm($browserAttemptContext, $initiatingUrl);
         $canSubmit = true;
         $checkoutSubmissionInput = null;
         $attemptToken = null;
 
-        if ($formResult !== null) {
+        if ($checkoutFormFailure !== null) {
             try {
                 $attemptToken = $this->browserAttemptStore->loadByToken(
-                    attemptToken: $formResult->attemptToken,
+                    attemptToken: $checkoutFormFailure->attemptToken,
                     browserAttemptContext: $browserAttemptContext,
                     checkedAt: $now,
                 )->token();
-                $canSubmit = $formResult->decision->canSubmit();
+                $canSubmit = $checkoutFormFailure->decision->canSubmit();
 
-                if ($formResult->retryInput?->checkoutSource() === $checkoutSource) {
-                    $checkoutSubmissionInput = $formResult->retryInput;
+                if ($checkoutFormFailure->retryInput?->checkoutSource() === $checkoutSource) {
+                    $checkoutSubmissionInput = $checkoutFormFailure->retryInput;
                 }
             } catch (CheckoutInputException $failure) {
                 // Reuse and Stop both protect an existing purchase. Keep the invalid token to prevent a second one.
                 if (
                     $failure->errorCode() === CheckoutErrorCode::ATTEMPT_TOKEN_INVALID
-                    && $formResult->decision !== CheckoutRecoveryDecision::Fresh
+                    && $checkoutFormFailure->decision !== CheckoutRecoveryDecision::Fresh
                 ) {
-                    $attemptToken = $formResult->attemptToken;
+                    $attemptToken = $checkoutFormFailure->attemptToken;
                     $canSubmit = false;
                 }
             }
@@ -117,13 +117,13 @@ final class CheckoutBootstrapFactory
         }
 
         if ($hasReturn) {
-            $publishableKey = $attemptToken === null || $formResult?->decision === CheckoutRecoveryDecision::Fresh
+            $publishableKey = $attemptToken === null || $checkoutFormFailure?->decision === CheckoutRecoveryDecision::Fresh
                 ? ($this->checkoutConfiguration)()->requireNewPurchase()
                 : $this->checkoutSettings->requirePresentation(($this->presentationCredentials)());
         }
 
         $attemptToken ??= $this->browserAttemptStore->issue(
-            context: $browserAttemptContext,
+            browserAttemptContext: $browserAttemptContext,
             initiatingUrl: $initiatingUrl,
             issuedAt: $now,
         )->token();
@@ -136,7 +136,7 @@ final class CheckoutBootstrapFactory
             attemptToken: $attemptToken,
             cartRevision: $cartSnapshot?->revision(),
             publishableKey: $publishableKey,
-            error: $formResult?->error,
+            error: $checkoutFormFailure?->checkoutError,
             submissionInput: $checkoutSubmissionInput,
             canSubmit: $canSubmit,
         );

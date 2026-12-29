@@ -35,7 +35,7 @@ final readonly class DirectSubmissionFactory
             checkoutSubmissionInput: $checkoutSubmissionInput,
             browserAttemptContext: $browserAttempt->context(),
             boundAt: $acceptedAt,
-            attemptBinding: $newPurchase->binding,
+            attemptBinding: $newPurchase->attemptBinding,
         );
 
         return new CheckoutSubmission($browserAttempt, $newPurchase);

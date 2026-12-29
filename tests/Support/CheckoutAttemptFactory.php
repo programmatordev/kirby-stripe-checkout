@@ -23,15 +23,15 @@ use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 final class CheckoutAttemptFactory
 {
     public static function create(
-        OrderCreationContext $order,
+        OrderCreationContext $orderCreationContext,
         DateTimeImmutable $createdAt,
         ?string $guestReference = 'guest',
-        ?AttemptToken $token = null,
+        ?AttemptToken $attemptToken = null,
         ?SessionRequest $sessionRequest = null,
         CredentialMode $credentialMode = CredentialMode::Test,
     ): CheckoutAttempt {
-        $requestContext = new SessionRequestContext(
-            order: $order,
+        $sessionRequestContext = new SessionRequestContext(
+            order: $orderCreationContext,
             locale: 'auto',
             expiresAt: $createdAt->add(new DateInterval(CheckoutAttempt::SESSION_LIFETIME)),
             initiatingUrl: 'https://example.test/products',
@@ -40,46 +40,46 @@ final class CheckoutAttemptFactory
             returnDestination: 'https://example.test/return',
         );
         $sessionRequest ??= new SessionRequest([
-            'client_reference_id' => $order->pageUuid(),
-            'currency' => strtolower($order->currency()),
-            'expires_at' => $requestContext->expiresAt()->getTimestamp(),
+            'client_reference_id' => $orderCreationContext->pageUuid(),
+            'currency' => strtolower($orderCreationContext->currency()),
+            'expires_at' => $sessionRequestContext->expiresAt()->getTimestamp(),
             'mode' => 'payment',
         ]);
         $productRequest = new ProductRequest('product');
         // Keep the binding independently valid so malformed CheckoutAttempt actor combinations are rejected by the domain object under test.
-        $bindingGuestReference = $order->userUuid() === null
+        $bindingGuestReference = $orderCreationContext->userUuid() === null
             ? $guestReference ?? 'binding-guest'
             : null;
-        $binding = $order->checkoutSource() === CheckoutSource::Cart
+        $attemptBinding = $orderCreationContext->checkoutSource() === CheckoutSource::Cart
             ? AttemptBinding::cart(
                 cart: new CartSnapshot(
                     id: 'cart',
-                    revision: $order->cartRevision() ?? throw new LogicException('Cart attempts require a revision.'),
+                    revision: $orderCreationContext->cartRevision() ?? throw new LogicException('Cart attempts require a revision.'),
                     entries: [new CartEntry('item', $productRequest)],
                     createdAt: $createdAt->getTimestamp(),
                     updatedAt: $createdAt->getTimestamp(),
                 ),
                 contextFingerprint: hash('sha256', 'checkout-context'),
-                userUuid: $order->userUuid(),
+                userUuid: $orderCreationContext->userUuid(),
                 guestReference: $bindingGuestReference,
             )
             : AttemptBinding::direct(
                 items: [$productRequest],
                 contextFingerprint: hash('sha256', 'checkout-context'),
-                userUuid: $order->userUuid(),
+                userUuid: $orderCreationContext->userUuid(),
                 guestReference: $bindingGuestReference,
             );
-        $token ??= AttemptToken::forOrder(
-            $order->uuid(),
+        $attemptToken ??= AttemptToken::forOrder(
+            $orderCreationContext->uuid(),
             static fn(int $length): string => str_repeat('a', $length),
         );
 
         return new CheckoutAttempt(
-            order: $order,
-            requestContext: $requestContext,
+            orderCreationContext: $orderCreationContext,
+            sessionRequestContext: $sessionRequestContext,
             sessionRequest: $sessionRequest,
-            binding: $binding,
-            token: $token,
+            attemptBinding: $attemptBinding,
+            attemptToken: $attemptToken,
             guestReference: $guestReference,
             stripeApiVersion: '2026-07-29.dahlia',
             credentialMode: $credentialMode,

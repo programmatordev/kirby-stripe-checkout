@@ -35,26 +35,26 @@ final readonly class InitiatingShippingSnapshot
     ) {}
 
     public static function fromQuote(
-        CheckoutContext $checkout,
-        ShippingContext $shipping,
-        ShippingQuote $quote,
+        CheckoutContext $checkoutContext,
+        ShippingContext $shippingContext,
+        ShippingQuote $shippingQuote,
     ): self {
         if (
-            $checkout->shippableItems() === []
-            || $quote->status() !== ShippingQuoteStatus::Available
+            $checkoutContext->shippableItems() === []
+            || $shippingQuote->status() !== ShippingQuoteStatus::Available
         ) {
             throw new OrderDataException();
         }
 
-        $currency = $checkout->currency()->getCurrencyCode();
+        $currency = $checkoutContext->currency()->getCurrencyCode();
 
-        foreach ($quote->options() as $option) {
+        foreach ($shippingQuote->options() as $option) {
             if ($option->amount()->getCurrency()->getCurrencyCode() !== $currency) {
                 throw new OrderDataException();
             }
         }
 
-        $shippingCountry = $shipping->shippingCountry();
+        $shippingCountry = $shippingContext->shippingCountry();
         // A countryless quote comes from a resolver/fallback that is valid for every destination, so Checkout may expose Stripe's complete allowlist.
         $allowedCountries = $shippingCountry === null
             ? (new StripeShippingCountryRegistry())->codes()
@@ -62,16 +62,16 @@ final readonly class InitiatingShippingSnapshot
         $quoteFacts = self::quoteFacts(
             shippingCountry: $shippingCountry,
             allowedCountries: $allowedCountries,
-            locale: $checkout->locale(),
+            locale: $checkoutContext->locale(),
             currency: $currency,
-            options: $quote->options(),
+            options: $shippingQuote->options(),
         );
 
         return new self(
             allowedCountries: $allowedCountries,
             currency: $currency,
-            options: $quote->options(),
-            checkoutFingerprint: CheckoutContextFingerprint::fromCheckout($checkout),
+            options: $shippingQuote->options(),
+            checkoutFingerprint: CheckoutContextFingerprint::fromCheckout($checkoutContext),
             quoteFingerprint: hash('sha256', OrderData::json($quoteFacts)),
         );
     }
@@ -103,11 +103,11 @@ final readonly class InitiatingShippingSnapshot
         return $this->quoteFingerprint;
     }
 
-    public function matches(OrderCreationContext $order): bool
+    public function matches(OrderCreationContext $orderCreationContext): bool
     {
         return hash_equals(
             $this->checkoutFingerprint,
-            CheckoutContextFingerprint::fromOrder($order),
+            CheckoutContextFingerprint::fromOrder($orderCreationContext),
         );
     }
 

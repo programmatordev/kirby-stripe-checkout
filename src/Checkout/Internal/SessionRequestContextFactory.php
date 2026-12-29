@@ -97,24 +97,24 @@ final class SessionRequestContextFactory
     }
 
     public function create(
-        OrderCreationContext $order,
+        OrderCreationContext $orderCreationContext,
         CheckoutSettings $checkoutSettings,
         DateTimeImmutable $createdAt,
         CheckoutDestinations $destinations,
         ?string $initiatingUrl = null,
     ): SessionRequestContext {
-        if ($order->uiMode() !== $checkoutSettings->uiMode) {
+        if ($orderCreationContext->uiMode() !== $checkoutSettings->uiMode) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        if ($order->currency() !== $checkoutSettings->requireCurrency()) {
+        if ($orderCreationContext->currency() !== $checkoutSettings->requireCurrency()) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        $language = $this->resolveLanguage($order->languageCode());
+        $language = $this->resolveLanguage($orderCreationContext->languageCode());
 
         return new SessionRequestContext(
-            order: $order,
+            order: $orderCreationContext,
             locale: $this->resolveStripeLocale($language),
             expiresAt: $createdAt
                 ->setTimezone(new DateTimeZone('UTC'))
@@ -183,7 +183,7 @@ final class SessionRequestContextFactory
                 value: $value,
                 requiresHttps: false,
                 path: 'checkout.initiatingUrl',
-                removeResultKey: true,
+                removeCheckoutQueryKeys: true,
             );
         } catch (ConfigurationException) {
             return $siteUrl;

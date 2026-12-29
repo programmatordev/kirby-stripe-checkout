@@ -45,7 +45,7 @@ final readonly class CheckoutResultResponse
 
     public function redirectWithResult(
         CheckoutResultReason $reason,
-        ?BrowserAttemptContext $browserContext,
+        ?BrowserAttemptContext $browserAttemptContext,
         ?string $pageUuid,
         bool $canResumeCheckout = false,
         ?string $paymentIntentId = null,
@@ -59,7 +59,7 @@ final readonly class CheckoutResultResponse
         // Bind the result to the same URL representation Kirby will read on the destination request.
         $destinationUrl = CheckoutUrlBuilder::normalizedDestinationUrl($this->destinationUrl);
 
-        if ($browserContext === null) {
+        if ($browserAttemptContext === null) {
             return self::redirect($destinationUrl);
         }
 
@@ -68,7 +68,7 @@ final readonly class CheckoutResultResponse
             $checkoutResultStore = ($this->checkoutResultStoreFactory)();
             $reference = $checkoutResultStore->save(
                 reason: $reason,
-                context: $browserContext,
+                browserAttemptContext: $browserAttemptContext,
                 pageUuid: $pageUuid,
                 destinationUrl: $destinationUrl,
                 savedAt: new DateTimeImmutable(),

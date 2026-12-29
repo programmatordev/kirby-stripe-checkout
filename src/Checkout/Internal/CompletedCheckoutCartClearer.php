@@ -20,8 +20,8 @@ final readonly class CompletedCheckoutCartClearer
     public function __construct(
         private CartStoreInterface $cartStore,
         private CartMutator $cartMutator,
-        private BrowserAttemptStore $attemptStore,
-        private BrowserAttemptContextResolver $attemptContextResolver,
+        private BrowserAttemptStore $browserAttemptStore,
+        private BrowserAttemptContextResolver $browserAttemptContextResolver,
         private OrderPageStore $orderPageStore,
     ) {}
 
@@ -34,7 +34,7 @@ final readonly class CompletedCheckoutCartClearer
         }
 
         try {
-            $pageUuids = $this->attemptStore->acceptedOrderPageUuidsForCart($cart, $checkedAt);
+            $pageUuids = $this->browserAttemptStore->acceptedOrderPageUuidsForCart($cart, $checkedAt);
         } catch (Throwable) {
             // Deferred cleanup is optional and must not prevent ordinary Cart access.
             return $cart;
@@ -54,7 +54,7 @@ final readonly class CompletedCheckoutCartClearer
                 }
 
                 $checkoutAttempt = OrderData::map($orderData['checkoutAttempt']);
-                $context = $this->attemptContextResolver->forOrder(
+                $browserAttemptContext = $this->browserAttemptContextResolver->forOrder(
                     pageUuid: $pageUuid,
                     orderData: $orderData,
                     checkoutAttempt: $checkoutAttempt,
@@ -62,7 +62,7 @@ final readonly class CompletedCheckoutCartClearer
                     checkedAt: $checkedAt,
                 );
 
-                if ($context === null) {
+                if ($browserAttemptContext === null) {
                     continue;
                 }
 

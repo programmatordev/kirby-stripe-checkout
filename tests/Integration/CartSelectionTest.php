@@ -45,7 +45,7 @@ final class CartSelectionTest extends KirbyTestCase
         $first = $cartMutator->add(new ProductRequest($page->id(), 2), $productRequestNormalizer);
         $merged = $cartMutator->add(new ProductRequest($pageUuid, 3), $productRequestNormalizer);
         $checkoutResolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
-        $checkoutContext = $checkoutResolver->directCheckoutContext(new DirectSelection([
+        $checkoutContext = $checkoutResolver->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest($pageUuid, 2),
             new ProductRequest($pageUuid, 3),
         ]));
@@ -62,7 +62,7 @@ final class CartSelectionTest extends KirbyTestCase
 
         $this->expectException(CheckoutInputException::class);
         $this->expectExceptionMessage(SelectionErrorCode::INVALID);
-        $checkoutResolver->directCheckoutContext(new DirectSelection([new ProductRequest($page->id())]));
+        $checkoutResolver->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest($page->id())]));
     }
 
     /** @return iterable<string, array{string|bool, string}> */

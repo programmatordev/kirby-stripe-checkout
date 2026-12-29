@@ -23,13 +23,14 @@ final class SessionRequestCustomizer
     ) {}
 
     public function customize(
-        SessionRequestContext $context,
-        SessionRequest $request,
+        SessionRequestContext $sessionRequestContext,
+        SessionRequest $sessionRequest,
     ): SessionRequest {
         try {
+            // Kirby binds hook arguments by name, so existing callbacks expect $parameters and $context.
             $parameters = $this->kirby->apply(self::FILTER, [
-                'parameters' => $request->parameters(),
-                'context' => $context,
+                'parameters' => $sessionRequest->parameters(),
+                'context' => $sessionRequestContext,
             ], 'parameters');
         } catch (Throwable $error) {
             throw new InvalidSessionRequestException(
@@ -51,6 +52,6 @@ final class SessionRequestCustomizer
             );
         }
 
-        return $this->validator->validate($request, $customizedRequest);
+        return $this->validator->validate($sessionRequest, $customizedRequest);
     }
 }

@@ -32,18 +32,18 @@ final readonly class AttemptBinding
         private string $fingerprint,
     ) {}
 
-    public static function fromBrowserAttempt(BrowserAttempt $attempt): self
+    public static function fromBrowserAttempt(BrowserAttempt $browserAttempt): self
     {
         // Compare the Order against the fingerprint retained independently by the browser session.
         // Recomputing it from today's catalogue would reject valid retries after a price change.
-        $context = $attempt->context();
+        $browserAttemptContext = $browserAttempt->context();
 
         return new self(
-            checkoutSource: $context->checkoutSource(),
-            userUuid: $context->userUuid(),
-            guestReference: $context->guestReference(),
-            cartRevision: $context->cartRevision(),
-            fingerprint: $attempt->bindingFingerprint() ?? throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT),
+            checkoutSource: $browserAttemptContext->checkoutSource(),
+            userUuid: $browserAttemptContext->userUuid(),
+            guestReference: $browserAttemptContext->guestReference(),
+            cartRevision: $browserAttemptContext->cartRevision(),
+            fingerprint: $browserAttempt->bindingFingerprint() ?? throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT),
         );
     }
 
@@ -160,9 +160,9 @@ final readonly class AttemptBinding
         return $this->cartRevision;
     }
 
-    public function assertMatches(self $binding): void
+    public function assertMatches(self $attemptBinding): void
     {
-        if (hash_equals($this->fingerprint, $binding->fingerprint) === false) {
+        if (hash_equals($this->fingerprint, $attemptBinding->fingerprint) === false) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
     }
@@ -174,27 +174,31 @@ final readonly class AttemptBinding
         }
     }
 
-    public function assertCompatibleCheckout(CheckoutContext $checkout, ?string $guestReference): void
+    public function assertCompatibleCheckout(CheckoutContext $checkoutContext, ?string $guestReference): void
     {
-        $this->assertCompatibleActorAndSource($checkout->checkoutSource(), $checkout->userUuid(), $guestReference);
+        $this->assertCompatibleActorAndSource($checkoutContext->checkoutSource(), $checkoutContext->userUuid(), $guestReference);
     }
 
-    public function assertCompatibleBrowserContext(BrowserAttemptContext $context): void
+    public function assertCompatibleBrowserContext(BrowserAttemptContext $browserAttemptContext): void
     {
-        $this->assertCompatibleActorAndSource($context->checkoutSource(), $context->userUuid(), $context->guestReference());
+        $this->assertCompatibleActorAndSource(
+            $browserAttemptContext->checkoutSource(),
+            $browserAttemptContext->userUuid(),
+            $browserAttemptContext->guestReference(),
+        );
 
-        if ($this->cartRevision !== $context->cartRevision()) {
+        if ($this->cartRevision !== $browserAttemptContext->cartRevision()) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
     }
 
-    public function assertCompatibleOrder(OrderCreationContext $order, ?string $guestReference): void
+    public function assertCompatibleOrder(OrderCreationContext $orderCreationContext, ?string $guestReference): void
     {
-        $this->assertCompatibleActorAndSource($order->checkoutSource(), $order->userUuid(), $guestReference);
+        $this->assertCompatibleActorAndSource($orderCreationContext->checkoutSource(), $orderCreationContext->userUuid(), $guestReference);
 
         // CheckoutContext carries resolved purchase facts, not cart state.
         // The Order also preserves the revision from which this attempt was prepared.
-        if ($this->cartRevision !== $order->cartRevision()) {
+        if ($this->cartRevision !== $orderCreationContext->cartRevision()) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
     }

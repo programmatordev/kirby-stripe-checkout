@@ -14,7 +14,7 @@ final class SessionRequestTest extends TestCase
 {
     public function testRequestNormalizesMapOrderAndRetainsListOrder(): void
     {
-        $request = new SessionRequest([
+        $sessionRequest = new SessionRequest([
             'mode' => 'payment',
             'metadata' => [
                 'second' => 'two',
@@ -36,7 +36,7 @@ final class SessionRequestTest extends TestCase
             ],
             'mode' => 'payment',
         ]);
-        $parameters = $request->parameters();
+        $parameters = $sessionRequest->parameters();
         $lineItems = $parameters['line_items'];
 
         $this->assertIsArray($lineItems);
@@ -47,13 +47,13 @@ final class SessionRequestTest extends TestCase
             'mode' => 'payment',
         ]);
 
-        $this->assertSame($request->parameters(), $same->parameters());
-        $this->assertSame($request->fingerprint(), $same->fingerprint());
-        $this->assertNotSame($request->fingerprint(), $reorderedItems->fingerprint());
-        $this->assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $request->fingerprint());
+        $this->assertSame($sessionRequest->parameters(), $same->parameters());
+        $this->assertSame($sessionRequest->fingerprint(), $same->fingerprint());
+        $this->assertNotSame($sessionRequest->fingerprint(), $reorderedItems->fingerprint());
+        $this->assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $sessionRequest->fingerprint());
 
         $parameters['mode'] = 'changed';
-        $this->assertSame('payment', $request->parameters()['mode']);
+        $this->assertSame('payment', $sessionRequest->parameters()['mode']);
     }
 
     /** @param array<mixed, mixed> $parameters */

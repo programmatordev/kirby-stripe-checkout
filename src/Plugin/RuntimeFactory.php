@@ -19,7 +19,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContextResolv
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CartSubmissionFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutBootstrapFactory;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormResultStore;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormFailureStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutPreparationFactory;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResolver;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResultResolver;
@@ -155,11 +155,11 @@ final class RuntimeFactory
             checkoutSettings: $this->checkoutSettings(),
             checkoutConfiguration: $this->checkoutConfiguration(...),
             presentationCredentials: $this->presentationCredentials(...),
-            requestContextFactory: new SessionRequestContextFactory($this->kirby),
+            sessionRequestContextFactory: new SessionRequestContextFactory($this->kirby),
             checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
             currentCart: $currentCart,
             browserAttemptStore: $this->browserAttemptStore(),
-            formResultStore: $this->checkoutFormResultStore(),
+            checkoutFormFailureStore: $this->checkoutFormFailureStore(),
         );
     }
 
@@ -168,9 +168,9 @@ final class RuntimeFactory
         return new BrowserAttemptStore($this->kirby->session());
     }
 
-    public function checkoutFormResultStore(): CheckoutFormResultStore
+    public function checkoutFormFailureStore(): CheckoutFormFailureStore
     {
-        return new CheckoutFormResultStore($this->kirby->session());
+        return new CheckoutFormFailureStore($this->kirby->session());
     }
 
     public function checkoutResultStore(): CheckoutResultStore
@@ -217,7 +217,7 @@ final class RuntimeFactory
             checkoutSettings: $this->checkoutSettings(),
             checkoutConfiguration: $this->checkoutConfiguration(...),
             checkoutPreparationFactory: $this->checkoutPreparationFactory(...),
-            requestContextFactory: new SessionRequestContextFactory($this->kirby),
+            sessionRequestContextFactory: new SessionRequestContextFactory($this->kirby),
             browserAttemptStore: $browserAttemptStore,
             orderPageStore: $this->orderPageStore(),
             checkoutSessionCreator: $checkoutSessionCreator,
@@ -322,8 +322,8 @@ final class RuntimeFactory
         return new CompletedCheckoutCartClearer(
             cartStore: $cartStore,
             cartMutator: $cartMutator,
-            attemptStore: $browserAttemptStore,
-            attemptContextResolver: new BrowserAttemptContextResolver($this->kirby, $browserAttemptStore),
+            browserAttemptStore: $browserAttemptStore,
+            browserAttemptContextResolver: new BrowserAttemptContextResolver($this->kirby, $browserAttemptStore),
             orderPageStore: $this->orderPageStore(),
         );
     }
@@ -332,12 +332,12 @@ final class RuntimeFactory
     {
         $productResolver = $this->productResolver();
 
-        return $productResolver->resolve(ProductData::reference($reference), $this->productContext());
+        return $productResolver->resolve(ProductData::reference($reference), $this->productResolutionContext());
     }
 
     public function productOptionsFromField(Page $page, Field $field): ProductOptions
     {
-        $productResolutionContext = $this->productContext();
+        $productResolutionContext = $this->productResolutionContext();
         $productConfiguration = $this->configurationResolver->products($this->kirby->options());
         $productOptionsFactory = new ProductOptionsFactory($productConfiguration, $productResolutionContext);
         $productOptions = $productOptionsFactory->fromField($page->content('default'), $field);
@@ -454,7 +454,7 @@ final class RuntimeFactory
 
         return new CheckoutResolver(
             settings: $this->settings(),
-            productResolutionContextFactory: $this->productContext(...),
+            productResolutionContextFactory: $this->productResolutionContext(...),
             productResolver: $this->productResolver(),
             stripePriceResolverFactory: $this->stripePriceResolver(...),
             shippingQuotePipeline: new ShippingQuotePipeline($this->kirby, $this->shippingResolver($shippingResolver)),
@@ -466,14 +466,14 @@ final class RuntimeFactory
     public function checkoutPreparationFactory(): CheckoutPreparationFactory
     {
         return $this->checkoutPreparationFactory ??= new CheckoutPreparationFactory(
-            resolver: $this->checkoutResolver(),
-            orderNumbers: new OrderNumberFormatter($this->configurationResolver->orderNumberFormatter($this->kirby->options())),
-            requestBuilder: new SessionRequestBuilder(
+            checkoutResolver: $this->checkoutResolver(),
+            orderNumberFormatter: new OrderNumberFormatter($this->configurationResolver->orderNumberFormatter($this->kirby->options())),
+            sessionRequestBuilder: new SessionRequestBuilder(
                 kirby: $this->kirby,
                 settings: $this->settings(),
                 checkoutUrlBuilder: new CheckoutUrlBuilder($this->kirby),
             ),
-            requestCustomizer: new SessionRequestCustomizer($this->kirby),
+            sessionRequestCustomizer: new SessionRequestCustomizer($this->kirby),
         );
     }
 
@@ -482,7 +482,7 @@ final class RuntimeFactory
         return $this->checkoutSessionCreator ??= new CheckoutSessionCreator(
             checkoutSettings: $this->checkoutSettings(),
             stripeConfiguration: $this->stripeServerConfiguration(),
-            requestContextFactory: new SessionRequestContextFactory($this->kirby),
+            sessionRequestContextFactory: new SessionRequestContextFactory($this->kirby),
             orderPageStore: new OrderPageStore($this->kirby),
             browserAttemptStore: $this->browserAttemptStore(),
             sessionGateway: $this->checkoutSessionGateway(),
@@ -606,7 +606,7 @@ final class RuntimeFactory
         };
     }
 
-    private function productContext(): ProductResolutionContext
+    private function productResolutionContext(): ProductResolutionContext
     {
         $settings = $this->settings();
 

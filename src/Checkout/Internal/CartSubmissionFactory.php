@@ -83,7 +83,7 @@ final readonly class CartSubmissionFactory
                 checkoutSubmissionInput: $checkoutSubmissionInput,
                 browserAttemptContext: $browserAttemptContext,
                 boundAt: $acceptedAt,
-                attemptBinding: $newPurchase->binding,
+                attemptBinding: $newPurchase->attemptBinding,
             );
         });
 

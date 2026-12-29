@@ -73,7 +73,7 @@ final class OrderSerializationTest extends TestCase
         $data = OrderSerializer::creation(
             context: $context,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                order: $context,
+                orderCreationContext: $context,
                 createdAt: $createdAt,
                 guestReference: 'guest',
             ),
@@ -208,7 +208,7 @@ final class OrderSerializationTest extends TestCase
         $data = OrderSerializer::creation(
             context: $context,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                order: $context,
+                orderCreationContext: $context,
                 createdAt: $createdAt,
                 guestReference: null,
             ),
@@ -501,7 +501,7 @@ final class OrderSerializationTest extends TestCase
                 $createdAt = new DateTimeImmutable();
                 $guestReference = $context->userUuid() === null ? null : 'guest';
                 CheckoutAttemptFactory::create(
-                    order: $context,
+                    orderCreationContext: $context,
                     createdAt: $createdAt,
                     guestReference: $guestReference,
                 );
@@ -675,7 +675,7 @@ final class OrderSerializationTest extends TestCase
         return OrderSerializer::creation(
             context: $context,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                order: $context,
+                orderCreationContext: $context,
                 createdAt: $createdAt,
                 guestReference: 'guest',
             ),

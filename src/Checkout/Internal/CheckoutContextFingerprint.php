@@ -19,7 +19,7 @@ use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
  */
 final class CheckoutContextFingerprint
 {
-    public static function fromCheckout(CheckoutContext $context): string
+    public static function fromCheckout(CheckoutContext $checkoutContext): string
     {
         $items = array_map(
             static fn(CheckoutLineItem $item): array => [
@@ -48,21 +48,21 @@ final class CheckoutContextFingerprint
                 'stripeProductId' => $item->stripeProductId(),
                 'taxCode' => $item->taxCode()?->id(),
             ],
-            $context->items(),
+            $checkoutContext->items(),
         );
 
         return self::fingerprint(
             items: $items,
-            languageCode: $context->languageCode(),
-            userUuid: $context->userUuid(),
-            checkoutSource: $context->checkoutSource()->value,
-            uiMode: $context->uiMode()->value,
-            currency: $context->currency()->getCurrencyCode(),
-            subtotal: (string) $context->subtotal()->getAmount(),
+            languageCode: $checkoutContext->languageCode(),
+            userUuid: $checkoutContext->userUuid(),
+            checkoutSource: $checkoutContext->checkoutSource()->value,
+            uiMode: $checkoutContext->uiMode()->value,
+            currency: $checkoutContext->currency()->getCurrencyCode(),
+            subtotal: (string) $checkoutContext->subtotal()->getAmount(),
         );
     }
 
-    public static function fromOrder(OrderCreationContext $context): string
+    public static function fromOrder(OrderCreationContext $orderCreationContext): string
     {
         // Match fromCheckout's purchase projection.
         // Including persistence-only fields would invalidate the same shipping quote after snapshotting.
@@ -93,17 +93,17 @@ final class CheckoutContextFingerprint
                 'stripeProductId' => $item->stripeProductId(),
                 'taxCode' => $item->taxCode()?->id(),
             ],
-            $context->lineItems(),
+            $orderCreationContext->lineItems(),
         );
 
         return self::fingerprint(
             items: $items,
-            languageCode: $context->languageCode(),
-            userUuid: $context->userUuid(),
-            checkoutSource: $context->checkoutSource()->value,
-            uiMode: $context->uiMode()->value,
-            currency: $context->currency(),
-            subtotal: (string) $context->subtotal()->getAmount(),
+            languageCode: $orderCreationContext->languageCode(),
+            userUuid: $orderCreationContext->userUuid(),
+            checkoutSource: $orderCreationContext->checkoutSource()->value,
+            uiMode: $orderCreationContext->uiMode()->value,
+            currency: $orderCreationContext->currency(),
+            subtotal: (string) $orderCreationContext->subtotal()->getAmount(),
         );
     }
 

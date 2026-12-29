@@ -31,9 +31,9 @@ final class InitiatingShippingSnapshotTest extends TestCase
     public function testFreezesCountryPolicyLocalizedOptionsAndProviderAmounts(): void
     {
         $snapshot = InitiatingShippingSnapshot::fromQuote(
-            checkout: $this->checkout(),
-            shipping: new ShippingContext('PT'),
-            quote: $this->quote(),
+            checkoutContext: $this->checkoutContext(),
+            shippingContext: new ShippingContext('PT'),
+            shippingQuote: $this->shippingQuote(),
         );
         $option = $snapshot->options()[0];
 
@@ -51,9 +51,9 @@ final class InitiatingShippingSnapshotTest extends TestCase
     public function testCountrylessAvailableQuoteFreezesAllCountriesPolicy(): void
     {
         $snapshot = InitiatingShippingSnapshot::fromQuote(
-            checkout: $this->checkout(),
-            shipping: new ShippingContext(null),
-            quote: $this->quote(),
+            checkoutContext: $this->checkoutContext(),
+            shippingContext: new ShippingContext(null),
+            shippingQuote: $this->shippingQuote(),
         );
 
         $this->assertSame(
@@ -65,14 +65,14 @@ final class InitiatingShippingSnapshotTest extends TestCase
     public function testQuoteFingerprintRetainsResolverLocaleCorrelation(): void
     {
         $portuguese = InitiatingShippingSnapshot::fromQuote(
-            checkout: $this->checkout(),
-            shipping: new ShippingContext('PT'),
-            quote: $this->quote(),
+            checkoutContext: $this->checkoutContext(),
+            shippingContext: new ShippingContext('PT'),
+            shippingQuote: $this->shippingQuote(),
         );
         $english = InitiatingShippingSnapshot::fromQuote(
-            checkout: $this->checkout(locale: 'en_US'),
-            shipping: new ShippingContext('PT'),
-            quote: $this->quote(),
+            checkoutContext: $this->checkoutContext(locale: 'en_US'),
+            shippingContext: new ShippingContext('PT'),
+            shippingQuote: $this->shippingQuote(),
         );
 
         $this->assertNotSame(
@@ -85,9 +85,9 @@ final class InitiatingShippingSnapshotTest extends TestCase
     {
         $this->expectException(OrderDataException::class);
         InitiatingShippingSnapshot::fromQuote(
-            checkout: $this->checkout(),
-            shipping: new ShippingContext(null),
-            quote: ShippingQuote::countryRequired(),
+            checkoutContext: $this->checkoutContext(),
+            shippingContext: new ShippingContext(null),
+            shippingQuote: ShippingQuote::countryRequired(),
         );
     }
 
@@ -95,9 +95,9 @@ final class InitiatingShippingSnapshotTest extends TestCase
     {
         $this->expectException(OrderDataException::class);
         InitiatingShippingSnapshot::fromQuote(
-            checkout: $this->checkout(requiresShipping: false),
-            shipping: new ShippingContext(null),
-            quote: $this->quote(),
+            checkoutContext: $this->checkoutContext(requiresShipping: false),
+            shippingContext: new ShippingContext(null),
+            shippingQuote: $this->shippingQuote(),
         );
     }
 
@@ -105,9 +105,9 @@ final class InitiatingShippingSnapshotTest extends TestCase
     {
         $this->expectException(OrderDataException::class);
         InitiatingShippingSnapshot::fromQuote(
-            checkout: $this->checkout(),
-            shipping: new ShippingContext('PT'),
-            quote: ShippingQuote::available([new ShippingOption(
+            checkoutContext: $this->checkoutContext(),
+            shippingContext: new ShippingContext('PT'),
+            shippingQuote: ShippingQuote::available([new ShippingOption(
                 key: 'standard',
                 label: 'Standard',
                 amount: Money::of('5', 'USD'),
@@ -118,9 +118,9 @@ final class InitiatingShippingSnapshotTest extends TestCase
     public function testMatchesOnlyOrderBuiltFromQuotedCheckoutFacts(): void
     {
         $shippingSnapshot = InitiatingShippingSnapshot::fromQuote(
-            checkout: $this->checkout(),
-            shipping: new ShippingContext('PT'),
-            quote: $this->quote(),
+            checkoutContext: $this->checkoutContext(),
+            shippingContext: new ShippingContext('PT'),
+            shippingQuote: $this->shippingQuote(),
         );
         $physical = $this->orderLine(requiresShipping: true);
         $differentQuantity = $this->orderLine(
@@ -137,9 +137,9 @@ final class InitiatingShippingSnapshotTest extends TestCase
     public function testQuoteBindingIncludesTheCompleteResolvedLine(array $changes): void
     {
         $shippingSnapshot = InitiatingShippingSnapshot::fromQuote(
-            checkout: $this->checkout(),
-            shipping: new ShippingContext('PT'),
-            quote: $this->quote(),
+            checkoutContext: $this->checkoutContext(),
+            shippingContext: new ShippingContext('PT'),
+            shippingQuote: $this->shippingQuote(),
         );
         $data = array_replace($this->orderLine(requiresShipping: true)->toArray(), $changes);
 
@@ -162,7 +162,7 @@ final class InitiatingShippingSnapshotTest extends TestCase
         ]];
     }
 
-    private function checkout(
+    private function checkoutContext(
         bool $requiresShipping = true,
         string $locale = 'pt_PT',
     ): CheckoutContext {
@@ -183,7 +183,7 @@ final class InitiatingShippingSnapshotTest extends TestCase
         );
     }
 
-    private function quote(): ShippingQuote
+    private function shippingQuote(): ShippingQuote
     {
         return ShippingQuote::available([new ShippingOption(
             key: 'express',

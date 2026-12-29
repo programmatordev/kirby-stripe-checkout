@@ -18,15 +18,15 @@ final class InitiatingShippingSnapshotFactory
 {
     /** @param list<ShippingOption>|null $options */
     public static function fromCheckout(
-        CheckoutContext $checkout,
+        CheckoutContext $checkoutContext,
         ?string $shippingCountry = 'PT',
         ?array $options = null,
     ): InitiatingShippingSnapshot {
-        $shipping = new ShippingContext($shippingCountry);
-        $quote = ShippingQuote::available($options ?? [new ShippingOption(
+        $shippingContext = new ShippingContext($shippingCountry);
+        $shippingQuote = ShippingQuote::available($options ?? [new ShippingOption(
             key: 'standard',
             label: 'Standard delivery',
-            amount: Money::of('5', $checkout->currency()),
+            amount: Money::of('5', $checkoutContext->currency()),
             deliveryEstimate: new DeliveryEstimate(
                 minimum: 2,
                 maximum: 4,
@@ -34,6 +34,6 @@ final class InitiatingShippingSnapshotFactory
             ),
         )]);
 
-        return InitiatingShippingSnapshot::fromQuote($checkout, $shipping, $quote);
+        return InitiatingShippingSnapshot::fromQuote($checkoutContext, $shippingContext, $shippingQuote);
     }
 }

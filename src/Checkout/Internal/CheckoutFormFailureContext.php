@@ -8,10 +8,10 @@ use InvalidArgumentException;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 
-/** @internal Browser and initiating-page binding for one redirected form result. */
-final readonly class CheckoutFormResultContext
+/** @internal Browser and initiating-page binding for one redirected form failure. */
+final readonly class CheckoutFormFailureContext
 {
-    private const INVALID_CONTEXT_MESSAGE = 'Invalid Checkout form result context.';
+    private const INVALID_CONTEXT_MESSAGE = 'Invalid Checkout form failure context.';
 
     private function __construct(
         private CheckoutSource $checkoutSource,
@@ -23,30 +23,30 @@ final readonly class CheckoutFormResultContext
         private ?string $formId,
     ) {}
 
-    public static function fromAttempt(BrowserAttempt $attempt): self
+    public static function fromAttempt(BrowserAttempt $browserAttempt): self
     {
-        $context = $attempt->context();
+        $browserAttemptContext = $browserAttempt->context();
 
         return new self(
-            checkoutSource: $context->checkoutSource(),
-            uiMode: $context->uiMode(),
-            languageCode: $context->languageCode(),
-            userUuid: $context->userUuid(),
-            guestReference: $context->guestReference(),
-            initiatingUrl: $attempt->initiatingUrl(),
-            formId: $context->formId(),
+            checkoutSource: $browserAttemptContext->checkoutSource(),
+            uiMode: $browserAttemptContext->uiMode(),
+            languageCode: $browserAttemptContext->languageCode(),
+            userUuid: $browserAttemptContext->userUuid(),
+            guestReference: $browserAttemptContext->guestReference(),
+            initiatingUrl: $browserAttempt->initiatingUrl(),
+            formId: $browserAttemptContext->formId(),
         );
     }
 
-    public function matchesForm(BrowserAttemptContext $context, string $initiatingUrl): bool
+    public function matchesForm(BrowserAttemptContext $browserAttemptContext, string $initiatingUrl): bool
     {
         // Cart revision belongs to exact retry authorization, not error presentation.
         // A changed cart may receive a fresh action while still showing the preceding failure.
-        return $this->checkoutSource === $context->checkoutSource()
-            && $this->formId === $context->formId()
-            && $this->languageCode === $context->languageCode()
-            && $this->userUuid === $context->userUuid()
-            && $this->guestReference === $context->guestReference()
+        return $this->checkoutSource === $browserAttemptContext->checkoutSource()
+            && $this->formId === $browserAttemptContext->formId()
+            && $this->languageCode === $browserAttemptContext->languageCode()
+            && $this->userUuid === $browserAttemptContext->userUuid()
+            && $this->guestReference === $browserAttemptContext->guestReference()
             && hash_equals($this->initiatingUrl, $initiatingUrl);
     }
 

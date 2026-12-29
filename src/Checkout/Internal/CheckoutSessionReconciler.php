@@ -485,14 +485,14 @@ final class CheckoutSessionReconciler
     private function retrieve(array $data, string $sessionId): CheckoutSessionObservation
     {
         $checkoutAttempt = OrderData::map($data['checkoutAttempt']);
-        $request = new SessionRequest(OrderData::map($checkoutAttempt['sessionRequest']));
+        $sessionRequest = new SessionRequest(OrderData::map($checkoutAttempt['sessionRequest']));
 
         return $this->retriever->retrieve(
             sessionId: $sessionId,
             order: OrderSerializer::context($data),
-            request: $request,
+            sessionRequest: $sessionRequest,
             credentialMode: $this->credentialMode,
-            association: isset($data['stripeCheckoutSessionId']) ? CheckoutSessionAssociation::fromOrderData($data, $request) : null,
+            association: isset($data['stripeCheckoutSessionId']) ? CheckoutSessionAssociation::fromOrderData($data, $sessionRequest) : null,
         );
     }
 

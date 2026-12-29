@@ -95,13 +95,13 @@ final class ProductTaxCodeTest extends KirbyTestCase
                 ]],
             ],
         ]);
-        $lineItem = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+        $checkoutLineItem = (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
             reference: self::uuidString($page),
             selectedOptions: ['sizeOption000001' => 'largeValue00001'],
         )]))->items()[0];
 
-        $this->assertSame('largeVariant001', $lineItem->variantId());
-        $this->assertSame('txcd_test', $lineItem->taxCode()?->id());
+        $this->assertSame('largeVariant001', $checkoutLineItem->variantId());
+        $this->assertSame('txcd_test', $checkoutLineItem->taxCode()?->id());
     }
 
     #[DataProvider('variantCodes')]
@@ -112,13 +112,13 @@ final class ProductTaxCodeTest extends KirbyTestCase
             'options' => $this->variantData($override),
         ]);
         $runtime = new RuntimeFactory($this->kirby);
-        $lineItem = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+        $checkoutLineItem = $runtime->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
             reference: self::uuidString($page),
             selectedOptions: ['sizeOption000001' => 'largeValue00001'],
         )]))->items()[0];
         $variant = $runtime->product($page->id())->variants()[0];
 
-        $this->assertSame($expected, $lineItem->taxCode()?->id());
+        $this->assertSame($expected, $checkoutLineItem->taxCode()?->id());
         $this->assertSame($expected, $variant->taxCode()?->id());
         $this->assertSame($expected, $variant->toArray()['taxCode']);
     }
@@ -162,10 +162,10 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $this->assertSame('txcd_test', $product->matchVariant($selectedOptions)?->taxCode()?->id());
         $this->assertSame('txcd_test', $options->matchVariant($selectedOptions)?->taxCode()?->id());
 
-        $lineItem = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        $checkoutLineItem = $runtime->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest(reference: self::uuidString($page), selectedOptions: $selectedOptions),
         ]))->items()[0];
-        $this->assertSame('txcd_test', $lineItem->taxCode()?->id());
+        $this->assertSame('txcd_test', $checkoutLineItem->taxCode()?->id());
 
         $this->assertSame('txcd_removed', $options->toArray()['variants'][1]['taxCode']);
     }
@@ -178,7 +178,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
             static fn(ProductVariant $variant): ?string => $variant->taxCode()?->id(),
             $runtime->product($page->id())->variants(),
         ));
-        $this->assertSame('txcd_other', $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+        $this->assertSame('txcd_other', $runtime->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
             reference: self::uuidString($page),
             selectedOptions: ['sizeOption000001' => 'smallValue00001'],
         )]))->items()[0]->taxCode()?->id());
@@ -205,7 +205,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $runtime = new RuntimeFactory($this->kirby);
 
         $this->assertSame('txcd_test', $runtime->product($page->id())->variants()[0]->taxCode()?->id());
-        $this->assertSame('txcd_test', $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+        $this->assertSame('txcd_test', $runtime->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
             reference: self::uuidString($page),
             selectedOptions: ['sizeOption000001' => 'largeValue00001'],
         )]))->items()[0]->taxCode()?->id());
@@ -219,7 +219,7 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $runtime = new RuntimeFactory($this->kirby);
 
         $this->assertNull($runtime->product($page->id())->variants()[0]->taxCode());
-        $this->assertNull($runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+        $this->assertNull($runtime->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
             reference: self::uuidString($page),
             selectedOptions: ['sizeOption000001' => 'largeValue00001'],
         )]))->items()[0]->taxCode());
@@ -346,14 +346,14 @@ final class ProductTaxCodeTest extends KirbyTestCase
         $selectedOptions = ['size' => 'large'];
         $product = $runtime->product('external:42');
         $variant = $product->matchVariant($selectedOptions);
-        $lineItem = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        $checkoutLineItem = $runtime->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest(reference: 'external:42', selectedOptions: $selectedOptions),
         ]))->items()[0];
 
         $this->assertSame('txcd_test', $product->taxCode()?->id());
         $this->assertNotNull($variant);
         $this->assertSame($variantTaxCodeId, $variant->taxCode()?->id());
-        $this->assertSame($variantTaxCodeId, $lineItem->taxCode()?->id());
+        $this->assertSame($variantTaxCodeId, $checkoutLineItem->taxCode()?->id());
     }
 
     /** @return iterable<string, array{?string}> */

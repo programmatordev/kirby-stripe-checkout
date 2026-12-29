@@ -36,42 +36,42 @@ final class DirectShippingContextTest extends KirbyTestCase
 
     public function testDirectInputBuildsTheSharedCheckoutAndShippingContexts(): void
     {
-        $runtime = new RuntimeFactory($this->kirby);
-        $checkout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $checkoutContext = $runtimeFactory->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest('digital', 2),
             new ProductRequest('physical', 2),
             new ProductRequest('physical'),
         ]));
-        $shipping = $runtime->checkoutResolver()->directShippingContext('PT');
-        $quote = $runtime->checkoutResolver()->resolveShippingQuote($checkout, $shipping);
+        $shippingContext = $runtimeFactory->checkoutResolver()->directShippingContext('PT');
+        $shippingQuote = $runtimeFactory->checkoutResolver()->resolveShippingQuote($checkoutContext, $shippingContext);
 
-        $this->assertSame(CheckoutSource::Direct, $checkout->checkoutSource());
-        $this->assertCount(2, $checkout->items());
-        $this->assertCount(1, $checkout->shippableItems());
-        $this->assertSame('physical', $checkout->shippableItems()[0]->productReference());
-        $this->assertSame(3, $checkout->shippableItems()[0]->quantity());
-        $this->assertSame('44.00', (string) $checkout->subtotal()->getAmount());
-        $this->assertSame('PT', $shipping->shippingCountry());
-        $this->assertSame(TaxBehavior::StripeDefault, $shipping->taxBehavior());
-        $this->assertNull($shipping->taxCode());
-        $this->assertNotNull($quote);
-        $this->assertSame(ShippingQuoteStatus::Available, $quote->status());
-        $this->assertSame('standard', $quote->options()[0]->key());
+        $this->assertSame(CheckoutSource::Direct, $checkoutContext->checkoutSource());
+        $this->assertCount(2, $checkoutContext->items());
+        $this->assertCount(1, $checkoutContext->shippableItems());
+        $this->assertSame('physical', $checkoutContext->shippableItems()[0]->productReference());
+        $this->assertSame(3, $checkoutContext->shippableItems()[0]->quantity());
+        $this->assertSame('44.00', (string) $checkoutContext->subtotal()->getAmount());
+        $this->assertSame('PT', $shippingContext->shippingCountry());
+        $this->assertSame(TaxBehavior::StripeDefault, $shippingContext->taxBehavior());
+        $this->assertNull($shippingContext->taxCode());
+        $this->assertNotNull($shippingQuote);
+        $this->assertSame(ShippingQuoteStatus::Available, $shippingQuote->status());
+        $this->assertSame('standard', $shippingQuote->options()[0]->key());
     }
 
     public function testMissingCountryUsesTheNormalQuoteOutcome(): void
     {
-        $runtime = new RuntimeFactory($this->kirby);
-        $checkout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $checkoutContext = $runtimeFactory->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest('physical'),
         ]));
-        $shipping = $runtime->checkoutResolver()->directShippingContext();
-        $quote = $runtime->checkoutResolver()->resolveShippingQuote($checkout, $shipping);
+        $shippingContext = $runtimeFactory->checkoutResolver()->directShippingContext();
+        $shippingQuote = $runtimeFactory->checkoutResolver()->resolveShippingQuote($checkoutContext, $shippingContext);
 
-        $this->assertNull($shipping->shippingCountry());
-        $this->assertNotNull($quote);
-        $this->assertSame(ShippingQuoteStatus::CountryRequired, $quote->status());
-        $this->assertSame(ShippingErrorCode::COUNTRY_REQUIRED, $quote->reasonCode());
+        $this->assertNull($shippingContext->shippingCountry());
+        $this->assertNotNull($shippingQuote);
+        $this->assertSame(ShippingQuoteStatus::CountryRequired, $shippingQuote->status());
+        $this->assertSame(ShippingErrorCode::COUNTRY_REQUIRED, $shippingQuote->reasonCode());
     }
 
     public function testDirectCheckoutRetainsFactsResolvedForMergedCanonicalLines(): void
@@ -92,7 +92,7 @@ final class DirectShippingContextTest extends KirbyTestCase
                 return $request->quantity() >= 3 ? Money::of('8', 'EUR') : $price;
             },
         ]]);
-        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        $checkoutContext = (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest('canonical-product'),
             new ProductRequest('canonical-product', 2),
         ]));
@@ -100,12 +100,12 @@ final class DirectShippingContextTest extends KirbyTestCase
         $this->assertEquals([
             new ProductRequest('canonical-product', 3),
         ], $requests);
-        $this->assertCount(1, $checkout->items());
-        $lineItem = $checkout->items()[0];
-        $this->assertSame('canonical-product', $lineItem->productReference());
-        $this->assertSame(3, $lineItem->quantity());
-        $this->assertSame('8.00', (string) $lineItem->price()->getAmount());
-        $this->assertSame('24.00', (string) $checkout->subtotal()->getAmount());
+        $this->assertCount(1, $checkoutContext->items());
+        $checkoutLineItem = $checkoutContext->items()[0];
+        $this->assertSame('canonical-product', $checkoutLineItem->productReference());
+        $this->assertSame(3, $checkoutLineItem->quantity());
+        $this->assertSame('8.00', (string) $checkoutLineItem->price()->getAmount());
+        $this->assertSame('24.00', (string) $checkoutContext->subtotal()->getAmount());
     }
 
     public function testDirectCheckoutRejectsAStoreLimitExceededByMerging(): void
@@ -127,7 +127,7 @@ final class DirectShippingContextTest extends KirbyTestCase
         ]]);
 
         $this->expectException(ProductUnavailableException::class);
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest('limited-product'),
             new ProductRequest('limited-product', 2),
         ]));
@@ -135,36 +135,36 @@ final class DirectShippingContextTest extends KirbyTestCase
 
     public function testDigitalOnlyDirectInputSkipsShippingResolution(): void
     {
-        $runtime = new RuntimeFactory($this->kirby);
-        $checkout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $checkoutContext = $runtimeFactory->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest('digital'),
         ]));
 
-        $this->assertNull($runtime->checkoutResolver()->resolveShippingQuote(
-            $checkout,
-            $runtime->checkoutResolver()->directShippingContext('PT'),
+        $this->assertNull($runtimeFactory->checkoutResolver()->resolveShippingQuote(
+            $checkoutContext,
+            $runtimeFactory->checkoutResolver()->directShippingContext('PT'),
         ));
     }
 
     public function testCartAndDirectInputResolveTheSameShippingQuote(): void
     {
-        $runtime = new RuntimeFactory($this->kirby);
+        $runtimeFactory = new RuntimeFactory($this->kirby);
         $cart = (new StripeCheckout($this->kirby))->cart();
         $this->assertNotNull($cart);
         $cart->add('physical', 2)->updateShippingCountry('PT');
-        $directCheckout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        $directCheckoutContext = $runtimeFactory->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest('physical', 2),
         ]));
-        $directQuote = $runtime->checkoutResolver()->resolveShippingQuote(
-            $directCheckout,
-            $runtime->checkoutResolver()->directShippingContext('PT'),
+        $directQuote = $runtimeFactory->checkoutResolver()->resolveShippingQuote(
+            $directCheckoutContext,
+            $runtimeFactory->checkoutResolver()->directShippingContext('PT'),
         );
 
         $this->assertEquals($cart->shippingQuote(), $directQuote);
         $this->assertSame('PT', $cart->shippingCountry());
 
         // Direct input is request-scoped and never mutates the browser Cart.
-        $runtime->checkoutResolver()->directShippingContext('US');
+        $runtimeFactory->checkoutResolver()->directShippingContext('US');
         $this->assertSame('PT', (new StripeCheckout($this->kirby))->cart()?->shippingCountry());
     }
 
@@ -189,16 +189,16 @@ final class DirectShippingContextTest extends KirbyTestCase
             'password' => 'test-password-123',
         ]);
         $this->kirby->impersonate($user->id());
-        $runtime = new RuntimeFactory($this->kirby);
-        $checkout = $runtime->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest('physical')]));
-        $shipping = $runtime->checkoutResolver()->directShippingContext('PT');
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $checkoutContext = $runtimeFactory->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest('physical')]));
+        $shippingContext = $runtimeFactory->checkoutResolver()->directShippingContext('PT');
 
-        $this->assertSame('pt', $checkout->languageCode());
-        $this->assertSame('pt_PT', $checkout->locale());
-        $this->assertSame(self::uuidString($user), $checkout->userUuid());
-        $this->assertSame(UiMode::Embedded, $checkout->uiMode());
-        $this->assertSame(TaxBehavior::Inclusive, $shipping->taxBehavior());
-        $this->assertSame('txcd_92010001', $shipping->taxCode());
+        $this->assertSame('pt', $checkoutContext->languageCode());
+        $this->assertSame('pt_PT', $checkoutContext->locale());
+        $this->assertSame(self::uuidString($user), $checkoutContext->userUuid());
+        $this->assertSame(UiMode::Embedded, $checkoutContext->uiMode());
+        $this->assertSame(TaxBehavior::Inclusive, $shippingContext->taxBehavior());
+        $this->assertSame('txcd_92010001', $shippingContext->taxCode());
     }
 
     public function testDirectContextResolvesStripePrices(): void
@@ -245,12 +245,12 @@ final class DirectShippingContextTest extends KirbyTestCase
         ]);
         ApiRequestor::setHttpClient($client);
 
-        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        $checkoutContext = (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest('stripe-product', 2),
         ]));
 
-        $this->assertSame('25.00', (string) $checkout->items()[0]->price()->getAmount());
-        $this->assertSame('50.00', (string) $checkout->subtotal()->getAmount());
+        $this->assertSame('25.00', (string) $checkoutContext->items()[0]->price()->getAmount());
+        $this->assertSame('50.00', (string) $checkoutContext->subtotal()->getAmount());
     }
 
     public function testCartAndDirectContextsRejectAnAggregateAmountOutsideProviderUnits(): void
@@ -265,7 +265,7 @@ final class DirectShippingContextTest extends KirbyTestCase
         ]]);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+            (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
                 new ProductRequest('first'),
                 new ProductRequest('second'),
             ]));

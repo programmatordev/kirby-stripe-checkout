@@ -12,7 +12,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttempt;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContext;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormResultStore;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormFailureStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutHtmlResponse;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutHttpFailure;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutRecovery;
@@ -25,76 +25,76 @@ use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 
-final class CheckoutFormResultStoreTest extends KirbyTestCase
+final class CheckoutFormFailureStoreTest extends KirbyTestCase
 {
-    public function testExpiredResultsArePrunedWithoutRemovingOtherSessionData(): void
+    public function testExpiredFailuresArePrunedWithoutRemovingOtherSessionData(): void
     {
         $session = $this->kirby->session();
         $session->data()->set('other', 'keep');
         $issuedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
         $checkoutRecovery = $this->recovery($issuedAt);
         $savedAt = $issuedAt->modify('+2 hours');
-        $store = new CheckoutFormResultStore($session);
-        $reference = $store->save($this->error(), $checkoutRecovery, $savedAt);
-        $this->assertNotNull($store->find($reference, $issuedAt->modify('+23 hours 59 minutes 59 seconds')));
-        $this->assertNull($store->find($reference, $issuedAt->modify('+24 hours')));
+        $checkoutFormFailureStore = new CheckoutFormFailureStore($session);
+        $reference = $checkoutFormFailureStore->save($this->error(), $checkoutRecovery, $savedAt);
+        $this->assertNotNull($checkoutFormFailureStore->find($reference, $issuedAt->modify('+23 hours 59 minutes 59 seconds')));
+        $this->assertNull($checkoutFormFailureStore->find($reference, $issuedAt->modify('+24 hours')));
         $this->assertSame('keep', $session->data()->get('other'));
     }
 
-    public function testCapacitySkipsAnExactRetryAndEvictsTheOldestOrdinaryResult(): void
+    public function testCapacitySkipsAnExactRetryAndEvictsTheOldestOrdinaryFailure(): void
     {
         $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
-        $store = new CheckoutFormResultStore($this->kirby->session());
-        $protectedReference = $store->save($this->error(), $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse), $savedAt);
-        $oldestOrdinaryReference = $store->save($this->error(), $this->recovery($savedAt), $savedAt);
+        $checkoutFormFailureStore = new CheckoutFormFailureStore($this->kirby->session());
+        $protectedReference = $checkoutFormFailureStore->save($this->error(), $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse), $savedAt);
+        $oldestOrdinaryReference = $checkoutFormFailureStore->save($this->error(), $this->recovery($savedAt), $savedAt);
 
         for ($index = 2; $index < 100; $index++) {
-            $store->save($this->error(), $this->recovery($savedAt), $savedAt);
+            $checkoutFormFailureStore->save($this->error(), $this->recovery($savedAt), $savedAt);
         }
 
-        $latestReference = $store->save($this->error(), $this->recovery($savedAt), $savedAt);
-        $this->assertNotNull($store->find($protectedReference, $savedAt));
-        $this->assertNull($store->find($oldestOrdinaryReference, $savedAt));
-        $this->assertNotNull($store->find($latestReference, $savedAt));
+        $latestReference = $checkoutFormFailureStore->save($this->error(), $this->recovery($savedAt), $savedAt);
+        $this->assertNotNull($checkoutFormFailureStore->find($protectedReference, $savedAt));
+        $this->assertNull($checkoutFormFailureStore->find($oldestOrdinaryReference, $savedAt));
+        $this->assertNotNull($checkoutFormFailureStore->find($latestReference, $savedAt));
     }
 
     public function testRepeatedFailuresUpdateOneAttemptEvenAtCapacity(): void
     {
         $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
-        $store = new CheckoutFormResultStore($this->kirby->session());
+        $checkoutFormFailureStore = new CheckoutFormFailureStore($this->kirby->session());
         $checkoutRecovery = $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse);
-        $firstReference = $store->save($this->error(), $checkoutRecovery, $savedAt);
+        $firstReference = $checkoutFormFailureStore->save($this->error(), $checkoutRecovery, $savedAt);
 
         for ($index = 1; $index < 100; $index++) {
-            $store->save($this->error(), $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse), $savedAt);
+            $checkoutFormFailureStore->save($this->error(), $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse), $savedAt);
         }
 
         $stopped = new CheckoutRecovery($checkoutRecovery->browserAttempt, CheckoutRecoveryDecision::Stop, $checkoutRecovery->submittedInput);
-        $updated = $store->save($this->error(), $stopped, $savedAt);
+        $updated = $checkoutFormFailureStore->save($this->error(), $stopped, $savedAt);
         $this->assertSame($firstReference, $updated);
-        $this->assertSame(CheckoutRecoveryDecision::Stop, $store->find($firstReference, $savedAt)?->decision);
+        $this->assertSame(CheckoutRecoveryDecision::Stop, $checkoutFormFailureStore->find($firstReference, $savedAt)?->decision);
 
         try {
-            $store->save($this->error(), $this->recovery($savedAt), $savedAt);
-            $this->fail('An exact retry result must not be evicted.');
+            $checkoutFormFailureStore->save($this->error(), $this->recovery($savedAt), $savedAt);
+            $this->fail('A failure requiring an exact retry must not be evicted.');
         } catch (CheckoutInputException $error) {
             $this->assertSame(CheckoutErrorCode::ATTEMPT_LIMIT_REACHED, $error->errorCode());
         }
 
-        $this->assertNotNull($store->find($firstReference, $savedAt));
+        $this->assertNotNull($checkoutFormFailureStore->find($firstReference, $savedAt));
     }
 
-    public function testFullStorePreservesProtectedResultsAndShowsTheOriginalFormErrorWithoutRedirecting(): void
+    public function testFullStorePreservesProtectedFailuresAndShowsTheOriginalFormErrorWithoutRedirecting(): void
     {
         $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
         $session = $this->kirby->session();
-        $store = new CheckoutFormResultStore($session);
+        $checkoutFormFailureStore = new CheckoutFormFailureStore($session);
 
         for ($index = 0; $index < 100; $index++) {
-            $store->save($this->error(), $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse), $savedAt);
+            $checkoutFormFailureStore->save($this->error(), $this->recovery($savedAt, CheckoutRecoveryDecision::Reuse), $savedAt);
         }
 
-        $protectedResults = $session->data()->get(CheckoutFormResultStore::KEY);
+        $protectedFailures = $session->data()->get(CheckoutFormFailureStore::KEY);
         $checkoutHtmlResponse = new CheckoutHtmlResponse(
             kirby: $this->kirby,
             runtimeFactory: new RuntimeFactory($this->kirby),
@@ -110,12 +110,12 @@ final class CheckoutFormResultStoreTest extends KirbyTestCase
         $this->assertSame(202, $response->code());
         $this->assertArrayNotHasKey('Location', $response->headers());
         $this->assertStringContainsString($error->message(), $response->body());
-        $this->assertSame($protectedResults, $session->data()->get(CheckoutFormResultStore::KEY));
+        $this->assertSame($protectedFailures, $session->data()->get(CheckoutFormFailureStore::KEY));
     }
 
-    private function attempt(DateTimeImmutable $issuedAt): BrowserAttempt
+    private function browserAttempt(DateTimeImmutable $issuedAt): BrowserAttempt
     {
-        $context = BrowserAttemptContext::capture(
+        $browserAttemptContext = BrowserAttemptContext::capture(
             checkoutSource: CheckoutSource::Direct,
             uiMode: UiMode::Hosted,
             languageCode: null,
@@ -125,7 +125,7 @@ final class CheckoutFormResultStoreTest extends KirbyTestCase
         );
 
         return (new BrowserAttemptStore($this->kirby->session()))->issue(
-            context: $context,
+            browserAttemptContext: $browserAttemptContext,
             initiatingUrl: 'https://kirby-stripe-checkout.test/product',
             issuedAt: $issuedAt,
         );
@@ -142,14 +142,14 @@ final class CheckoutFormResultStoreTest extends KirbyTestCase
 
     private function recovery(DateTimeImmutable $issuedAt, CheckoutRecoveryDecision $decision = CheckoutRecoveryDecision::Fresh): CheckoutRecovery
     {
-        $attempt = $this->attempt($issuedAt);
+        $browserAttempt = $this->browserAttempt($issuedAt);
         $submittedInput = new CheckoutSubmissionInput(
             checkoutSource: CheckoutSource::Direct,
-            attemptToken: $attempt->token(),
+            attemptToken: $browserAttempt->token(),
             cartRevision: null,
             directSelection: new DirectSelection([new ProductRequest('shirt')]),
         );
 
-        return new CheckoutRecovery($attempt, $decision, $submittedInput);
+        return new CheckoutRecovery($browserAttempt, $decision, $submittedInput);
     }
 }

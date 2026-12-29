@@ -23,10 +23,10 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuoteStatus;
 final readonly class CheckoutPreparationFactory
 {
     public function __construct(
-        private CheckoutResolver $resolver,
-        private OrderNumberFormatter $orderNumbers,
-        private SessionRequestBuilder $requestBuilder,
-        private SessionRequestCustomizer $requestCustomizer,
+        private CheckoutResolver $checkoutResolver,
+        private OrderNumberFormatter $orderNumberFormatter,
+        private SessionRequestBuilder $sessionRequestBuilder,
+        private SessionRequestCustomizer $sessionRequestCustomizer,
     ) {}
 
     public function newPurchase(
@@ -36,14 +36,14 @@ final readonly class CheckoutPreparationFactory
     ): NewPurchase {
         // Validate the country before resolving products or running purchase hooks.
         if ($selection instanceof CartSnapshot) {
-            $shippingContext = $this->resolver->shippingContext($selection->shippingCountry());
-            $checkoutContext = $this->resolver->purchaseContext(
-                array_map(static fn(CartEntry $entry): ProductRequest => $entry->request(), $selection->entries()),
+            $shippingContext = $this->checkoutResolver->shippingContext($selection->shippingCountry());
+            $checkoutContext = $this->checkoutResolver->resolveCheckoutContext(
+                array_map(static fn(CartEntry $cartEntry): ProductRequest => $cartEntry->request(), $selection->entries()),
                 CheckoutSource::Cart,
             );
         } else {
-            $shippingContext = $this->resolver->directShippingContext($selection->shippingCountry);
-            $checkoutContext = $this->resolver->directCheckoutContext($selection);
+            $shippingContext = $this->checkoutResolver->directShippingContext($selection->shippingCountry);
+            $checkoutContext = $this->checkoutResolver->resolveDirectCheckoutContext($selection);
         }
 
         // Check shipping before binding so the customer can correct the country on the same form.
@@ -78,7 +78,7 @@ final readonly class CheckoutPreparationFactory
             checkoutContext: $checkoutContext,
             destinations: $destinations,
             initiatingShippingSnapshot: $initiatingShippingSnapshot,
-            binding: $attemptBinding,
+            attemptBinding: $attemptBinding,
         );
     }
 
@@ -86,7 +86,7 @@ final readonly class CheckoutPreparationFactory
         CheckoutContext $checkoutContext,
         ShippingContext $shippingContext,
     ): ?InitiatingShippingSnapshot {
-        $shippingQuote = $this->resolver->resolveShippingQuote($checkoutContext, $shippingContext);
+        $shippingQuote = $this->checkoutResolver->resolveShippingQuote($checkoutContext, $shippingContext);
 
         if ($shippingQuote === null) {
             return null;
@@ -106,7 +106,7 @@ final readonly class CheckoutPreparationFactory
     ): OrderCreationContext {
         return new OrderCreationContext(
             uuid: $uuid,
-            orderNumber: $this->orderNumbers->format($uuid),
+            orderNumber: $this->orderNumberFormatter->format($uuid),
             checkoutSource: $checkoutContext->checkoutSource(),
             cartRevision: $cartRevision,
             userUuid: $checkoutContext->userUuid(),
@@ -118,11 +118,11 @@ final readonly class CheckoutPreparationFactory
     }
 
     public function sessionRequest(
-        SessionRequestContext $context,
-        ?InitiatingShippingSnapshot $initiatingShipping,
+        SessionRequestContext $sessionRequestContext,
+        ?InitiatingShippingSnapshot $initiatingShippingSnapshot,
     ): SessionRequest {
-        $request = $this->requestBuilder->build($context, $initiatingShipping);
+        $sessionRequest = $this->sessionRequestBuilder->build($sessionRequestContext, $initiatingShippingSnapshot);
 
-        return $this->requestCustomizer->customize($context, $request);
+        return $this->sessionRequestCustomizer->customize($sessionRequestContext, $sessionRequest);
     }
 }

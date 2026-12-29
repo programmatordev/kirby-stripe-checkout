@@ -118,7 +118,7 @@ final class ProductResolverTest extends KirbyTestCase
         $this->assertEquals($product, $this->stripeCheckout()->product($page->id()));
 
         $this->expectException(ProductUnavailableException::class);
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
     }
 
     public function testVariantCanSupplyMissingBaseValuesWithoutInheritingTheProductSku(): void
@@ -137,18 +137,18 @@ final class ProductResolverTest extends KirbyTestCase
         $this->assertNull($product->price());
         $this->assertNull($product->requiresShipping());
         $this->assertNull($product->sku());
-        $resolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
-        $lineItem = $resolver->directCheckoutContext(new DirectSelection([new ProductRequest(
+        $checkoutResolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
+        $checkoutLineItem = $checkoutResolver->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
             reference: $product->reference(),
             selectedOptions: ['sizeOption000001' => 'largeValue00001'],
         )]))->items()[0];
 
-        $this->assertTrue($lineItem->requiresShipping());
-        $this->assertSame('24.00', (string) $lineItem->price()->getAmount());
-        $this->assertNull($lineItem->sku());
+        $this->assertTrue($checkoutLineItem->requiresShipping());
+        $this->assertSame('24.00', (string) $checkoutLineItem->price()->getAmount());
+        $this->assertNull($checkoutLineItem->sku());
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage('product.selected_options_invalid');
-        $resolver->directCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
+        $checkoutResolver->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
     }
 
     #[DataProvider('unusedKirbyPrices')]
@@ -163,11 +163,11 @@ final class ProductResolverTest extends KirbyTestCase
         $product = $this->stripeCheckout()->product($page->id());
         $this->assertSame('24.00', (string) $product->matchVariant($selectedOptions)?->price()?->getAmount());
 
-        $lineItem = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+        $checkoutLineItem = (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
             reference: $product->reference(),
             selectedOptions: $selectedOptions,
         )]))->items()[0];
-        $this->assertSame('24.00', (string) $lineItem->price()->getAmount());
+        $this->assertSame('24.00', (string) $checkoutLineItem->price()->getAmount());
     }
 
     /** @return iterable<string, array{string, ?string}> */
@@ -215,7 +215,7 @@ final class ProductResolverTest extends KirbyTestCase
 
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage('product.price_invalid');
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
             reference: self::uuidString($page),
             selectedOptions: $selectedOptions,
         )]));
@@ -232,7 +232,7 @@ final class ProductResolverTest extends KirbyTestCase
 
         $this->expectException(InvalidProductException::class);
         $this->expectExceptionMessage($errorCode);
-        (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
+        (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
     }
 
     /** @return iterable<string, array{array<string, string>, string}> */
@@ -406,7 +406,7 @@ final class ProductResolverTest extends KirbyTestCase
         ]);
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+            (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
                 self::uuidString($page),
                 selectedOptions: ['sizeOption000001' => 'smallValue00001'],
             )]));
@@ -416,7 +416,7 @@ final class ProductResolverTest extends KirbyTestCase
         }
 
         try {
-            (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([new ProductRequest(
+            (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
                 self::uuidString($page),
                 selectedOptions: ['sizeOption000001' => 'unknownValue0001'],
             )]));
@@ -652,12 +652,12 @@ final class ProductResolverTest extends KirbyTestCase
         $images->remove($product->image()->id());
         $this->assertSame($filenames, $product->images()->pluck('filename'));
 
-        $checkout = (new RuntimeFactory($this->kirby))->checkoutResolver()->directCheckoutContext(new DirectSelection([
+        $checkoutContext = (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest($product->reference()),
         ]));
-        $line = $checkout->items()[0];
-        $this->assertSame($expectedImageUrls, $line->imageUrls());
-        $this->assertSame([], $line->metadata());
+        $checkoutLineItem = $checkoutContext->items()[0];
+        $this->assertSame($expectedImageUrls, $checkoutLineItem->imageUrls());
+        $this->assertSame([], $checkoutLineItem->metadata());
 
         $cart = $this->stripeCheckout()->cart();
         $this->assertNotNull($cart);
@@ -665,11 +665,11 @@ final class ProductResolverTest extends KirbyTestCase
         $this->assertSame($expectedImageUrls, A::get(CartResponseMapper::cart($cart), 'items.0.product.images'));
         $this->assertSame(9, $cart->items()[0]->product()?->images()->count());
 
-        $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem($line);
+        $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem($checkoutLineItem);
         $page->update(['productImages' => '']);
         $restored = OrderLineItemSnapshot::fromArray($snapshot->toArray());
         $this->assertSame($expectedImageUrls, $restored->imageUrls());
-        $this->assertSame($line->metadata(), $restored->metadata());
+        $this->assertSame($checkoutLineItem->metadata(), $restored->metadata());
     }
 
     public function testCustomClosureResolverReplacesTheBuiltInPageResolver(): void

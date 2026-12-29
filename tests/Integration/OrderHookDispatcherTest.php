@@ -1244,7 +1244,7 @@ final class OrderHookDispatcherTest extends KirbyTestCase
         return (new OrderPageStore($this->kirby))->create(
             context: $context,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                order: $context,
+                orderCreationContext: $context,
                 createdAt: $createdAt,
                 guestReference: 'guest',
             ),

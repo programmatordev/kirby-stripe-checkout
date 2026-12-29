@@ -226,7 +226,7 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         return $store->create(
             context: $context,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                order: $context,
+                orderCreationContext: $context,
                 createdAt: $createdAt,
                 guestReference: 'guest-' . $uuid,
             ),

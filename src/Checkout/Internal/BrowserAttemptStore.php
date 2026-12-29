@@ -32,22 +32,22 @@ final class BrowserAttemptStore
     public function __construct(private readonly Session $session) {}
 
     public function issue(
-        BrowserAttemptContext $context,
+        BrowserAttemptContext $browserAttemptContext,
         string $initiatingUrl,
         DateTimeImmutable $issuedAt,
     ): BrowserAttempt {
-        return SessionWriteLock::run($this->session, function () use ($context, $initiatingUrl, $issuedAt): BrowserAttempt {
+        return SessionWriteLock::run($this->session, function () use ($browserAttemptContext, $initiatingUrl, $issuedAt): BrowserAttempt {
             $attempts = $this->makeRoom($this->current($issuedAt->getTimestamp()));
-            $attempt = new BrowserAttempt(
-                token: AttemptToken::generate(),
-                context: $context,
+            $browserAttempt = new BrowserAttempt(
+                attemptToken: AttemptToken::generate(),
+                browserAttemptContext: $browserAttemptContext,
                 initiatingUrl: $initiatingUrl,
                 issuedAt: $issuedAt->getTimestamp(),
             );
-            $attempts[$attempt->token()->hash()] = $attempt->toArray();
+            $attempts[$browserAttempt->token()->hash()] = $browserAttempt->toArray();
             $this->write($attempts);
 
-            return $attempt;
+            return $browserAttempt;
         });
     }
 
@@ -91,26 +91,26 @@ final class BrowserAttemptStore
         });
     }
 
-    public static function retainedUntil(BrowserAttempt $attempt): int
+    public static function retainedUntil(BrowserAttempt $browserAttempt): int
     {
-        return ($attempt->boundAt() ?? $attempt->issuedAt()) + self::RETENTION_SECONDS;
+        return ($browserAttempt->boundAt() ?? $browserAttempt->issuedAt()) + self::RETENTION_SECONDS;
     }
 
-    public function orderPersisted(AttemptToken $token, DateTimeImmutable $checkedAt): bool
+    public function orderPersisted(AttemptToken $attemptToken, DateTimeImmutable $checkedAt): bool
     {
-        return SessionWriteLock::run($this->session, function () use ($token, $checkedAt): bool {
+        return SessionWriteLock::run($this->session, function () use ($attemptToken, $checkedAt): bool {
             $attempts = $this->current($checkedAt->getTimestamp());
-            return BrowserAttempt::fromArray($attempts[$token->hash()] ?? null, $token)->orderPersisted();
+            return BrowserAttempt::fromArray($attempts[$attemptToken->hash()] ?? null, $attemptToken)->orderPersisted();
         });
     }
 
-    public function markOrderPersisted(AttemptToken $token, AttemptBinding $binding, DateTimeImmutable $now): void
+    public function markOrderPersisted(AttemptToken $attemptToken, AttemptBinding $attemptBinding, DateTimeImmutable $now): void
     {
-        SessionWriteLock::run($this->session, function () use ($token, $binding, $now): void {
+        SessionWriteLock::run($this->session, function () use ($attemptToken, $attemptBinding, $now): void {
             $attempts = $this->current($now->getTimestamp());
-            $hash = $token->hash();
-            $attempt = BrowserAttempt::fromArray($attempts[$hash] ?? null, $token);
-            $binding->assertMatches(AttemptBinding::fromBrowserAttempt($attempt));
+            $hash = $attemptToken->hash();
+            $browserAttempt = BrowserAttempt::fromArray($attempts[$hash] ?? null, $attemptToken);
+            $attemptBinding->assertMatches(AttemptBinding::fromBrowserAttempt($browserAttempt));
 
             // Recording persistence must never restart the browser retention period.
             $attempts[$hash]['orderPersisted'] = true;
@@ -125,10 +125,10 @@ final class BrowserAttemptStore
      * @return list<string>
      */
     public function acceptedOrderPageUuidsForCart(
-        CartSnapshot $cart,
+        CartSnapshot $cartSnapshot,
         DateTimeImmutable $checkedAt,
     ): array {
-        return SessionWriteLock::run($this->session, function () use ($cart, $checkedAt): array {
+        return SessionWriteLock::run($this->session, function () use ($cartSnapshot, $checkedAt): array {
             $pageUuids = [];
 
             foreach ($this->current($checkedAt->getTimestamp()) as $data) {
@@ -139,20 +139,20 @@ final class BrowserAttemptStore
                 }
 
                 try {
-                    $context = BrowserAttempt::boundContextFromArray($pageUuid, $data);
+                    $browserAttemptContext = BrowserAttempt::boundContextFromArray($pageUuid, $data);
                 } catch (Throwable) {
                     continue;
                 }
 
-                if ($context->checkoutSource() !== CheckoutSource::Cart) {
+                if ($browserAttemptContext->checkoutSource() !== CheckoutSource::Cart) {
                     continue;
                 }
 
-                if ($context->cartId() !== $cart->id()) {
+                if ($browserAttemptContext->cartId() !== $cartSnapshot->id()) {
                     continue;
                 }
 
-                if ($context->cartRevision() !== $cart->revision()) {
+                if ($browserAttemptContext->cartRevision() !== $cartSnapshot->revision()) {
                     continue;
                 }
 
@@ -186,18 +186,18 @@ final class BrowserAttemptStore
             }
 
             try {
-                $context = BrowserAttempt::boundContextFromArray($pageUuid, $data);
+                $browserAttemptContext = BrowserAttempt::boundContextFromArray($pageUuid, $data);
             } catch (Throwable) {
                 return null;
             }
 
-            return $context->matchesActor($userUuid, $guestReference) ? $context : null;
+            return $browserAttemptContext->matchesActor($userUuid, $guestReference) ? $browserAttemptContext : null;
         });
     }
 
     public function findAcceptedAttemptForOrder(
         string $pageUuid,
-        BrowserAttemptContext $context,
+        BrowserAttemptContext $browserAttemptContext,
         DateTimeImmutable $checkedAt,
     ): ?BrowserAttempt {
         try {
@@ -206,24 +206,24 @@ final class BrowserAttemptStore
             return null;
         }
 
-        return SessionWriteLock::run($this->session, function () use ($pageUuid, $context, $checkedAt): ?BrowserAttempt {
+        return SessionWriteLock::run($this->session, function () use ($pageUuid, $browserAttemptContext, $checkedAt): ?BrowserAttempt {
             foreach ($this->current($checkedAt->getTimestamp()) as $hash => $data) {
                 if (($data['pageUuid'] ?? null) !== $pageUuid) {
                     continue;
                 }
 
                 try {
-                    $attempt = BrowserAttempt::fromArray($data);
-                    $attempt->context()->assertMatches($context);
+                    $browserAttempt = BrowserAttempt::fromArray($data);
+                    $browserAttempt->context()->assertMatches($browserAttemptContext);
                 } catch (Throwable) {
                     return null;
                 }
 
-                if (hash_equals($hash, $attempt->token()->hash()) === false) {
+                if (hash_equals($hash, $browserAttempt->token()->hash()) === false) {
                     return null;
                 }
 
-                return $attempt;
+                return $browserAttempt;
             }
 
             return null;

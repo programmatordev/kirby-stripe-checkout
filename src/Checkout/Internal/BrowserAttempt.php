@@ -18,8 +18,8 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 final readonly class BrowserAttempt
 {
     public function __construct(
-        private AttemptToken $token,
-        private BrowserAttemptContext $context,
+        private AttemptToken $attemptToken,
+        private BrowserAttemptContext $browserAttemptContext,
         private string $initiatingUrl,
         private int $issuedAt,
         private ?string $bindingFingerprint = null,
@@ -31,12 +31,12 @@ final readonly class BrowserAttempt
 
     public function token(): AttemptToken
     {
-        return $this->token;
+        return $this->attemptToken;
     }
 
     public function context(): BrowserAttemptContext
     {
-        return $this->context;
+        return $this->browserAttemptContext;
     }
 
     public function initiatingUrl(): string
@@ -69,18 +69,18 @@ final readonly class BrowserAttempt
         return $this->acceptedInput;
     }
 
-    public function conflictsWithDirectInput(CheckoutSubmissionInput $input): bool
+    public function conflictsWithDirectInput(CheckoutSubmissionInput $checkoutSubmissionInput): bool
     {
         // Cart choices are already identified by the Cart ID and revision in the browser context.
-        return $this->directFingerprint !== null && $this->directFingerprint !== $input->directFingerprint();
+        return $this->directFingerprint !== null && $this->directFingerprint !== $checkoutSubmissionInput->directFingerprint();
     }
 
     public function bind(
-        AttemptBinding $binding,
+        AttemptBinding $attemptBinding,
         CheckoutSubmissionInput $acceptedInput,
         int $boundAt,
     ): self {
-        $binding->assertCompatibleBrowserContext($this->context);
+        $attemptBinding->assertCompatibleBrowserContext($this->browserAttemptContext);
 
         // Once persistence is confirmed, compare the shopper's choices even if catalogue prices have changed.
         // CheckoutSessionCreator verifies the saved Order against the original binding.
@@ -94,22 +94,22 @@ final readonly class BrowserAttempt
 
         // The creator marks persistence after order.created returns. Until then the full binding must still match.
         if ($this->bindingFingerprint !== null) {
-            $binding->assertMatchesFingerprint($this->bindingFingerprint);
+            $attemptBinding->assertMatchesFingerprint($this->bindingFingerprint);
 
             // Preserve first acceptance: an identical submission cannot refresh browser retention.
             return $this;
         }
 
         return new self(
-            token: $this->token,
-            context: $this->context,
+            attemptToken: $this->attemptToken,
+            browserAttemptContext: $this->browserAttemptContext,
             initiatingUrl: $this->initiatingUrl,
             issuedAt: $this->issuedAt,
-            bindingFingerprint: $binding->fingerprint(),
+            bindingFingerprint: $attemptBinding->fingerprint(),
             directFingerprint: $acceptedInput->directFingerprint(),
             boundAt: $boundAt,
             // Embedded returns need the original form to resume the open Session.
-            acceptedInput: $this->context->uiMode() === UiMode::Embedded ? $acceptedInput : null,
+            acceptedInput: $this->browserAttemptContext->uiMode() === UiMode::Embedded ? $acceptedInput : null,
         );
     }
 
@@ -117,8 +117,8 @@ final readonly class BrowserAttempt
     public function toArray(): array
     {
         return [
-            'pageUuid' => OrderData::pageUuid($this->token->orderUuid()),
-            'context' => $this->context->toArray(),
+            'pageUuid' => OrderData::pageUuid($this->attemptToken->orderUuid()),
+            'context' => $this->browserAttemptContext->toArray(),
             'initiatingUrl' => $this->initiatingUrl,
             'issuedAt' => $this->issuedAt,
             'bindingFingerprint' => $this->bindingFingerprint,
@@ -129,7 +129,7 @@ final readonly class BrowserAttempt
         ];
     }
 
-    public static function fromArray(mixed $data, ?AttemptToken $token = null): self
+    public static function fromArray(mixed $data, ?AttemptToken $attemptToken = null): self
     {
         if (is_array($data) === false) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
@@ -159,7 +159,7 @@ final readonly class BrowserAttempt
         $boundAt = $data['boundAt'];
         $orderPersisted = $data['orderPersisted'] ?? null;
         $acceptedInputData = $data['acceptedInput'];
-        $context = BrowserAttemptContext::fromArray($data['context'] ?? null);
+        $browserAttemptContext = BrowserAttemptContext::fromArray($data['context'] ?? null);
 
         if ($bindingFingerprint !== null && (is_string($bindingFingerprint) === false || $bindingFingerprint === '')) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
@@ -179,7 +179,7 @@ final readonly class BrowserAttempt
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
-        $isBoundDirect = $bindingFingerprint !== null && $context->checkoutSource() === CheckoutSource::Direct;
+        $isBoundDirect = $bindingFingerprint !== null && $browserAttemptContext->checkoutSource() === CheckoutSource::Direct;
 
         if ($isBoundDirect && (is_string($directFingerprint) === false || $directFingerprint === '')) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
@@ -189,7 +189,7 @@ final readonly class BrowserAttempt
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
-        $requiresAcceptedInput = $bindingFingerprint !== null && $context->uiMode() === UiMode::Embedded;
+        $requiresAcceptedInput = $bindingFingerprint !== null && $browserAttemptContext->uiMode() === UiMode::Embedded;
 
         if ($requiresAcceptedInput !== ($acceptedInputData !== null)) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
@@ -204,13 +204,13 @@ final readonly class BrowserAttempt
         }
 
         // Embedded returns have no submitted token. Only the accepted input can supply it.
-        if ($token === null) {
-            $token = $acceptedInput?->attemptToken() ?? throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
-        } elseif ($acceptedInput !== null && hash_equals($token->value(), $acceptedInput->attemptToken()->value()) === false) {
+        if ($attemptToken === null) {
+            $attemptToken = $acceptedInput?->attemptToken() ?? throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
+        } elseif ($acceptedInput !== null && hash_equals($attemptToken->value(), $acceptedInput->attemptToken()->value()) === false) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
-        if (($data['pageUuid'] ?? null) !== OrderData::pageUuid($token->orderUuid())) {
+        if (($data['pageUuid'] ?? null) !== OrderData::pageUuid($attemptToken->orderUuid())) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_TOKEN_INVALID);
         }
 
@@ -219,8 +219,8 @@ final readonly class BrowserAttempt
         }
 
         return new self(
-            token: $token,
-            context: $context,
+            attemptToken: $attemptToken,
+            browserAttemptContext: $browserAttemptContext,
             initiatingUrl: $initiatingUrl,
             issuedAt: $issuedAt,
             bindingFingerprint: $bindingFingerprint,

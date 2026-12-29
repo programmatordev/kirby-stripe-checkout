@@ -41,7 +41,7 @@ final class CheckoutSessionRetriever
     public function __construct(
         private readonly CheckoutSessionGatewayInterface $gateway,
         private readonly CheckoutSessionSnapshotNormalizer $snapshots = new CheckoutSessionSnapshotNormalizer(),
-        private readonly CheckoutSessionFactory $sessionFactory = new CheckoutSessionFactory(),
+        private readonly CheckoutSessionFactory $checkoutSessionFactory = new CheckoutSessionFactory(),
     ) {}
 
     public function sessionForPaymentIntent(string $paymentIntentId): ?string
@@ -58,13 +58,13 @@ final class CheckoutSessionRetriever
     }
 
     /**
-     * $order and $request are the saved attempt's frozen purchase evidence,
+     * $order and $sessionRequest are the saved attempt's frozen purchase evidence,
      * not a fresh projection of the current storefront.
      */
     public function retrieve(
         string $sessionId,
         OrderCreationContext $order,
-        SessionRequest $request,
+        SessionRequest $sessionRequest,
         CredentialMode $credentialMode,
         ?CheckoutSessionAssociation $association = null,
     ): CheckoutSessionObservation {
@@ -79,17 +79,17 @@ final class CheckoutSessionRetriever
         }
 
         try {
-            $parameters = $request->parameters();
-            $sessionRecord = $reconciliationRecord->session;
+            $parameters = $sessionRequest->parameters();
+            $checkoutSessionRecord = $reconciliationRecord->session;
 
-            if ($sessionRecord->id !== $sessionId) {
+            if ($checkoutSessionRecord->id !== $sessionId) {
                 throw new OrderDataException();
             }
 
-            $currentAssociation = $this->sessionFactory->association(
-                record: $sessionRecord,
-                order: $order,
-                request: $request,
+            $currentAssociation = $this->checkoutSessionFactory->association(
+                checkoutSessionRecord: $checkoutSessionRecord,
+                orderCreationContext: $order,
+                sessionRequest: $sessionRequest,
                 liveMode: match ($credentialMode) {
                     CredentialMode::Test => false,
                     CredentialMode::Live => true,
@@ -104,9 +104,9 @@ final class CheckoutSessionRetriever
 
             $lineItems = $this->lineItems($reconciliationRecord, $order, $parameters);
             $snapshot = $this->snapshots->normalizeForReconciliation($reconciliationRecord);
-            $this->validateShipping($sessionRecord, $snapshot, $currentAssociation, $parameters);
-            $subtotal = $this->amount($sessionRecord->amountSubtotal, $order->currency());
-            $total = $this->amount($sessionRecord->amountTotal, $order->currency());
+            $this->validateShipping($checkoutSessionRecord, $snapshot, $currentAssociation, $parameters);
+            $subtotal = $this->amount($checkoutSessionRecord->amountSubtotal, $order->currency());
+            $total = $this->amount($checkoutSessionRecord->amountTotal, $order->currency());
             $lineSubtotal = Money::zero($order->currency());
             $lineTotal = Money::zero($order->currency());
 
@@ -128,13 +128,13 @@ final class CheckoutSessionRetriever
 
             return new CheckoutSessionObservation(
                 association: $currentAssociation,
-                status: $sessionRecord->status ?? throw new OrderDataException(),
-                paymentStatus: $sessionRecord->paymentStatus ?? throw new OrderDataException(),
-                liveMode: $sessionRecord->liveMode ?? throw new OrderDataException(),
-                createdAt: $sessionRecord->createdAt ?? throw new OrderDataException(),
-                expiresAt: $sessionRecord->expiresAt ?? throw new OrderDataException(),
-                requestId: $sessionRecord->requestId,
-                stripeInvoiceId: $sessionRecord->invoiceId === null ? null : OrderData::nonEmptyString($sessionRecord->invoiceId),
+                status: $checkoutSessionRecord->status ?? throw new OrderDataException(),
+                paymentStatus: $checkoutSessionRecord->paymentStatus ?? throw new OrderDataException(),
+                liveMode: $checkoutSessionRecord->liveMode ?? throw new OrderDataException(),
+                createdAt: $checkoutSessionRecord->createdAt ?? throw new OrderDataException(),
+                expiresAt: $checkoutSessionRecord->expiresAt ?? throw new OrderDataException(),
+                requestId: $checkoutSessionRecord->requestId,
+                stripeInvoiceId: $checkoutSessionRecord->invoiceId === null ? null : OrderData::nonEmptyString($checkoutSessionRecord->invoiceId),
                 subtotal: $subtotal,
                 total: $total,
                 lineItems: $lineItems,

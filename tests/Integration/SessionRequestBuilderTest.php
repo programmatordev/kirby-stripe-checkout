@@ -52,8 +52,8 @@ final class SessionRequestBuilderTest extends KirbyTestCase
                 ],
             ],
         ]);
-        $checkout = $this->inlineCheckout(taxCode: new TaxCode('txcd_33020002'));
-        $parameters = $this->build($checkout)->parameters();
+        $checkoutContext = $this->inlineCheckout(taxCode: new TaxCode('txcd_33020002'));
+        $parameters = $this->build($checkoutContext)->parameters();
         $this->assertIsArray($parameters['line_items']);
         $this->assertIsArray($parameters['line_items'][0]);
         $priceData = $parameters['line_items'][0]['price_data'];
@@ -128,11 +128,11 @@ final class SessionRequestBuilderTest extends KirbyTestCase
                 ],
             ],
         ]);
-        $checkout = $this->inlineCheckout();
-        $shipping = InitiatingShippingSnapshot::fromQuote(
-            checkout: $checkout,
-            shipping: new ShippingContext('PT'),
-            quote: ShippingQuote::available([
+        $checkoutContext = $this->inlineCheckout();
+        $initiatingShippingSnapshot = InitiatingShippingSnapshot::fromQuote(
+            checkoutContext: $checkoutContext,
+            shippingContext: new ShippingContext('PT'),
+            shippingQuote: ShippingQuote::available([
                 new ShippingOption(
                     key: 'express',
                     label: 'Express delivery',
@@ -153,7 +153,7 @@ final class SessionRequestBuilderTest extends KirbyTestCase
             ]),
         );
         $parameters = $this->builder()
-            ->build($this->context($checkout), $shipping)
+            ->build($this->sessionRequestContext($checkoutContext), $initiatingShippingSnapshot)
             ->parameters();
 
         $this->assertSame([
@@ -181,7 +181,7 @@ final class SessionRequestBuilderTest extends KirbyTestCase
                         'kirby_stripe_checkout_order' => 'page://Abc123def456GHI7',
                         'kirby_stripe_checkout_owner' => 'programmatordev/stripe-checkout',
                         'kirby_stripe_checkout_shipping_option' => 'express',
-                        'kirby_stripe_checkout_shipping_quote' => $shipping->quoteFingerprint(),
+                        'kirby_stripe_checkout_shipping_quote' => $initiatingShippingSnapshot->quoteFingerprint(),
                     ],
                     'tax_behavior' => 'inclusive',
                     'tax_code' => 'txcd_92010001',
@@ -199,7 +199,7 @@ final class SessionRequestBuilderTest extends KirbyTestCase
                         'kirby_stripe_checkout_order' => 'page://Abc123def456GHI7',
                         'kirby_stripe_checkout_owner' => 'programmatordev/stripe-checkout',
                         'kirby_stripe_checkout_shipping_option' => 'free',
-                        'kirby_stripe_checkout_shipping_quote' => $shipping->quoteFingerprint(),
+                        'kirby_stripe_checkout_shipping_quote' => $initiatingShippingSnapshot->quoteFingerprint(),
                     ],
                     'type' => 'fixed_amount',
                 ],
@@ -209,13 +209,13 @@ final class SessionRequestBuilderTest extends KirbyTestCase
 
     public function testMapsCountrylessQuotesToTheCompleteCheckoutCountryPolicy(): void
     {
-        $checkout = $this->inlineCheckout();
-        $shipping = InitiatingShippingSnapshotFactory::fromCheckout(
-            checkout: $checkout,
+        $checkoutContext = $this->inlineCheckout();
+        $initiatingShippingSnapshot = InitiatingShippingSnapshotFactory::fromCheckout(
+            checkoutContext: $checkoutContext,
             shippingCountry: null,
         );
         $parameters = $this->builder()
-            ->build($this->context($checkout), $shipping)
+            ->build($this->sessionRequestContext($checkoutContext), $initiatingShippingSnapshot)
             ->parameters();
         $collection = $parameters['shipping_address_collection'] ?? null;
         $this->assertIsArray($collection);
@@ -228,11 +228,11 @@ final class SessionRequestBuilderTest extends KirbyTestCase
 
     public function testOmitsShippingTaxPolicyWhenAutomaticTaxIsDisabled(): void
     {
-        $checkout = $this->inlineCheckout();
-        $shipping = InitiatingShippingSnapshot::fromQuote(
-            checkout: $checkout,
-            shipping: new ShippingContext('PT'),
-            quote: ShippingQuote::available([new ShippingOption(
+        $checkoutContext = $this->inlineCheckout();
+        $initiatingShippingSnapshot = InitiatingShippingSnapshot::fromQuote(
+            checkoutContext: $checkoutContext,
+            shippingContext: new ShippingContext('PT'),
+            shippingQuote: ShippingQuote::available([new ShippingOption(
                 key: 'standard',
                 label: 'Standard delivery',
                 amount: Money::of('5', 'EUR'),
@@ -241,7 +241,7 @@ final class SessionRequestBuilderTest extends KirbyTestCase
             )]),
         );
         $parameters = $this->builder()
-            ->build($this->context($checkout), $shipping)
+            ->build($this->sessionRequestContext($checkoutContext), $initiatingShippingSnapshot)
             ->parameters();
         $options = $parameters['shipping_options'] ?? null;
         $this->assertIsArray($options);
@@ -256,30 +256,30 @@ final class SessionRequestBuilderTest extends KirbyTestCase
 
     public function testRejectsMissingInitiatingShippingForAShippableOrder(): void
     {
-        $checkout = $this->inlineCheckout();
+        $checkoutContext = $this->inlineCheckout();
 
         $this->expectException(LogicException::class);
-        $this->builder()->build($this->context($checkout), null);
+        $this->builder()->build($this->sessionRequestContext($checkoutContext), null);
     }
 
     public function testRejectsInitiatingShippingFromAnotherPurchase(): void
     {
-        $checkout = $this->inlineCheckout(amount: '16');
-        $shipping = InitiatingShippingSnapshotFactory::fromCheckout(
+        $checkoutContext = $this->inlineCheckout(amount: '16');
+        $initiatingShippingSnapshot = InitiatingShippingSnapshotFactory::fromCheckout(
             $this->inlineCheckout(amount: '17'),
         );
 
         $this->expectException(LogicException::class);
         $this->builder()->build(
-            $this->context($checkout),
-            $shipping,
+            $this->sessionRequestContext($checkoutContext),
+            $initiatingShippingSnapshot,
         );
     }
 
     public function testBuildsTheProtectedHostedInlineRequest(): void
     {
-        $request = $this->build($this->inlineCheckout());
-        $parameters = $request->parameters();
+        $sessionRequest = $this->build($this->inlineCheckout());
+        $parameters = $sessionRequest->parameters();
 
         $this->assertSame('payment', $parameters['mode']);
         $this->assertSame('hosted_page', $parameters['ui_mode']);
@@ -403,12 +403,12 @@ final class SessionRequestBuilderTest extends KirbyTestCase
     public function testKeepsTheInstallationIdentifierStable(): void
     {
         $builder = $this->builder();
-        $checkout = $this->inlineCheckout();
-        $context = $this->context($checkout);
-        $shipping = InitiatingShippingSnapshotFactory::fromCheckout($checkout);
-        $first = $builder->build($context, $shipping)->parameters()['integration_identifier'];
+        $checkoutContext = $this->inlineCheckout();
+        $sessionRequestContext = $this->sessionRequestContext($checkoutContext);
+        $initiatingShippingSnapshot = InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext);
+        $first = $builder->build($sessionRequestContext, $initiatingShippingSnapshot)->parameters()['integration_identifier'];
         $second = $this->builder()
-            ->build($context, $shipping)
+            ->build($sessionRequestContext, $initiatingShippingSnapshot)
             ->parameters()['integration_identifier'];
 
         $this->assertSame($first, $second);
@@ -445,9 +445,9 @@ final class SessionRequestBuilderTest extends KirbyTestCase
                 'name' => 'Português',
             ],
         ]);
-        $checkout = $this->inlineCheckout(languageCode: 'pt', uiMode: $mode);
+        $checkoutContext = $this->inlineCheckout(languageCode: 'pt', uiMode: $mode);
         $parameters = $this
-            ->build($checkout)
+            ->build($checkoutContext)
             ->parameters();
         $this->assertIsString($parameters[$routeKey]);
 
@@ -678,28 +678,28 @@ final class SessionRequestBuilderTest extends KirbyTestCase
         );
     }
 
-    private function build(CheckoutContext $checkout): SessionRequest
+    private function build(CheckoutContext $checkoutContext): SessionRequest
     {
         return $this->builder()->build(
-            $this->context($checkout),
-            $checkout->shippableItems() !== []
-                ? InitiatingShippingSnapshotFactory::fromCheckout($checkout)
+            $this->sessionRequestContext($checkoutContext),
+            $checkoutContext->shippableItems() !== []
+                ? InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext)
                 : null,
         );
     }
 
-    private function context(CheckoutContext $checkout): SessionRequestContext
+    private function sessionRequestContext(CheckoutContext $checkoutContext): SessionRequestContext
     {
         $order = new OrderCreationContext(
             uuid: 'Abc123def456GHI7',
             orderNumber: 'ORD-ABC123DEF456GHI7',
-            checkoutSource: $checkout->checkoutSource(),
+            checkoutSource: $checkoutContext->checkoutSource(),
             cartRevision: null,
-            userUuid: $checkout->userUuid(),
-            languageCode: $checkout->languageCode(),
-            uiMode: $checkout->uiMode(),
+            userUuid: $checkoutContext->userUuid(),
+            languageCode: $checkoutContext->languageCode(),
+            uiMode: $checkoutContext->uiMode(),
             currency: 'EUR',
-            lineItems: array_map(OrderLineItemSnapshot::fromCheckoutLineItem(...), $checkout->items()),
+            lineItems: array_map(OrderLineItemSnapshot::fromCheckoutLineItem(...), $checkoutContext->items()),
         );
 
         return new SessionRequestContext(

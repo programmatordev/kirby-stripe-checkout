@@ -81,7 +81,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->kirby->setCurrentLanguage('pt');
         $runtime = new RuntimeFactory($this->kirby);
         $checkoutResolver = $runtime->checkoutResolver();
-        $checkoutContext = $checkoutResolver->directCheckoutContext(new DirectSelection([
+        $checkoutContext = $checkoutResolver->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest('shirt', 1, selectedOptions: ['size' => 'large']),
             new ProductRequest('shirt', 2, selectedOptions: ['size' => 'large']),
             new ProductRequest('digital'),
@@ -133,7 +133,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         ]]);
         $runtime = new RuntimeFactory($this->kirby);
         $checkoutResolver = $runtime->checkoutResolver();
-        $checkoutContext = $checkoutResolver->directCheckoutContext(new DirectSelection([
+        $checkoutContext = $checkoutResolver->resolveDirectCheckoutContext(new DirectSelection([
             new ProductRequest('digital', 3),
             new ProductRequest('shirt'),
         ]));
@@ -214,7 +214,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         foreach ($operations as $operation) {
             $runtime = new RuntimeFactory($this->kirby);
             $checkoutResolver = $runtime->checkoutResolver();
-            $checkoutContext = $checkoutResolver->directCheckoutContext(new DirectSelection([
+            $checkoutContext = $checkoutResolver->resolveDirectCheckoutContext(new DirectSelection([
                 new ProductRequest('shirt'),
                 new ProductRequest('shirt'),
             ]));
@@ -250,7 +250,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $runtime = new RuntimeFactory($this->kirby);
         $checkoutResolver = $runtime->checkoutResolver();
         $purchaseItem = $checkoutResolver->resolveCartPurchaseItem(new ProductRequest('digital'));
-        $checkoutContext = $checkoutResolver->checkoutContext([$checkoutResolver->checkoutLineItem($purchaseItem)], CheckoutSource::Cart);
+        $checkoutContext = $checkoutResolver->checkoutContextFromLineItems([$checkoutResolver->checkoutLineItem($purchaseItem)], CheckoutSource::Cart);
         $checkoutPreparationFactory = $runtime->checkoutPreparationFactory();
         $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot(
             $checkoutContext,
@@ -275,7 +275,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->restart(['shipping' => ['resolver' => static fn(): ShippingQuote => $quote]]);
         $runtime = new RuntimeFactory($this->kirby);
         $checkoutResolver = $runtime->checkoutResolver();
-        $checkoutContext = $checkoutResolver->directCheckoutContext(new DirectSelection([new ProductRequest('shirt')]));
+        $checkoutContext = $checkoutResolver->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest('shirt')]));
 
         try {
             $runtime->checkoutPreparationFactory()->initiatingShippingSnapshot($checkoutContext, $checkoutResolver->shippingContext(null));

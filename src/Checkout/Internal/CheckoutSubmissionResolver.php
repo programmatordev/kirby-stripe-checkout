@@ -35,7 +35,7 @@ final readonly class CheckoutSubmissionResolver
         private CheckoutSettings $checkoutSettings,
         private Closure $checkoutConfiguration,
         private Closure $checkoutPreparationFactory,
-        private SessionRequestContextFactory $requestContextFactory,
+        private SessionRequestContextFactory $sessionRequestContextFactory,
         private BrowserAttemptStore $browserAttemptStore,
         private OrderPageStore $orderPageStore,
         private CheckoutSessionCreator $checkoutSessionCreator,
@@ -99,7 +99,7 @@ final readonly class CheckoutSubmissionResolver
         // Check the store before looking up the original Session or any Stripe Prices.
         $configuration = ($this->checkoutConfiguration)();
         $configuration->requireNewPurchase();
-        $destinations = $this->requestContextFactory->destinations($configuration, $browserAttempt->context()->languageCode());
+        $destinations = $this->sessionRequestContextFactory->destinations($configuration, $browserAttempt->context()->languageCode());
         $checkoutPreparationFactory = ($this->checkoutPreparationFactory)();
 
         if ($this->submissionFactory instanceof CartSubmissionFactory) {
@@ -178,7 +178,7 @@ final readonly class CheckoutSubmissionResolver
         ) {
             try {
                 $browserAttempt = $this->browserAttemptStore->issue(
-                    context: $browserAttempt->context(),
+                    browserAttemptContext: $browserAttempt->context(),
                     initiatingUrl: $browserAttempt->initiatingUrl(),
                     issuedAt: $acceptedAt,
                 );

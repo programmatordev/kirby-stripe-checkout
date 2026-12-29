@@ -28,7 +28,7 @@ final class CheckoutResultStore
 
     public function save(
         CheckoutResultReason $reason,
-        BrowserAttemptContext $context,
+        BrowserAttemptContext $browserAttemptContext,
         ?string $pageUuid,
         string $destinationUrl,
         DateTimeImmutable $savedAt,
@@ -36,7 +36,16 @@ final class CheckoutResultStore
         ?string $paymentIntentId = null,
         ?PaymentAction $nextAction = null,
     ): string {
-        return SessionWriteLock::run($this->session, function () use ($reason, $context, $pageUuid, $destinationUrl, $savedAt, $canResumeCheckout, $paymentIntentId, $nextAction): string {
+        return SessionWriteLock::run($this->session, function () use (
+            $reason,
+            $browserAttemptContext,
+            $pageUuid,
+            $destinationUrl,
+            $savedAt,
+            $canResumeCheckout,
+            $paymentIntentId,
+            $nextAction,
+        ): string {
             $results = $this->current($savedAt->getTimestamp());
 
             if (count($results) >= self::MAX_RESULTS) {
@@ -51,11 +60,11 @@ final class CheckoutResultStore
             $results[$hash] = new CheckoutResultState(
                 reason: $reason,
                 pageUuid: $pageUuid,
-                userUuid: $context->userUuid(),
-                guestReference: $context->guestReference(),
+                userUuid: $browserAttemptContext->userUuid(),
+                guestReference: $browserAttemptContext->guestReference(),
                 destinationUrl: $destinationUrl,
                 canResumeCheckout: $canResumeCheckout,
-                formId: $context->formId(),
+                formId: $browserAttemptContext->formId(),
                 paymentIntentId: $paymentIntentId,
                 nextAction: $nextAction,
                 expiresAt: $savedAt->add(new DateInterval(self::RETENTION))->getTimestamp(),

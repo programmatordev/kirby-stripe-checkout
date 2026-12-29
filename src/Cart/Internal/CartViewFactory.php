@@ -109,7 +109,7 @@ final class CartViewFactory
 
         if ($cartSnapshot->entries() !== [] && $errors === []) {
             try {
-                $checkoutContext = $checkoutResolver->checkoutContext(
+                $checkoutContext = $checkoutResolver->checkoutContextFromLineItems(
                     $checkoutLineItems,
                     CheckoutSource::Cart,
                 );

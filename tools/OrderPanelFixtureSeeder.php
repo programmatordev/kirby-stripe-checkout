@@ -436,7 +436,7 @@ final class OrderPanelFixtureSeeder
             'valueName' => 'Navy',
         ]])];
         $cartRevision = $checkoutSource === CheckoutSource::Cart ? 'revision-' . $uuid : null;
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: $uuid,
             orderNumber: self::ORDER_NUMBERS[$uuid],
             checkoutSource: $checkoutSource,
@@ -449,8 +449,8 @@ final class OrderPanelFixtureSeeder
         );
 
         return $this->store->create(
-            context: $context,
-            checkoutAttempt: $this->checkoutAttempt($context, $createdAt),
+            context: $orderCreationContext,
+            checkoutAttempt: $this->checkoutAttempt($orderCreationContext, $createdAt),
             createdAt: $createdAt,
         );
     }
@@ -496,25 +496,25 @@ final class OrderPanelFixtureSeeder
         ]);
     }
 
-    private function checkoutAttempt(OrderCreationContext $context, DateTimeImmutable $createdAt): CheckoutAttempt
+    private function checkoutAttempt(OrderCreationContext $orderCreationContext, DateTimeImmutable $createdAt): CheckoutAttempt
     {
         $expiresAt = $createdAt->add(new DateInterval(CheckoutAttempt::SESSION_LIFETIME));
         $requestParameters = [
-            'client_reference_id' => $context->pageUuid(),
-            'currency' => strtolower($context->currency()),
+            'client_reference_id' => $orderCreationContext->pageUuid(),
+            'currency' => strtolower($orderCreationContext->currency()),
             'expires_at' => $expiresAt->getTimestamp(),
             'mode' => Session::MODE_PAYMENT,
         ];
 
-        if ($context->requiresShipping()) {
+        if ($orderCreationContext->requiresShipping()) {
             $requestParameters['shipping_options'] = [[
-                'shipping_rate' => $this->shippingRateId($context->uuid()),
+                'shipping_rate' => $this->shippingRateId($orderCreationContext->uuid()),
             ]];
         }
 
         $sessionRequest = new SessionRequest($requestParameters);
-        $requestContext = new SessionRequestContext(
-            order: $context,
+        $sessionRequestContext = new SessionRequestContext(
+            order: $orderCreationContext,
             locale: 'en',
             expiresAt: $expiresAt,
             initiatingUrl: 'https://kirby-stripe-checkout.ddev.site/products',
@@ -527,15 +527,15 @@ final class OrderPanelFixtureSeeder
                 $lineItem->productReference(),
                 $lineItem->quantity(),
             ),
-            $context->lineItems(),
+            $orderCreationContext->lineItems(),
         );
-        $userUuid = $context->userUuid();
-        $guestReference = $userUuid === null ? 'fixture-' . $context->uuid() : null;
-        $binding = $context->checkoutSource() === CheckoutSource::Cart
+        $userUuid = $orderCreationContext->userUuid();
+        $guestReference = $userUuid === null ? 'fixture-' . $orderCreationContext->uuid() : null;
+        $attemptBinding = $orderCreationContext->checkoutSource() === CheckoutSource::Cart
             ? AttemptBinding::cart(
                 cart: new CartSnapshot(
-                    id: 'cart-' . $context->uuid(),
-                    revision: $context->cartRevision() ?? throw new \LogicException('Fixture cart revision missing.'),
+                    id: 'cart-' . $orderCreationContext->uuid(),
+                    revision: $orderCreationContext->cartRevision() ?? throw new \LogicException('Fixture cart revision missing.'),
                     entries: array_map(
                         static fn(int $index, ProductRequest $productRequest): CartEntry => new CartEntry(
                             'item-' . $index,
@@ -547,24 +547,24 @@ final class OrderPanelFixtureSeeder
                     createdAt: $createdAt->getTimestamp(),
                     updatedAt: $createdAt->getTimestamp(),
                 ),
-                contextFingerprint: hash('sha256', 'fixture-context-' . $context->uuid()),
+                contextFingerprint: hash('sha256', 'fixture-context-' . $orderCreationContext->uuid()),
                 userUuid: $userUuid,
                 guestReference: $guestReference,
             )
             : AttemptBinding::direct(
                 items: $productRequests,
-                contextFingerprint: hash('sha256', 'fixture-context-' . $context->uuid()),
+                contextFingerprint: hash('sha256', 'fixture-context-' . $orderCreationContext->uuid()),
                 userUuid: $userUuid,
                 guestReference: $guestReference,
             );
 
         return new CheckoutAttempt(
-            order: $context,
-            requestContext: $requestContext,
+            orderCreationContext: $orderCreationContext,
+            sessionRequestContext: $sessionRequestContext,
             sessionRequest: $sessionRequest,
-            binding: $binding,
-            token: AttemptToken::forOrder(
-                $context->uuid(),
+            attemptBinding: $attemptBinding,
+            attemptToken: AttemptToken::forOrder(
+                $orderCreationContext->uuid(),
                 static fn(int $length): string => str_repeat('f', $length),
             ),
             guestReference: $guestReference,

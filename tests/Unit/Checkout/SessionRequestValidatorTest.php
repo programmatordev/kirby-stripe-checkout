@@ -123,8 +123,8 @@ final class SessionRequestValidatorTest extends TestCase
 
     public function testAllowsStripeOwnedPaymentMethodFiltering(): void
     {
-        $request = $this->standardRequest();
-        $parameters = $request->parameters();
+        $sessionRequest = $this->standardRequest();
+        $parameters = $sessionRequest->parameters();
         // Endive filters compatible methods instead of requiring every listed method to work.
         // Stripe also owns validation of the supplied values.
         // https://docs.stripe.com/changelog/endive/2026-09-30/remove-payment-method-types-checkout-sessions
@@ -137,15 +137,15 @@ final class SessionRequestValidatorTest extends TestCase
 
         $this->assertSame(
             $customizedRequest,
-            (new SessionRequestValidator())->validate($request, $customizedRequest),
+            (new SessionRequestValidator())->validate($sessionRequest, $customizedRequest),
         );
     }
 
     #[DataProvider('shippingBusinessAmounts')]
     public function testAllowsShippingBusinessOverridesWhilePreservingCorrelation(int $providerAmount): void
     {
-        $request = $this->standardShippingRequest();
-        $parameters = $request->parameters();
+        $sessionRequest = $this->standardShippingRequest();
+        $parameters = $sessionRequest->parameters();
         $options = $this->valueList($parameters['shipping_options']);
         $option = $this->map($options[0]);
         $data = $this->map($option['shipping_rate_data']);
@@ -163,7 +163,7 @@ final class SessionRequestValidatorTest extends TestCase
 
         $this->assertSame(
             $customizedRequest,
-            (new SessionRequestValidator())->validate($request, $customizedRequest),
+            (new SessionRequestValidator())->validate($sessionRequest, $customizedRequest),
         );
     }
 
@@ -180,13 +180,13 @@ final class SessionRequestValidatorTest extends TestCase
         string $errorCode,
         string $path,
     ): void {
-        $request = $this->standardShippingRequest();
-        $parameters = $request->parameters();
+        $sessionRequest = $this->standardShippingRequest();
+        $parameters = $sessionRequest->parameters();
         $change($parameters);
 
         try {
             (new SessionRequestValidator())->validate(
-                $request,
+                $sessionRequest,
                 new SessionRequest($parameters),
             );
             $this->fail('Expected the customized shipping request to be rejected.');
@@ -198,15 +198,15 @@ final class SessionRequestValidatorTest extends TestCase
 
     public function testRejectsReorderedShippingOptions(): void
     {
-        $request = $this->standardShippingRequestWithTwoOptions();
-        $parameters = $request->parameters();
+        $sessionRequest = $this->standardShippingRequestWithTwoOptions();
+        $parameters = $sessionRequest->parameters();
         $parameters['shipping_options'] = array_reverse(
             $this->valueList($parameters['shipping_options']),
         );
 
         try {
             (new SessionRequestValidator())->validate(
-                $request,
+                $sessionRequest,
                 new SessionRequest($parameters),
             );
             $this->fail('Expected reordered shipping options to be rejected.');
@@ -280,8 +280,8 @@ final class SessionRequestValidatorTest extends TestCase
     #[DataProvider('invalidShippingMoneyChanges')]
     public function testRejectsShippingMoneyOutsideTheOrderCurrencyInvariant(array $fixedAmount): void
     {
-        $request = $this->standardShippingRequest();
-        $parameters = $request->parameters();
+        $sessionRequest = $this->standardShippingRequest();
+        $parameters = $sessionRequest->parameters();
         self::changeShippingRateData(
             $parameters,
             static function (array &$data) use ($fixedAmount): void {
@@ -291,7 +291,7 @@ final class SessionRequestValidatorTest extends TestCase
 
         try {
             (new SessionRequestValidator())->validate(
-                $request,
+                $sessionRequest,
                 new SessionRequest($parameters),
             );
             $this->fail('Expected the customized shipping parameter to be rejected.');
@@ -354,8 +354,8 @@ final class SessionRequestValidatorTest extends TestCase
 
     public function testLeavesShippingPresentationSemanticsToStripe(): void
     {
-        $request = $this->standardShippingRequest();
-        $parameters = $request->parameters();
+        $sessionRequest = $this->standardShippingRequest();
+        $parameters = $sessionRequest->parameters();
         self::changeShippingRateData(
             $parameters,
             static function (array &$data): void {
@@ -374,7 +374,7 @@ final class SessionRequestValidatorTest extends TestCase
 
         $this->assertSame(
             $customizedRequest,
-            (new SessionRequestValidator())->validate($request, $customizedRequest),
+            (new SessionRequestValidator())->validate($sessionRequest, $customizedRequest),
         );
     }
 

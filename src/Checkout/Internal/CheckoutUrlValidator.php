@@ -13,13 +13,13 @@ final class CheckoutUrlValidator
 {
     public const RESULT_QUERY_KEY = '_stripe_checkout_result';
 
-    public const FORM_RESULT_QUERY_KEY = '_stripe_checkout_form_result';
+    public const FORM_FAILURE_QUERY_KEY = '_stripe_checkout_form_result';
 
     public static function normalize(
         string $value,
         bool $requiresHttps,
         string $path,
-        bool $removeResultKey = false,
+        bool $removeCheckoutQueryKeys = false,
     ): string {
         $parts = self::parts($value, $requiresHttps);
 
@@ -36,13 +36,13 @@ final class CheckoutUrlValidator
         $uri = new Uri($parts);
         $query = $uri->query()->toArray();
 
-        // The initiating page can still carry a previous result. Configured URLs must leave these keys to Checkout.
-        if (isset($query[self::RESULT_QUERY_KEY]) || isset($query[self::FORM_RESULT_QUERY_KEY])) {
-            if ($removeResultKey === false) {
+        // The initiating page may still carry a Checkout result or a form failure from a previous redirect.
+        if (isset($query[self::RESULT_QUERY_KEY]) || isset($query[self::FORM_FAILURE_QUERY_KEY])) {
+            if ($removeCheckoutQueryKeys === false) {
                 throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
             }
 
-            unset($query[self::RESULT_QUERY_KEY], $query[self::FORM_RESULT_QUERY_KEY]);
+            unset($query[self::RESULT_QUERY_KEY], $query[self::FORM_FAILURE_QUERY_KEY]);
             $uri->setQuery($query);
         }
 
@@ -79,10 +79,9 @@ final class CheckoutUrlValidator
         $query = [];
         parse_str((string) ($parts['query'] ?? ''), $query);
 
-        // These parameters belong only to short-lived browser result flows;
-        // accepting them in canonical navigation would make those flows ambiguous.
+        // Saved destinations must not carry a previous redirect's session references.
         return array_key_exists(self::RESULT_QUERY_KEY, $query) === false
-            && array_key_exists(self::FORM_RESULT_QUERY_KEY, $query) === false;
+            && array_key_exists(self::FORM_FAILURE_QUERY_KEY, $query) === false;
     }
 
     public static function isHostedCheckoutUrl(?string $value): bool

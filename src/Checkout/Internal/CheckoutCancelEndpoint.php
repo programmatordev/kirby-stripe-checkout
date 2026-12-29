@@ -47,12 +47,12 @@ final class CheckoutCancelEndpoint
             $languageCode = OrderData::nullableString($orderData['languageCode'] ?? null);
 
             $checkoutResultResponse = $runtimeFactory->checkoutResultResponse($destinationUrl, $languageCode);
-            $browserContext = null;
+            $browserAttemptContext = null;
 
             // External cancellation needs no browser session or Cart access.
             if ($checkoutResultResponse->isSameOrigin) {
                 try {
-                    $browserContext = (new BrowserAttemptContextResolver($this->kirby, $runtimeFactory->browserAttemptStore()))->forOrder(
+                    $browserAttemptContext = (new BrowserAttemptContextResolver($this->kirby, $runtimeFactory->browserAttemptStore()))->forOrder(
                         pageUuid: $pageUuid,
                         orderData: $orderData,
                         checkoutAttempt: $checkoutAttempt,
@@ -66,7 +66,7 @@ final class CheckoutCancelEndpoint
 
             return $checkoutResultResponse->redirectWithResult(
                 reason: CheckoutResultReason::HostedCancel,
-                browserContext: $browserContext,
+                browserAttemptContext: $browserAttemptContext,
                 pageUuid: $pageUuid,
             );
         } catch (OrderDataException|OrderQueryException) {

@@ -76,7 +76,7 @@ final class OrderIdentityTest extends TestCase
             $content = OrderSerializer::creation(
                 context: $context,
                 checkoutAttempt: CheckoutAttemptFactory::create(
-                    order: $context,
+                    orderCreationContext: $context,
                     createdAt: $createdAt,
                     guestReference: 'guest',
                 ),

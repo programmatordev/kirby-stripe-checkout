@@ -1077,16 +1077,16 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame(5, $stripe->requests);
 
         $stripe->requests = 0;
-        $selection = new DirectSelection([
+        $directSelection = new DirectSelection([
             new ProductRequest(self::uuidString($page)),
             new ProductRequest(self::uuidString($other)),
         ]);
-        $resolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
-        $this->assertSame('70.00', (string) $resolver->directCheckoutContext($selection)->subtotal()->getAmount());
+        $checkoutResolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
+        $this->assertSame('70.00', (string) $checkoutResolver->resolveDirectCheckoutContext($directSelection)->subtotal()->getAmount());
         $this->assertSame(1, $stripe->requests);
 
         $stripe->amount = 4000;
-        $this->assertSame('80.00', (string) $resolver->directCheckoutContext($selection)->subtotal()->getAmount());
+        $this->assertSame('80.00', (string) $checkoutResolver->resolveDirectCheckoutContext($directSelection)->subtotal()->getAmount());
         $this->assertSame(2, $stripe->requests);
 
         $stripe->amount = 3500;

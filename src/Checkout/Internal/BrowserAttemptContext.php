@@ -116,27 +116,27 @@ final readonly class BrowserAttemptContext
     }
 
     /** The form ID only selects where to present recovery. It is never submitted for authorization. */
-    public function assertMatches(self $context): void
+    public function assertMatches(self $currentContext): void
     {
-        if ($this->userUuid !== $context->userUuid || hash_equals($this->csrfFingerprint, $context->csrfFingerprint) === false) {
+        if ($this->userUuid !== $currentContext->userUuid || hash_equals($this->csrfFingerprint, $currentContext->csrfFingerprint) === false) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        if ($this->checkoutSource !== $context->checkoutSource) {
+        if ($this->checkoutSource !== $currentContext->checkoutSource) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        if ($this->uiMode !== $context->uiMode) {
+        if ($this->uiMode !== $currentContext->uiMode) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
         // An existing action keeps its original content, locale and navigation context.
         // Switching language may issue a new bootstrap, but cannot retarget this token.
-        if ($this->languageCode !== $context->languageCode) {
+        if ($this->languageCode !== $currentContext->languageCode) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
 
-        if ($this->cartId !== $context->cartId || $this->cartRevision !== $context->cartRevision) {
+        if ($this->cartId !== $currentContext->cartId || $this->cartRevision !== $currentContext->cartRevision) {
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CONFLICT);
         }
     }

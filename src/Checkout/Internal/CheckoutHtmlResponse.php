@@ -36,18 +36,18 @@ final readonly class CheckoutHtmlResponse
         if ($checkoutRecovery !== null) {
             try {
                 // Constructing the store accesses Kirby's session, so defer it until an authorized form needs a redirect.
-                $reference = $this->runtimeFactory->checkoutFormResultStore()->save(
-                    error: $httpFailure->error(),
+                $reference = $this->runtimeFactory->checkoutFormFailureStore()->save(
+                    checkoutError: $httpFailure->error(),
                     checkoutRecovery: $checkoutRecovery,
                     savedAt: $this->acceptedAt,
                 );
 
-                return $this->redirect($this->checkoutUrlBuilder->formResultUrl(
+                return $this->redirect($this->checkoutUrlBuilder->formFailureUrl(
                     $checkoutRecovery->browserAttempt->initiatingUrl(),
                     $reference,
                 ));
             } catch (Throwable) {
-                // Without a saved result, redirecting could issue a competing Checkout attempt.
+                // Without the saved form failure, the initiating page could issue a competing Checkout attempt.
             }
         }
 

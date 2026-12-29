@@ -12,26 +12,26 @@ use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 use Throwable;
 
 /** @internal A Hosted redirect keeps its attempt even when no selection can be restored. */
-final readonly class CheckoutFormResult
+final readonly class CheckoutFormFailure
 {
-    private const INVALID_RESULT_MESSAGE = 'Invalid Checkout form result.';
+    private const INVALID_FAILURE_MESSAGE = 'Invalid Checkout form failure data.';
 
     public function __construct(
-        public CheckoutError $error,
-        public CheckoutFormResultContext $context,
+        public CheckoutError $checkoutError,
+        public CheckoutFormFailureContext $checkoutFormFailureContext,
         public CheckoutRecoveryDecision $decision,
         public AttemptToken $attemptToken,
         public ?CheckoutSubmissionInput $retryInput,
         public int $expiresAt,
     ) {}
 
-    public function forForm(BrowserAttemptContext $context, string $initiatingUrl): ?self
+    public function forForm(BrowserAttemptContext $browserAttemptContext, string $initiatingUrl): ?self
     {
-        if ($this->context->matchesForm($context, $initiatingUrl) === false) {
+        if ($this->checkoutFormFailureContext->matchesForm($browserAttemptContext, $initiatingUrl) === false) {
             return null;
         }
 
-        if ($this->context->uiMode === $context->uiMode()) {
+        if ($this->checkoutFormFailureContext->uiMode === $browserAttemptContext->uiMode()) {
             return $this;
         }
 
@@ -47,8 +47,8 @@ final readonly class CheckoutFormResult
     public function toArray(): array
     {
         $data = [
-            'error' => $this->error->toArray(),
-            'context' => $this->context->toArray(),
+            'error' => $this->checkoutError->toArray(),
+            'context' => $this->checkoutFormFailureContext->toArray(),
             'decision' => $this->decision->value,
             'expiresAt' => $this->expiresAt,
         ];
@@ -70,30 +70,30 @@ final readonly class CheckoutFormResult
             || is_array($data['error'] ?? null) === false
             || is_string($data['decision'] ?? null) === false
         ) {
-            throw new InvalidArgumentException(self::INVALID_RESULT_MESSAGE);
+            throw new InvalidArgumentException(self::INVALID_FAILURE_MESSAGE);
         }
 
-        $error = $data['error'];
+        $errorData = $data['error'];
 
-        if (array_diff(array_keys($error), ['code', 'message', 'retryable']) !== []) {
-            throw new InvalidArgumentException(self::INVALID_RESULT_MESSAGE);
+        if (array_diff(array_keys($errorData), ['code', 'message', 'retryable']) !== []) {
+            throw new InvalidArgumentException(self::INVALID_FAILURE_MESSAGE);
         }
 
-        $code = $error['code'] ?? null;
-        $message = $error['message'] ?? null;
-        $retryable = $error['retryable'] ?? null;
+        $code = $errorData['code'] ?? null;
+        $message = $errorData['message'] ?? null;
+        $retryable = $errorData['retryable'] ?? null;
         $expiresAt = $data['expiresAt'] ?? null;
 
         if (is_string($code) === false || $code === '' || array_key_exists(Catalogue::PREFIX . $code, Catalogue::bundled()['en']) === false) {
-            throw new InvalidArgumentException(self::INVALID_RESULT_MESSAGE);
+            throw new InvalidArgumentException(self::INVALID_FAILURE_MESSAGE);
         }
 
         if (is_string($message) === false || $message === '') {
-            throw new InvalidArgumentException(self::INVALID_RESULT_MESSAGE);
+            throw new InvalidArgumentException(self::INVALID_FAILURE_MESSAGE);
         }
 
         if (is_bool($retryable) === false || is_int($expiresAt) === false || $expiresAt < 0) {
-            throw new InvalidArgumentException(self::INVALID_RESULT_MESSAGE);
+            throw new InvalidArgumentException(self::INVALID_FAILURE_MESSAGE);
         }
 
         try {
@@ -106,15 +106,15 @@ final readonly class CheckoutFormResult
             }
 
             return new self(
-                error: new CheckoutError($code, $message, $retryable),
-                context: CheckoutFormResultContext::fromArray($data['context'] ?? null),
+                checkoutError: new CheckoutError($code, $message, $retryable),
+                checkoutFormFailureContext: CheckoutFormFailureContext::fromArray($data['context'] ?? null),
                 decision: CheckoutRecoveryDecision::from($data['decision']),
                 attemptToken: $attemptToken,
                 retryInput: $retryInput,
                 expiresAt: $expiresAt,
             );
         } catch (Throwable $error) {
-            throw new InvalidArgumentException(self::INVALID_RESULT_MESSAGE, previous: $error);
+            throw new InvalidArgumentException(self::INVALID_FAILURE_MESSAGE, previous: $error);
         }
     }
 }

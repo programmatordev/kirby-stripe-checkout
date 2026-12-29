@@ -18,44 +18,44 @@ final class CheckoutResultStoreTest extends KirbyTestCase
     public function testResultRequiresItsActorAndDestinationAndIsConsumedOnce(): void
     {
         $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
-        $store = new CheckoutResultStore($this->kirby->session());
-        $context = $this->context();
-        $reference = $store->save(
+        $checkoutResultStore = new CheckoutResultStore($this->kirby->session());
+        $browserAttemptContext = $this->browserAttemptContext();
+        $reference = $checkoutResultStore->save(
             reason: CheckoutResultReason::HostedCancel,
-            context: $context,
+            browserAttemptContext: $browserAttemptContext,
             pageUuid: null,
             destinationUrl: 'https://kirby-stripe-checkout.test/cancelled?from=checkout',
             savedAt: $savedAt,
         );
 
-        $this->assertNull($store->consume(
+        $this->assertNull($checkoutResultStore->consume(
             reference: $reference,
             userUuid: null,
             guestReference: 'another-browser',
             destinationUrl: 'https://kirby-stripe-checkout.test/cancelled?from=checkout',
             checkedAt: $savedAt,
         ));
-        $this->assertNull($store->consume(
+        $this->assertNull($checkoutResultStore->consume(
             reference: $reference,
             userUuid: null,
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
             destinationUrl: 'https://kirby-stripe-checkout.test/another-page',
             checkedAt: $savedAt,
         ));
 
-        $result = $store->consume(
+        $result = $checkoutResultStore->consume(
             reference: $reference,
             userUuid: null,
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
             destinationUrl: 'https://kirby-stripe-checkout.test/cancelled?from=checkout',
             checkedAt: $savedAt,
         );
         $this->assertNotNull($result);
         $this->assertSame(CheckoutResultReason::HostedCancel, $result->reason());
-        $this->assertNull($store->consume(
+        $this->assertNull($checkoutResultStore->consume(
             reference: $reference,
             userUuid: null,
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
             destinationUrl: 'https://kirby-stripe-checkout.test/cancelled?from=checkout',
             checkedAt: $savedAt,
         ));
@@ -66,52 +66,52 @@ final class CheckoutResultStoreTest extends KirbyTestCase
         $session = $this->kirby->session();
         $session->data()->set('other', 'keep');
         $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
-        $store = new CheckoutResultStore($session);
-        $context = $this->context();
-        $firstReference = $store->save(
+        $checkoutResultStore = new CheckoutResultStore($session);
+        $browserAttemptContext = $this->browserAttemptContext();
+        $firstReference = $checkoutResultStore->save(
             reason: CheckoutResultReason::HostedCancel,
-            context: $context,
+            browserAttemptContext: $browserAttemptContext,
             pageUuid: null,
             destinationUrl: 'https://kirby-stripe-checkout.test/cancelled',
             savedAt: $savedAt,
         );
 
         for ($index = 1; $index <= 100; $index++) {
-            $latestReference = $store->save(
+            $latestReference = $checkoutResultStore->save(
                 reason: CheckoutResultReason::HostedCancel,
-                context: $context,
+                browserAttemptContext: $browserAttemptContext,
                 pageUuid: null,
                 destinationUrl: 'https://kirby-stripe-checkout.test/cancelled',
                 savedAt: $savedAt,
             );
         }
 
-        $this->assertNull($store->consume(
+        $this->assertNull($checkoutResultStore->consume(
             reference: $firstReference,
             userUuid: null,
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
             destinationUrl: 'https://kirby-stripe-checkout.test/cancelled',
             checkedAt: $savedAt,
         ));
-        $this->assertNotNull($store->consume(
+        $this->assertNotNull($checkoutResultStore->consume(
             reference: $latestReference,
             userUuid: null,
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
             destinationUrl: 'https://kirby-stripe-checkout.test/cancelled',
             checkedAt: $savedAt,
         ));
 
-        $expiredReference = $store->save(
+        $expiredReference = $checkoutResultStore->save(
             reason: CheckoutResultReason::HostedCancel,
-            context: $context,
+            browserAttemptContext: $browserAttemptContext,
             pageUuid: null,
             destinationUrl: 'https://kirby-stripe-checkout.test/cancelled',
             savedAt: $savedAt,
         );
-        $this->assertNull($store->consume(
+        $this->assertNull($checkoutResultStore->consume(
             reference: $expiredReference,
             userUuid: null,
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
             destinationUrl: 'https://kirby-stripe-checkout.test/cancelled',
             checkedAt: $savedAt->modify('+15 minutes'),
         ));
@@ -121,8 +121,8 @@ final class CheckoutResultStoreTest extends KirbyTestCase
     public function testResultPreservesOnePaymentIntentBoundAction(): void
     {
         $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
-        $store = new CheckoutResultStore($this->kirby->session());
-        $context = $this->context();
+        $checkoutResultStore = new CheckoutResultStore($this->kirby->session());
+        $browserAttemptContext = $this->browserAttemptContext();
         $nextAction = PaymentAction::fromArray([
             'type' => 'multibanco_display_details',
             'multibanco_display_details' => [
@@ -130,9 +130,9 @@ final class CheckoutResultStoreTest extends KirbyTestCase
             ],
         ]);
         $this->assertNotNull($nextAction);
-        $reference = $store->save(
+        $reference = $checkoutResultStore->save(
             reason: CheckoutResultReason::HostedSuccess,
-            context: $context,
+            browserAttemptContext: $browserAttemptContext,
             pageUuid: 'page://Abc123def456GHI7',
             destinationUrl: 'https://kirby-stripe-checkout.test/completed',
             savedAt: $savedAt,
@@ -140,10 +140,10 @@ final class CheckoutResultStoreTest extends KirbyTestCase
             nextAction: $nextAction,
         );
 
-        $result = $store->consume(
+        $result = $checkoutResultStore->consume(
             reference: $reference,
             userUuid: null,
-            guestReference: $context->guestReference(),
+            guestReference: $browserAttemptContext->guestReference(),
             destinationUrl: 'https://kirby-stripe-checkout.test/completed',
             checkedAt: $savedAt,
         );
@@ -152,7 +152,7 @@ final class CheckoutResultStoreTest extends KirbyTestCase
         $this->assertSame($nextAction->toArray(), $result->nextAction()?->toArray());
     }
 
-    private function context(): BrowserAttemptContext
+    private function browserAttemptContext(): BrowserAttemptContext
     {
         return BrowserAttemptContext::capture(
             checkoutSource: CheckoutSource::Direct,

@@ -53,7 +53,7 @@ final class CheckoutProviderReturnEndpoint
                 return CheckoutResultResponse::redirect($fallbackUrl);
             }
 
-            $browserContext = $this->browserContext($runtimeFactory, $pageUuid, $orderData, $checkoutAttempt);
+            $browserAttemptContext = $this->browserAttemptContext($runtimeFactory, $pageUuid, $orderData, $checkoutAttempt);
             $checkoutStatus = null;
             $canResumeCheckout = false;
             $paymentIntentId = null;
@@ -92,21 +92,25 @@ final class CheckoutProviderReturnEndpoint
 
             $destinationUrl = $this->destination($checkoutAttempt, $checkoutStatus);
 
-            if ($browserContext === null) {
+            if ($browserAttemptContext === null) {
                 return CheckoutResultResponse::redirect($destinationUrl);
             }
 
             // Checkout completion freezes the purchase even when payment remains pending.
             // Clear the originating Cart before redirecting, including to external destinations.
             if ($checkoutStatus === CheckoutStatus::Complete) {
-                $this->clearOriginatingCart($runtimeFactory, $browserContext);
+                $this->clearOriginatingCart($runtimeFactory, $browserAttemptContext);
             }
 
-            $checkoutResultResponse = $runtimeFactory->checkoutResultResponse($destinationUrl, $browserContext->languageCode());
+            $checkoutResultResponse = $runtimeFactory->checkoutResultResponse($destinationUrl, $browserAttemptContext->languageCode());
 
             if ($canResumeCheckout && $checkoutResultResponse->isSameOrigin) {
                 try {
-                    $acceptedAttempt = $runtimeFactory->browserAttemptStore()->findAcceptedAttemptForOrder($pageUuid, $browserContext, new DateTimeImmutable());
+                    $acceptedAttempt = $runtimeFactory->browserAttemptStore()->findAcceptedAttemptForOrder(
+                        $pageUuid,
+                        $browserAttemptContext,
+                        new DateTimeImmutable(),
+                    );
                     $canResumeCheckout = $acceptedAttempt !== null;
                 } catch (Throwable) {
                     // The browser session can become unavailable between the initial lookup and Stripe's response.
@@ -116,7 +120,7 @@ final class CheckoutProviderReturnEndpoint
 
             return $checkoutResultResponse->redirectWithResult(
                 reason: $this->reason(),
-                browserContext: $browserContext,
+                browserAttemptContext: $browserAttemptContext,
                 pageUuid: $checkoutStatus === null ? null : $pageUuid,
                 canResumeCheckout: $canResumeCheckout,
                 paymentIntentId: $paymentIntentId,
@@ -131,7 +135,7 @@ final class CheckoutProviderReturnEndpoint
      * @param array<string, mixed> $orderData
      * @param array<string, mixed> $checkoutAttempt
      */
-    private function browserContext(
+    private function browserAttemptContext(
         RuntimeFactory $runtimeFactory,
         string $pageUuid,
         array $orderData,
@@ -151,14 +155,14 @@ final class CheckoutProviderReturnEndpoint
         }
     }
 
-    private function clearOriginatingCart(RuntimeFactory $runtimeFactory, BrowserAttemptContext $context): void
+    private function clearOriginatingCart(RuntimeFactory $runtimeFactory, BrowserAttemptContext $browserAttemptContext): void
     {
-        if ($context->checkoutSource() !== CheckoutSource::Cart) {
+        if ($browserAttemptContext->checkoutSource() !== CheckoutSource::Cart) {
             return;
         }
 
-        $cartId = $context->cartId();
-        $cartRevision = $context->cartRevision();
+        $cartId = $browserAttemptContext->cartId();
+        $cartRevision = $browserAttemptContext->cartRevision();
 
         if ($cartId === null || $cartRevision === null) {
             return;

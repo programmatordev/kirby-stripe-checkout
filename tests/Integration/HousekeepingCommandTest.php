@@ -185,7 +185,7 @@ final class HousekeepingCommandTest extends KirbyTestCase
 
         return (new OrderPageStore($this->kirby))->create(
             context: $context,
-            checkoutAttempt: CheckoutAttemptFactory::create(order: $context, createdAt: $createdAt),
+            checkoutAttempt: CheckoutAttemptFactory::create(orderCreationContext: $context, createdAt: $createdAt),
             createdAt: $createdAt,
         );
     }

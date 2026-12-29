@@ -77,7 +77,7 @@ final class CheckoutSubmissionFactory
             directSelection: $cart === null ? new DirectSelection($items) : null,
         );
         $contextFingerprint = CheckoutContextFingerprint::fromCheckout($checkoutContext);
-        $binding = $cart === null
+        $attemptBinding = $cart === null
             ? AttemptBinding::direct(
                 items: $items,
                 contextFingerprint: $contextFingerprint,
@@ -90,7 +90,7 @@ final class CheckoutSubmissionFactory
                 userUuid: $browserAttemptContext->userUuid(),
                 guestReference: $browserAttemptContext->guestReference(),
             );
-        $boundAttempt = $browserAttemptStore->bindAttempt($checkoutSubmissionInput, $browserAttemptContext, $now, $binding);
+        $boundAttempt = $browserAttemptStore->bindAttempt($checkoutSubmissionInput, $browserAttemptContext, $now, $attemptBinding);
 
         if ($checkoutContext->shippableItems() !== []) {
             $initiatingShippingSnapshot ??= InitiatingShippingSnapshotFactory::fromCheckout($checkoutContext);
@@ -100,7 +100,7 @@ final class CheckoutSubmissionFactory
             checkoutContext: $checkoutContext,
             destinations: self::destinations($checkoutContext->uiMode()),
             initiatingShippingSnapshot: $initiatingShippingSnapshot,
-            binding: $binding,
+            attemptBinding: $attemptBinding,
         ));
     }
 

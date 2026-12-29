@@ -86,13 +86,13 @@ final class SessionRequestCustomizerTest extends KirbyTestCase
                 return $parameters;
             },
         ]);
-        $request = $this->standardRequest([
+        $sessionRequest = $this->standardRequest([
             'allow_promotion_codes' => true,
             'billing_address_collection' => 'auto',
         ]);
 
         $parameters = (new SessionRequestCustomizer($this->kirby))
-            ->customize($this->context(), $request)
+            ->customize($this->context(), $sessionRequest)
             ->parameters();
 
         $this->assertSame('required', $parameters['billing_address_collection'] ?? null);

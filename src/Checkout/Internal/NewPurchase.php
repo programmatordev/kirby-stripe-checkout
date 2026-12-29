@@ -13,6 +13,6 @@ final readonly class NewPurchase
         public CheckoutContext $checkoutContext,
         public CheckoutDestinations $destinations,
         public ?InitiatingShippingSnapshot $initiatingShippingSnapshot,
-        public AttemptBinding $binding,
+        public AttemptBinding $attemptBinding,
     ) {}
 }

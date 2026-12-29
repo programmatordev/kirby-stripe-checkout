@@ -12,13 +12,13 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 final readonly class CheckoutSubmission
 {
     public function __construct(
-        private BrowserAttempt $attempt,
+        private BrowserAttempt $browserAttempt,
         private NewPurchase|SavedPurchase $purchase,
     ) {}
 
     public function attempt(): BrowserAttempt
     {
-        return $this->attempt;
+        return $this->browserAttempt;
     }
 
     public function purchase(): NewPurchase|SavedPurchase

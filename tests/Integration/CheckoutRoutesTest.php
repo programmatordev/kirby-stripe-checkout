@@ -34,7 +34,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutSessionException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptContext;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\BrowserAttemptStore;
-use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormResultStore;
+use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutFormFailureStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutResultStore;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmission;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSubmissionInput;
@@ -1203,7 +1203,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         // Create the original attempt beyond its 23-hour retry window but within browser retention.
         // Today's HTTP request then exercises expiry without editing immutable persisted timestamps.
         $acceptedAt = new DateTimeImmutable('-23 hours -1 minute');
-        $context = BrowserAttemptContext::capture(
+        $browserAttemptContext = BrowserAttemptContext::capture(
             checkoutSource: CheckoutSource::Direct,
             uiMode: UiMode::Hosted,
             languageCode: 'en',
@@ -1211,17 +1211,17 @@ final class CheckoutRoutesTest extends KirbyTestCase
             csrf: (string) $this->kirby->csrf(),
             cart: null,
         );
-        $attempt = (new BrowserAttemptStore($this->kirby->session()))->issue($context, 'https://kirby-stripe-checkout.test/en', $acceptedAt);
+        $browserAttempt = (new BrowserAttemptStore($this->kirby->session()))->issue($browserAttemptContext, 'https://kirby-stripe-checkout.test/en', $acceptedAt);
         $body = [
             'source' => 'direct',
-            'attemptToken' => $attempt->token()->value(),
+            'attemptToken' => $browserAttempt->token()->value(),
             'items' => [['reference' => 'product', 'quantity' => 2]],
         ];
         $this->uncertain = true;
         $runtimeFactory = new RuntimeFactory($this->kirby);
         $checkoutSubmission = $this->resolveDirectSubmission(
             runtimeFactory: $runtimeFactory,
-            attemptToken: $attempt->token(),
+            attemptToken: $browserAttempt->token(),
             acceptedAt: $acceptedAt,
         );
 
@@ -1682,7 +1682,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertPrivate($response);
         $this->assertCount(1, $this->requests);
         $this->assertSame(1, $this->resolutions);
-        $this->assertNull($this->kirby->session()->data()->get(CheckoutFormResultStore::KEY));
+        $this->assertNull($this->kirby->session()->data()->get(CheckoutFormFailureStore::KEY));
     }
 
     public function testJsonRequestCanNegotiateHostedHtml(): void
@@ -1772,10 +1772,10 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $retryData = $bootstrap->submissionData();
         $this->assertSame($body['attemptToken'], $retryData['attemptToken']);
         $this->assertSame($body['items'], $retryData['items'] ?? null);
-        $storedResult = json_encode($this->kirby->session()->data()->get(CheckoutFormResultStore::KEY), JSON_THROW_ON_ERROR);
-        $this->assertStringNotContainsString('https://checkout.stripe.com', $storedResult);
-        $this->assertStringNotContainsString('cs_test_browser_secret_private', $storedResult);
-        $this->assertStringNotContainsString('private provider details', $storedResult);
+        $storedFailures = json_encode($this->kirby->session()->data()->get(CheckoutFormFailureStore::KEY), JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString('https://checkout.stripe.com', $storedFailures);
+        $this->assertStringNotContainsString('cs_test_browser_secret_private', $storedFailures);
+        $this->assertStringNotContainsString('private provider details', $storedFailures);
         $retried = $this->sendForm($retryData);
         $this->assertSame(303, $retried->code());
         $this->assertSame('https://checkout.stripe.com/c/pay/cs_test_browser', $retried->headers()['Location']);
@@ -2126,7 +2126,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame($body, $retryData);
     }
 
-    public function testHostedFormResultsRemainIndependentAcrossTabs(): void
+    public function testHostedFormFailuresRemainIndependentAcrossTabs(): void
     {
         $this->restart(options: [
             'settings' => ['shippingZones' => [self::PORTUGAL_SHIPPING_ZONE]],
@@ -2158,7 +2158,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame('product.unavailable', $this->checkoutAt($productLocation)->error()?->code());
     }
 
-    public function testFormResultReferenceIsBoundToItsInitiatingPage(): void
+    public function testFormFailureReferenceIsBoundToItsInitiatingPage(): void
     {
         $this->restart(options: ['products' => ['resolver' => static function (): never {
             throw new ProductUnavailableException();
@@ -2186,7 +2186,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $dom = new Dom($response->body());
         $this->assertStringContainsString('Não foi possível verificar a sessão.', $dom->document()->textContent);
         $this->assertCount(1, $dom->query('//a[@href="https://kirby-stripe-checkout.test/pt" and normalize-space()="Voltar à loja"]'));
-        $this->assertNull($this->kirby->session()->data()->get(CheckoutFormResultStore::KEY));
+        $this->assertNull($this->kirby->session()->data()->get(CheckoutFormFailureStore::KEY));
         $this->assertCount(0, $this->requests);
     }
 

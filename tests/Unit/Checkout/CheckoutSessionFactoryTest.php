@@ -25,17 +25,17 @@ final class CheckoutSessionFactoryTest extends TestCase
         ?string $url,
         ?string $clientSecret,
     ): void {
-        $context = $this->context($uiMode);
-        $session = (new CheckoutSessionFactory())->create(
-            record: $this->record($context, $url, $clientSecret),
-            context: $context,
-            request: $this->request(),
+        $sessionRequestContext = $this->sessionRequestContext($uiMode);
+        $checkoutSession = (new CheckoutSessionFactory())->fromRecord(
+            checkoutSessionRecord: $this->checkoutSessionRecord($sessionRequestContext, $url, $clientSecret),
+            sessionRequestContext: $sessionRequestContext,
+            sessionRequest: $this->sessionRequest(),
             liveMode: false,
         );
 
-        $this->assertSame($url, $session->url());
-        $this->assertSame($clientSecret, $session->clientSecret());
-        $this->assertSame('cs_test_presentation', $session->association()->sessionId());
+        $this->assertSame($url, $checkoutSession->url());
+        $this->assertSame($clientSecret, $checkoutSession->clientSecret());
+        $this->assertSame('cs_test_presentation', $checkoutSession->association()->sessionId());
     }
 
     /** @return iterable<string, array{UiMode, ?string, ?string}> */
@@ -51,14 +51,14 @@ final class CheckoutSessionFactoryTest extends TestCase
         ?string $url,
         ?string $clientSecret,
     ): void {
-        $context = $this->context($uiMode);
+        $sessionRequestContext = $this->sessionRequestContext($uiMode);
         $this->expectException(CheckoutSessionException::class);
         $this->expectExceptionMessage('checkout.session_incompatible');
 
-        (new CheckoutSessionFactory())->create(
-            record: $this->record($context, $url, $clientSecret),
-            context: $context,
-            request: $this->request(),
+        (new CheckoutSessionFactory())->fromRecord(
+            checkoutSessionRecord: $this->checkoutSessionRecord($sessionRequestContext, $url, $clientSecret),
+            sessionRequestContext: $sessionRequestContext,
+            sessionRequest: $this->sessionRequest(),
             liveMode: false,
         );
     }
@@ -80,18 +80,18 @@ final class CheckoutSessionFactoryTest extends TestCase
 
     public function testHistoricalAssociationDoesNotRequirePresentationValues(): void
     {
-        $context = $this->context(UiMode::Embedded);
+        $sessionRequestContext = $this->sessionRequestContext(UiMode::Embedded);
         $association = (new CheckoutSessionFactory())->association(
-            record: $this->record($context, null, null),
-            order: $context->order(),
-            request: $this->request(),
+            checkoutSessionRecord: $this->checkoutSessionRecord($sessionRequestContext, null, null),
+            orderCreationContext: $sessionRequestContext->order(),
+            sessionRequest: $this->sessionRequest(),
             liveMode: false,
         );
 
         $this->assertSame('cs_test_presentation', $association->sessionId());
     }
 
-    private function context(UiMode $uiMode): SessionRequestContext
+    private function sessionRequestContext(UiMode $uiMode): SessionRequestContext
     {
         return new SessionRequestContext(
             order: new OrderCreationContext(
@@ -114,7 +114,7 @@ final class CheckoutSessionFactoryTest extends TestCase
         );
     }
 
-    private function request(): SessionRequest
+    private function sessionRequest(): SessionRequest
     {
         return new SessionRequest([
             'expires_at' => 2000003600,
@@ -125,7 +125,7 @@ final class CheckoutSessionFactoryTest extends TestCase
         ]);
     }
 
-    private function record(SessionRequestContext $context, ?string $url, ?string $clientSecret): CheckoutSessionRecord
+    private function checkoutSessionRecord(SessionRequestContext $sessionRequestContext, ?string $url, ?string $clientSecret): CheckoutSessionRecord
     {
         return new CheckoutSessionRecord(
             id: 'cs_test_presentation',
@@ -135,7 +135,7 @@ final class CheckoutSessionFactoryTest extends TestCase
             paymentStatus: 'unpaid',
             liveMode: false,
             mode: 'payment',
-            uiMode: $context->uiMode() === UiMode::Hosted ? 'hosted_page' : 'embedded_page',
+            uiMode: $sessionRequestContext->uiMode() === UiMode::Hosted ? 'hosted_page' : 'embedded_page',
             currency: 'eur',
             clientReferenceId: 'page://Abc123def456GHI7',
             integrationIdentifier: null,

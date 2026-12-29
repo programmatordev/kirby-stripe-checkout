@@ -337,7 +337,7 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         );
         $session = $this->session();
         $session['ui_mode'] = 'embedded_page';
-        $parameters = $this->request()->parameters();
+        $parameters = $this->sessionRequest()->parameters();
         $parameters['line_items'] = [
             [
                 'quantity' => 2,
@@ -350,10 +350,10 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
                 'price' => 'price_1',
             ],
         ];
-        $request = new SessionRequest($parameters);
+        $sessionRequest = new SessionRequest($parameters);
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
 
-        $observation = $this->read(order: $order, request: $request);
+        $observation = $this->read(order: $order, sessionRequest: $sessionRequest);
 
         $this->assertSame('price_0', $observation->lineItems()[0]->stripePriceId());
         $this->assertSame('prod_archived', $observation->lineItems()[0]->stripeProductId());
@@ -364,7 +364,7 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $this->responses([$session, $this->page([$wrongLine, $this->line(1)])]);
         $this->expectException(CheckoutSessionException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::SESSION_INCOMPATIBLE);
-        $this->read(order: $order, request: $request);
+        $this->read(order: $order, sessionRequest: $sessionRequest);
     }
 
     public function testUsesReturnedDiscountAndTaxAllocationsWithoutChangingTheFrozenPrice(): void
@@ -423,7 +423,7 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
             PluginMetadata::SHIPPING_OPTION_KEY => 'standard',
             PluginMetadata::SHIPPING_QUOTE_KEY => str_repeat('a', 64),
         ];
-        $parameters = $this->request()->parameters();
+        $parameters = $this->sessionRequest()->parameters();
         $parameters['shipping_options'] = [['shipping_rate_data' => [
             'metadata' => $metadata,
             'fixed_amount' => [
@@ -432,8 +432,8 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
             ],
         ]]];
         $parameters['shipping_address_collection'] = ['allowed_countries' => ['PT']];
-        $request = new SessionRequest($parameters);
-        $association = new CheckoutSessionAssociation('cs_current', ['shr_standard'], $request);
+        $sessionRequest = new SessionRequest($parameters);
+        $association = new CheckoutSessionAssociation('cs_current', ['shr_standard'], $sessionRequest);
         $session = $this->session();
         $session['amount_total'] = 7015;
         $session['payment_intent'] = array_replace($this->payment(), ['amount' => 7015]);
@@ -493,7 +493,7 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         ];
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
 
-        $observation = $this->read(association: $association, request: $request);
+        $observation = $this->read(association: $association, sessionRequest: $sessionRequest);
 
         $this->assertSame('shr_standard', $observation->snapshot()->stripeShippingRateId());
         $this->assertSame('6.15', $observation->snapshot()->shippingTotal());
@@ -514,12 +514,12 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
         $this->expectException(CheckoutSessionException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::SESSION_INCOMPATIBLE);
-        $this->read(association: $association, request: $request);
+        $this->read(association: $association, sessionRequest: $sessionRequest);
     }
 
     public function testRejectsACompletedShippingCheckoutWithoutTheSelectedRate(): void
     {
-        $parameters = $this->request()->parameters();
+        $parameters = $this->sessionRequest()->parameters();
         $parameters['shipping_options'] = [['shipping_rate_data' => ['fixed_amount' => [
             'amount' => 0,
             'currency' => 'eur',
@@ -529,7 +529,7 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
         $this->expectException(CheckoutSessionException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::SESSION_INCOMPATIBLE);
-        $this->read(request: new SessionRequest($parameters));
+        $this->read(sessionRequest: new SessionRequest($parameters));
     }
 
     public function testPreservesGenericPaymentActionsWithIndependentSdkReadProjections(): void
@@ -715,14 +715,17 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $this->read();
     }
 
-    private function read(?OrderCreationContext $order = null, ?CheckoutSessionAssociation $association = null, ?SessionRequest $request = null): CheckoutSessionObservation
-    {
+    private function read(
+        ?OrderCreationContext $order = null,
+        ?CheckoutSessionAssociation $association = null,
+        ?SessionRequest $sessionRequest = null,
+    ): CheckoutSessionObservation {
         $gateway = new StripeApiCheckoutSessionGateway((new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_retrieval', null, null)));
 
         return (new CheckoutSessionRetriever($gateway))->retrieve(
             sessionId: 'cs_current',
             order: $order ?? $this->order(),
-            request: $request ?? $this->request(),
+            sessionRequest: $sessionRequest ?? $this->sessionRequest(),
             credentialMode: CredentialMode::Test,
             association: $association,
         );
@@ -736,7 +739,7 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         return OrderFixture::context([OrderLineItemSnapshot::fromArray($line), OrderLineItemSnapshot::fromArray($line)]);
     }
 
-    private function request(): SessionRequest
+    private function sessionRequest(): SessionRequest
     {
         return new SessionRequest([
             'mode' => 'payment',

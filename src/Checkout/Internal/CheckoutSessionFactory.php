@@ -21,29 +21,29 @@ use Stripe\Checkout\Session;
 /** Correlates provider Sessions and verifies the data needed to open Checkout. */
 final class CheckoutSessionFactory
 {
-    public function create(
-        CheckoutSessionRecord $record,
-        SessionRequestContext $context,
-        SessionRequest $request,
+    public function fromRecord(
+        CheckoutSessionRecord $checkoutSessionRecord,
+        SessionRequestContext $sessionRequestContext,
+        SessionRequest $sessionRequest,
         ?bool $liveMode,
     ): CheckoutSession {
         return $this->forPresentation(
-            record: $record,
-            context: $context,
-            association: $this->association($record, $context->order(), $request, $liveMode),
+            checkoutSessionRecord: $checkoutSessionRecord,
+            sessionRequestContext: $sessionRequestContext,
+            association: $this->association($checkoutSessionRecord, $sessionRequestContext->order(), $sessionRequest, $liveMode),
         );
     }
 
     /** The caller has already correlated this Session with the Order and checked any saved association. */
     public function forPresentation(
-        CheckoutSessionRecord $record,
-        SessionRequestContext $context,
+        CheckoutSessionRecord $checkoutSessionRecord,
+        SessionRequestContext $sessionRequestContext,
         CheckoutSessionAssociation $association,
     ): CheckoutSession {
         if (
-            $record->expiresAt !== $context->expiresAt()->getTimestamp()
-            || $record->status !== Session::STATUS_OPEN
-            || in_array($record->paymentStatus, [
+            $checkoutSessionRecord->expiresAt !== $sessionRequestContext->expiresAt()->getTimestamp()
+            || $checkoutSessionRecord->status !== Session::STATUS_OPEN
+            || in_array($checkoutSessionRecord->paymentStatus, [
                 Session::PAYMENT_STATUS_UNPAID,
                 Session::PAYMENT_STATUS_NO_PAYMENT_REQUIRED,
             ], true) === false
@@ -51,30 +51,30 @@ final class CheckoutSessionFactory
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        $this->validatePresentation($record, $context->uiMode());
+        $this->validatePresentation($checkoutSessionRecord, $sessionRequestContext->uiMode());
 
         return new CheckoutSession(
             association: $association,
-            url: $record->url,
-            clientSecret: $record->clientSecret,
+            url: $checkoutSessionRecord->url,
+            clientSecret: $checkoutSessionRecord->clientSecret,
         );
     }
 
-    private function validatePresentation(CheckoutSessionRecord $record, UiMode $uiMode): void
+    private function validatePresentation(CheckoutSessionRecord $checkoutSessionRecord, UiMode $uiMode): void
     {
-        if (($uiMode === UiMode::Hosted) !== ($record->url !== null)) {
+        if (($uiMode === UiMode::Hosted) !== ($checkoutSessionRecord->url !== null)) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if (($uiMode === UiMode::Embedded) !== ($record->clientSecret !== null)) {
+        if (($uiMode === UiMode::Embedded) !== ($checkoutSessionRecord->clientSecret !== null)) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if ($record->url !== null && CheckoutUrlValidator::isHostedCheckoutUrl($record->url) === false) {
+        if ($checkoutSessionRecord->url !== null && CheckoutUrlValidator::isHostedCheckoutUrl($checkoutSessionRecord->url) === false) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        $clientSecret = $record->clientSecret;
+        $clientSecret = $checkoutSessionRecord->clientSecret;
 
         // Keep the provider secret opaque and reject malformed input rather than silently trimming it.
         if (
@@ -98,28 +98,32 @@ final class CheckoutSessionFactory
      *                           the returned Session must still declare its actual mode.
      */
     public function association(
-        CheckoutSessionRecord $record,
-        OrderCreationContext $order,
-        SessionRequest $request,
+        CheckoutSessionRecord $checkoutSessionRecord,
+        OrderCreationContext $orderCreationContext,
+        SessionRequest $sessionRequest,
         ?bool $liveMode,
     ): CheckoutSessionAssociation {
-        $this->validateSessionState(record: $record, request: $request);
+        $this->validateSessionState(checkoutSessionRecord: $checkoutSessionRecord, sessionRequest: $sessionRequest);
 
-        if ($record->liveMode === null || $liveMode !== null && $record->liveMode !== $liveMode) {
+        if ($checkoutSessionRecord->liveMode === null || $liveMode !== null && $checkoutSessionRecord->liveMode !== $liveMode) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        $this->validatePurchaseCorrelation(record: $record, order: $order, request: $request);
+        $this->validatePurchaseCorrelation(
+            checkoutSessionRecord: $checkoutSessionRecord,
+            orderCreationContext: $orderCreationContext,
+            sessionRequest: $sessionRequest,
+        );
 
-        if ($record->requestId !== null && trim($record->requestId) === '') {
+        if ($checkoutSessionRecord->requestId !== null && trim($checkoutSessionRecord->requestId) === '') {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
         try {
             $association = new CheckoutSessionAssociation(
-                sessionId: $record->id ?? '',
-                shippingRateIds: $this->shippingRateIds($record, $request),
-                request: $request,
+                sessionId: $checkoutSessionRecord->id ?? '',
+                shippingRateIds: $this->shippingRateIds($checkoutSessionRecord, $sessionRequest),
+                request: $sessionRequest,
             );
         } catch (OrderDataException) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
@@ -128,36 +132,40 @@ final class CheckoutSessionFactory
         return $association;
     }
 
-    private function validateSessionState(CheckoutSessionRecord $record, SessionRequest $request): void
+    private function validateSessionState(CheckoutSessionRecord $checkoutSessionRecord, SessionRequest $sessionRequest): void
     {
-        if ($record->createdAt === null || $record->createdAt < 0) {
+        if ($checkoutSessionRecord->createdAt === null || $checkoutSessionRecord->createdAt < 0) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if ($record->expiresAt === null || $record->expiresAt <= $record->createdAt) {
+        if ($checkoutSessionRecord->expiresAt === null || $checkoutSessionRecord->expiresAt <= $checkoutSessionRecord->createdAt) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if ($record->expiresAt !== ($request->parameters()['expires_at'] ?? null)) {
+        if ($checkoutSessionRecord->expiresAt !== ($sessionRequest->parameters()['expires_at'] ?? null)) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
         // Closed Sessions still identify the purchase. Only presentation requires an open Session.
-        if (CheckoutStatus::fromStripe($record->status) === null) {
+        if (CheckoutStatus::fromStripe($checkoutSessionRecord->status) === null) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if (in_array($record->paymentStatus, [Session::PAYMENT_STATUS_PAID, Session::PAYMENT_STATUS_UNPAID, Session::PAYMENT_STATUS_NO_PAYMENT_REQUIRED], true) === false) {
+        if (in_array($checkoutSessionRecord->paymentStatus, [
+            Session::PAYMENT_STATUS_PAID,
+            Session::PAYMENT_STATUS_UNPAID,
+            Session::PAYMENT_STATUS_NO_PAYMENT_REQUIRED,
+        ], true) === false) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
     }
 
     private function validatePurchaseCorrelation(
-        CheckoutSessionRecord $record,
-        OrderCreationContext $order,
-        SessionRequest $request,
+        CheckoutSessionRecord $checkoutSessionRecord,
+        OrderCreationContext $orderCreationContext,
+        SessionRequest $sessionRequest,
     ): void {
-        $parameters = $request->parameters();
+        $parameters = $sessionRequest->parameters();
         // Correlate only plugin-owned metadata; merchant keys and additional provider metadata need not match the saved request.
         $expectedMetadata = array_filter(
             is_array($parameters['metadata'] ?? null) ? $parameters['metadata'] : [],
@@ -165,39 +173,39 @@ final class CheckoutSessionFactory
                 && str_starts_with($key, PluginMetadata::KEY_PREFIX),
             ARRAY_FILTER_USE_BOTH,
         );
-        $uiMode = match ($order->uiMode()) {
+        $uiMode = match ($orderCreationContext->uiMode()) {
             UiMode::Hosted => Session::UI_MODE_HOSTED_PAGE,
             UiMode::Embedded => Session::UI_MODE_EMBEDDED_PAGE,
         };
 
-        if ($record->mode !== Session::MODE_PAYMENT) {
+        if ($checkoutSessionRecord->mode !== Session::MODE_PAYMENT) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if ($record->uiMode !== $uiMode) {
+        if ($checkoutSessionRecord->uiMode !== $uiMode) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if (strtoupper((string) $record->currency) !== $order->currency()) {
+        if (strtoupper((string) $checkoutSessionRecord->currency) !== $orderCreationContext->currency()) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if ($record->clientReferenceId !== $order->pageUuid()) {
+        if ($checkoutSessionRecord->clientReferenceId !== $orderCreationContext->pageUuid()) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if ($record->integrationIdentifier !== ($parameters['integration_identifier'] ?? null)) {
+        if ($checkoutSessionRecord->integrationIdentifier !== ($parameters['integration_identifier'] ?? null)) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
         if (
-            ($record->metadata[PluginMetadata::OWNER_KEY] ?? null) !== PluginMetadata::NAME
-            || ($record->metadata[PluginMetadata::ORDER_KEY] ?? null) !== $order->pageUuid()
+            ($checkoutSessionRecord->metadata[PluginMetadata::OWNER_KEY] ?? null) !== PluginMetadata::NAME
+            || ($checkoutSessionRecord->metadata[PluginMetadata::ORDER_KEY] ?? null) !== $orderCreationContext->pageUuid()
         ) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
 
-        if ($this->hasExpectedMetadata($record->metadata, $expectedMetadata) === false) {
+        if ($this->hasExpectedMetadata($checkoutSessionRecord->metadata, $expectedMetadata) === false) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
         }
     }
@@ -206,11 +214,11 @@ final class CheckoutSessionFactory
      * @return list<mixed>
      */
     private function shippingRateIds(
-        CheckoutSessionRecord $record,
-        SessionRequest $request,
+        CheckoutSessionRecord $checkoutSessionRecord,
+        SessionRequest $sessionRequest,
     ): array {
-        $expectedOptions = $request->parameters()['shipping_options'] ?? null;
-        $shippingOptions = $record->shippingOptions;
+        $expectedOptions = $sessionRequest->parameters()['shipping_options'] ?? null;
+        $shippingOptions = $checkoutSessionRecord->shippingOptions;
 
         if ($expectedOptions === null) {
             if ($shippingOptions !== null && $shippingOptions !== []) {
