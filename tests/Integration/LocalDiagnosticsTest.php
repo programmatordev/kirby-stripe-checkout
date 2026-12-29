@@ -406,6 +406,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     {
         yield 'required for Embedded' => ['embedded', 'rk_test_private', DiagnosticStatus::Fail, ['checkout']];
         yield 'pasted together with a publishable key' => ['embedded', "pk_test_browser\nrk_test_private", DiagnosticStatus::Fail, ['checkout']];
+        yield 'joined credentials' => ['embedded', 'pk_test_browser,rk_test_private', DiagnosticStatus::Fail, ['checkout']];
         yield 'unused for Hosted' => ['hosted', 'rk_test_private', DiagnosticStatus::Warning, []];
     }
 

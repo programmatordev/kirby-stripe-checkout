@@ -921,6 +921,18 @@ final class ConfigurationResolverTest extends TestCase
             'configuration.value_invalid',
             'stripe.secretKey',
         ];
+        yield 'publishable key used for webhook signatures' => [
+            $configurationResolver->stripeWebhookSecret(...),
+            [self::PREFIX => ['stripe' => ['webhookSecret' => 'pk_live_public']]],
+            'configuration.value_invalid',
+            'stripe.webhookSecret',
+        ];
+        yield 'publishable key used for server requests' => [
+            $configurationResolver->stripeSecretKey(...),
+            [self::PREFIX => ['stripe' => ['secretKey' => 'pk_test_public']]],
+            'configuration.value_invalid',
+            'stripe.secretKey',
+        ];
         yield 'credential with surrounding whitespace is invalid' => [
             $configurationResolver->stripe(...),
             [self::PREFIX => ['stripe' => ['publishableKey' => ' pk_test_private ']]],

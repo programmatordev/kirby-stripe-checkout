@@ -293,6 +293,11 @@ final class ConfigurationResolver
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
         }
 
+        // A public key cannot authenticate server requests or verify webhook signatures.
+        if ($value !== null && $key !== 'publishableKey' && str_starts_with($value, 'pk_')) {
+            throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
+        }
+
         return $value;
     }
 

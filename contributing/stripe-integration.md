@@ -6,7 +6,9 @@ Use this guide when changing how the plugin works with Stripe. It distinguishes 
 
 The [Stripe PHP SDK rejects whitespace in a server key](https://github.com/stripe/stripe-php/blob/v23.1.0/lib/BaseStripeClient.php#L506-L510) when constructing the client. The plugin checks this when resolving the key so Diagnostics and Panel actions can report the same error before a client is needed. Housekeeping can then continue local cleanup if a Session lookup fails.
 
-[Stripe reserves secret and restricted keys for server-side use](https://docs.stripe.com/keys). Embedded Checkout passes a key to Stripe.js, so the plugin accepts only a recognized test or live publishable key and rejects a known mode mismatch before issuing an attempt. It rejects whitespace within the value to prevent a second credential pasted alongside the key from reaching the browser. Diagnostics reports the problem without displaying the key. Hosted Checkout never sends a key to the browser.
+[Stripe reserves secret and restricted keys for server-side use](https://docs.stripe.com/keys). Embedded Checkout passes a key to Stripe.js, so the plugin rejects an empty or unrecognized publishable key, a known mode mismatch, whitespace and embedded private credentials. Diagnostics reports the problem without displaying the key. Hosted Checkout never sends a key to the browser.
+
+The plugin rejects public keys in the server key and [webhook signing secret](https://docs.stripe.com/events/manage-webhook-endpoints#check-the-endpoint-secret) settings. A public value cannot safely authenticate a webhook.
 
 ## Starting and resuming Checkout
 

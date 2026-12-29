@@ -151,6 +151,9 @@ final class CheckoutBootstrapTest extends KirbyTestCase
             'unrecognized key' => 'unknown_key',
             'keys pasted on separate lines' => "pk_test_browser\nsk_test_server",
             'keys separated by a space' => 'pk_test_browser rk_test_restricted',
+            'empty publishable key suffix' => 'pk_test_',
+            'server key pasted without whitespace' => 'pk_test_browsersk_test_server',
+            'signing secret pasted without whitespace' => 'pk_test_browser:whsec_hook',
         ];
 
         foreach ($invalidKeys as $role => $publishableKey) {

@@ -80,7 +80,8 @@ final class StripeConfiguration
         // A valid prefix alone would expose a second credential pasted alongside the publishable key.
         // Only the publishable key may reach Stripe.js. See https://docs.stripe.com/keys
         return $this->publishableKeyMode() === CredentialMode::Unknown
-            || preg_match('/\s/u', $this->publishableKey) !== 0;
+            || in_array($this->publishableKey, ['pk_test_', 'pk_live_'], true)
+            || preg_match('/\s|[sr]k_(?:test|live)_|whsec_/u', $this->publishableKey) !== 0;
     }
 
     public function hasWebhookSecret(): bool
