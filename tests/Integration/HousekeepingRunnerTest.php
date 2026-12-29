@@ -38,18 +38,18 @@ final class HousekeepingRunnerTest extends KirbyTestCase
 {
     public function testProcessesOneSelectedBatchAndContinuesWithTheNextOrder(): void
     {
-        $store = new OrderPageStore($this->kirby);
+        $orderPageStore = new OrderPageStore($this->kirby);
         $createdAt = new DateTimeImmutable('2026-09-01T00:00:00Z');
-        $first = $this->createOrder($store, 'order-alpha', $createdAt);
-        $second = $this->createOrder($store, 'order-bravo', $createdAt);
+        $first = $this->createOrder($orderPageStore, 'order-alpha', $createdAt);
+        $second = $this->createOrder($orderPageStore, 'order-bravo', $createdAt);
         $attemptedAt = new DateTimeImmutable();
-        $this->expireDeliveryPayload($store, $first, $attemptedAt);
-        $this->expireDeliveryPayload($store, $second, $attemptedAt);
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->never())->method('retrieveForReconciliation');
+        $this->expireDeliveryPayload($orderPageStore, $first, $attemptedAt);
+        $this->expireDeliveryPayload($orderPageStore, $second, $attemptedAt);
+        $checkoutSessionGateway = $this->createMock(CheckoutSessionGatewayInterface::class);
+        $checkoutSessionGateway->expects($this->never())->method('retrieveForReconciliation');
         $runner = $this->runner(
-            store: $store,
-            gateway: $gateway,
+            orderPageStore: $orderPageStore,
+            checkoutSessionGateway: $checkoutSessionGateway,
             batchSize: 1,
             settings: ['cleanupIncompleteOrders' => false],
         );
@@ -58,21 +58,21 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->assertSame(1, $firstOutcome['selectedOrders']);
         $this->assertSame(1, $firstOutcome['prunedDeliveries']);
         $this->assertSame('page://order-alpha', (new HousekeepingStateStore($this->kirby))->read()->continueAfterPageUuid());
-        $this->assertNotNull($this->delivery($store, $store->requirePage($first->id()))['payloadPrunedAt']);
-        $this->assertNull($this->delivery($store, $store->requirePage($second->id()))['payloadPrunedAt']);
+        $this->assertNotNull($this->delivery($orderPageStore, $orderPageStore->requirePage($first->id()))['payloadPrunedAt']);
+        $this->assertNull($this->delivery($orderPageStore, $orderPageStore->requirePage($second->id()))['payloadPrunedAt']);
 
         $secondOutcome = $runner->run()->toArray();
         $this->assertSame(1, $secondOutcome['selectedOrders']);
         $this->assertSame(1, $secondOutcome['prunedDeliveries']);
         $this->assertNull((new HousekeepingStateStore($this->kirby))->read()->continueAfterPageUuid());
-        $this->assertNotNull($this->delivery($store, $store->requirePage($second->id()))['payloadPrunedAt']);
+        $this->assertNotNull($this->delivery($orderPageStore, $orderPageStore->requirePage($second->id()))['payloadPrunedAt']);
     }
 
     public function testBootAfterSettingsLossPreservesOrdersAndStillPrunesByStoredDeadline(): void
     {
-        $store = new OrderPageStore($this->kirby);
-        $order = $this->createOrder($store, 'order-alpha', new DateTimeImmutable('-8 days'));
-        $this->expireDeliveryPayload($store, $order, new DateTimeImmutable());
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $this->createOrder($orderPageStore, 'order-alpha', new DateTimeImmutable('-8 days'));
+        $this->expireDeliveryPayload($orderPageStore, $orderPage, new DateTimeImmutable());
         $settingsPage = (new StripeCheckoutPageStore($this->kirby))->initialize()->update([
             'cleanupIncompleteOrders' => false,
         ]);
@@ -88,15 +88,15 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->assertSame(1, $outcome['prunedDeliveries']);
         $this->assertNull((new StripeCheckoutPageStore($kirby))->page());
 
-        $store = new OrderPageStore($kirby);
-        $this->assertNotNull($this->delivery($store, $store->requirePage($order->id()))['payloadPrunedAt']);
+        $orderPageStore = new OrderPageStore($kirby);
+        $this->assertNotNull($this->delivery($orderPageStore, $orderPageStore->requirePage($orderPage->id()))['payloadPrunedAt']);
     }
 
     public function testInvalidSettingsStillAllowPruningByTheOriginalDeadline(): void
     {
-        $store = new OrderPageStore($this->kirby);
-        $order = $this->createOrder($store, 'order-alpha', new DateTimeImmutable('-8 days'));
-        $this->expireDeliveryPayload($store, $order, new DateTimeImmutable());
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $this->createOrder($orderPageStore, 'order-alpha', new DateTimeImmutable('-8 days'));
+        $this->expireDeliveryPayload($orderPageStore, $orderPage, new DateTimeImmutable());
         $kirby = $this->kirby->clone(['options' => [
             'programmatordev.stripe-checkout.settings.currency' => 'INVALID',
             'programmatordev.stripe-checkout.housekeeping.lifecycleDeliveryPayloadRetentionDays' => 0,
@@ -108,7 +108,7 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->assertSame(0, $outcome['failedOrders']);
         $this->assertSame(0, $outcome['deletedOrders']);
         $this->assertSame(1, $outcome['prunedDeliveries']);
-        $this->assertNotNull($this->delivery($store, $store->requirePage($order->id()))['payloadPrunedAt']);
+        $this->assertNotNull($this->delivery($orderPageStore, $orderPageStore->requirePage($orderPage->id()))['payloadPrunedAt']);
     }
 
     /** @return iterable<string, array{?string, int}> */
@@ -125,19 +125,19 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->kirby = $this->kirby->clone(['options' => [
             'programmatordev.stripe-checkout.stripe.secretKey' => $secretKey,
         ]]);
-        $store = new OrderPageStore($this->kirby);
+        $orderPageStore = new OrderPageStore($this->kirby);
         $createdAt = new DateTimeImmutable('-8 days');
-        $order = $this->createOrder($store, 'order-alpha', $createdAt);
-        $this->expireDeliveryPayload($store, $order, new DateTimeImmutable());
-        $this->createOrder($store, 'order-bravo', $createdAt);
-        $store->update('page://order-alpha', static fn(array $data): array => [
+        $orderPage = $this->createOrder($orderPageStore, 'order-alpha', $createdAt);
+        $this->expireDeliveryPayload($orderPageStore, $orderPage, new DateTimeImmutable());
+        $this->createOrder($orderPageStore, 'order-bravo', $createdAt);
+        $orderPageStore->update('page://order-alpha', static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'checkoutOpenedAt' => $data['createdAt'],
             'stripeCheckoutSessionId' => 'cs_webhook',
             'stripeShippingRateIds' => [],
         ]);
-        $store->update('page://order-bravo', static fn(array $data): array => [
+        $orderPageStore->update('page://order-bravo', static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'expired',
             'checkoutExpiredAt' => $data['createdAt'],
@@ -148,11 +148,11 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $webhookCheckoutClient->httpStatus = 503;
         ApiRequestor::setHttpClient($webhookCheckoutClient);
 
-        $outcome = (new RuntimeFactory($this->kirby))->housekeepingRunner()->run();
+        $housekeepingRunOutcome = (new RuntimeFactory($this->kirby))->housekeepingRunner()->run();
 
         $this->assertCount($expectedReads, $webhookCheckoutClient->requests);
-        $this->assertSame(HousekeepingRunStatus::PartialFailure, $outcome->status());
-        $outcomeData = $outcome->toArray();
+        $this->assertSame(HousekeepingRunStatus::PartialFailure, $housekeepingRunOutcome->status());
+        $outcomeData = $housekeepingRunOutcome->toArray();
         $this->assertSame('partial_failure', $outcomeData['status']);
         $this->assertSame(2, $outcomeData['selectedOrders']);
         $this->assertSame(2, $outcomeData['processedOrders']);
@@ -161,30 +161,30 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->assertSame(0, $outcomeData['recoveredOrders']);
         $this->assertSame(1, $outcomeData['failedOrders']);
         $this->assertSame(HousekeepingErrorCode::PARTIAL_FAILURE, $outcomeData['errorCode']);
-        $this->assertSame('open', $store->orderData('page://order-alpha')['checkoutStatus'] ?? null);
-        $this->assertNotNull($this->delivery($store, $store->requirePage($order->id()))['payloadPrunedAt']);
-        $this->assertNull($store->order('page://order-bravo'));
+        $this->assertSame('open', $orderPageStore->orderData('page://order-alpha')['checkoutStatus'] ?? null);
+        $this->assertNotNull($this->delivery($orderPageStore, $orderPageStore->requirePage($orderPage->id()))['payloadPrunedAt']);
+        $this->assertNull($orderPageStore->order('page://order-bravo'));
         $this->assertStringNotContainsString('PRIVATE_PROVIDER_CANARY', OrderData::json((new HousekeepingStateStore($this->kirby))->read()->toArray()));
     }
 
     public function testDeletesAnAbandonedCreationWithoutContactingStripe(): void
     {
-        $store = new OrderPageStore($this->kirby);
-        $this->createOrder($store, 'order-alpha', new DateTimeImmutable('-8 days'));
-        $gateway = $this->createMock(CheckoutSessionGatewayInterface::class);
-        $gateway->expects($this->never())->method($this->anything());
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $this->createOrder($orderPageStore, 'order-alpha', new DateTimeImmutable('-8 days'));
+        $checkoutSessionGateway = $this->createMock(CheckoutSessionGatewayInterface::class);
+        $checkoutSessionGateway->expects($this->never())->method($this->anything());
 
-        $outcome = $this->runner($store, $gateway)->run()->toArray();
+        $outcome = $this->runner($orderPageStore, $checkoutSessionGateway)->run()->toArray();
 
         $this->assertSame(1, $outcome['deletedOrders']);
         $this->assertSame(0, $outcome['recoveredOrders']);
-        $this->assertNull($store->order('page://order-alpha'));
+        $this->assertNull($orderPageStore->order('page://order-alpha'));
     }
 
     /** @param array<string, mixed> $settings */
     private function runner(
-        OrderPageStore $store,
-        CheckoutSessionGatewayInterface&MockObject $gateway,
+        OrderPageStore $orderPageStore,
+        CheckoutSessionGatewayInterface&MockObject $checkoutSessionGateway,
         int $batchSize = 25,
         array $settings = [],
     ): HousekeepingRunner {
@@ -193,27 +193,27 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         ]);
         $retentionPolicy = new RetentionPolicy($resolvedSettings);
         $checkoutSessionReconciler = new CheckoutSessionReconciler(
-            orderPageStore: $store,
-            checkoutSessionRetriever: new CheckoutSessionRetriever($gateway),
+            orderPageStore: $orderPageStore,
+            checkoutSessionRetriever: new CheckoutSessionRetriever($checkoutSessionGateway),
             credentialMode: CredentialMode::Test,
         );
 
         return new HousekeepingRunner(
             kirby: $this->kirby,
-            orders: $store,
-            orderReferenceSelector: new OrderReferenceSelector($store),
-            stateStore: new HousekeepingStateStore($this->kirby),
+            orderPageStore: $orderPageStore,
+            orderReferenceSelector: new OrderReferenceSelector($orderPageStore),
+            housekeepingStateStore: new HousekeepingStateStore($this->kirby),
             retentionPolicy: $retentionPolicy,
             checkoutSessionReconcilerFactory: static fn(): CheckoutSessionReconciler => $checkoutSessionReconciler,
             batchSize: $batchSize,
         );
     }
 
-    private function createOrder(OrderPageStore $store, string $uuid, DateTimeImmutable $createdAt): OrderPage
+    private function createOrder(OrderPageStore $orderPageStore, string $orderUuid, DateTimeImmutable $createdAt): OrderPage
     {
         $orderCreationContext = new OrderCreationContext(
-            uuid: $uuid,
-            orderNumber: strtoupper($uuid),
+            uuid: $orderUuid,
+            orderNumber: strtoupper($orderUuid),
             checkoutSource: CheckoutSource::Direct,
             cartRevision: null,
             userUuid: null,
@@ -223,26 +223,26 @@ final class HousekeepingRunnerTest extends KirbyTestCase
             lineItems: [OrderFixture::lineItem()],
         );
 
-        return $store->create(
+        return $orderPageStore->create(
             orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create(
                 orderCreationContext: $orderCreationContext,
                 createdAt: $createdAt,
-                guestReference: 'guest-' . $uuid,
+                guestReference: 'guest-' . $orderUuid,
             ),
             createdAt: $createdAt,
         );
     }
 
     /** @return array<string, mixed> */
-    private function delivery(OrderPageStore $store, OrderPage $orderPage): array
+    private function delivery(OrderPageStore $orderPageStore, OrderPage $orderPage): array
     {
-        return OrderData::map(OrderData::list($store->data($orderPage)['lifecycleDeliveries'])[0] ?? null);
+        return OrderData::map(OrderData::list($orderPageStore->data($orderPage)['lifecycleDeliveries'])[0] ?? null);
     }
 
-    private function expireDeliveryPayload(OrderPageStore $store, OrderPage $orderPage, DateTimeImmutable $now): void
+    private function expireDeliveryPayload(OrderPageStore $orderPageStore, OrderPage $orderPage, DateTimeImmutable $now): void
     {
-        $data = $store->data($orderPage);
+        $data = $orderPageStore->data($orderPage);
         $deliveries = OrderData::list($data['lifecycleDeliveries']);
         $delivery = OrderData::map($deliveries[0] ?? null);
         // Seed an already-expired persisted delivery without making the test wait for its retention period.
@@ -253,6 +253,6 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $orderPage->version('latest')->update([
             'lifecycleDeliveries' => Yaml::encode($deliveries),
         ], 'default');
-        $store->data($store->requirePage($orderPage->id()));
+        $orderPageStore->data($orderPageStore->requirePage($orderPage->id()));
     }
 }

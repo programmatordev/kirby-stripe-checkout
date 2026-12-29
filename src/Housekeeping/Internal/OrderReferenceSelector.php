@@ -13,7 +13,7 @@ final readonly class OrderReferenceSelector
 {
     private const INVALID_SELECTION_MESSAGE = 'Invalid Order reference selection.';
 
-    public function __construct(private OrderPageStore $orders) {}
+    public function __construct(private OrderPageStore $orderPageStore) {}
 
     public function select(?string $afterPageUuid, int $limit): OrderReferenceBatch
     {
@@ -25,34 +25,34 @@ final readonly class OrderReferenceSelector
             throw new InvalidArgumentException(self::INVALID_SELECTION_MESSAGE);
         }
 
-        $pageUuids = [];
+        $orderPageUuids = [];
 
-        foreach ($this->orders->container()?->childrenAndDrafts() ?? [] as $page) {
-            $pageUuids[] = OrderData::pageUuid($page->slug());
+        foreach ($this->orderPageStore->container()?->childrenAndDrafts() ?? [] as $page) {
+            $orderPageUuids[] = OrderData::pageUuid($page->slug());
         }
 
-        sort($pageUuids, SORT_STRING);
-        $selectedPageUuids = [];
+        sort($orderPageUuids, SORT_STRING);
+        $selectedOrderPageUuids = [];
         $hasMore = false;
-        $lastPageUuid = null;
+        $lastOrderPageUuid = null;
 
-        foreach ($pageUuids as $pageUuid) {
-            if ($afterPageUuid !== null && strcmp($pageUuid, $afterPageUuid) <= 0) {
+        foreach ($orderPageUuids as $orderPageUuid) {
+            if ($afterPageUuid !== null && strcmp($orderPageUuid, $afterPageUuid) <= 0) {
                 continue;
             }
 
-            if (count($selectedPageUuids) === $limit) {
+            if (count($selectedOrderPageUuids) === $limit) {
                 $hasMore = true;
                 break;
             }
 
-            $selectedPageUuids[] = $pageUuid;
-            $lastPageUuid = $pageUuid;
+            $selectedOrderPageUuids[] = $orderPageUuid;
+            $lastOrderPageUuid = $orderPageUuid;
         }
 
         return new OrderReferenceBatch(
-            pageUuids: $selectedPageUuids,
-            continueAfterPageUuid: $hasMore ? $lastPageUuid : null,
+            pageUuids: $selectedOrderPageUuids,
+            continueAfterPageUuid: $hasMore ? $lastOrderPageUuid : null,
         );
     }
 }

@@ -166,12 +166,12 @@ final class OperationalRequestsTest extends KirbyTestCase
                 },
             ],
         );
-        $order = $this->createOrder(new DateTimeImmutable());
-        $deliveryId = $this->dispatchFailedSessionCreated($order);
-        $order = (new OrderPageStore($this->kirby))->requirePage($order->id());
+        $orderPage = $this->createOrder(new DateTimeImmutable());
+        $deliveryId = $this->dispatchFailedSessionCreated($orderPage);
+        $orderPage = (new OrderPageStore($this->kirby))->requirePage($orderPage->id());
         $retryProps = null;
 
-        foreach ($order->panel()->buttons() as $button) {
+        foreach ($orderPage->panel()->buttons() as $button) {
             if (is_array($button) === false) {
                 continue;
             }
@@ -245,8 +245,8 @@ final class OperationalRequestsTest extends KirbyTestCase
                 },
             ],
         );
-        $order = $this->createOrder(new DateTimeImmutable());
-        $deliveryId = $this->dispatchFailedSessionCreated($order);
+        $orderPage = $this->createOrder(new DateTimeImmutable());
+        $deliveryId = $this->dispatchFailedSessionCreated($orderPage);
 
         $result = StripeCheckoutArea::submitLifecycleDeliveryRetryDialog($this->kirby, self::ORDER_ID, $deliveryId);
 
@@ -268,8 +268,8 @@ final class OperationalRequestsTest extends KirbyTestCase
                 },
             ],
         );
-        $order = $this->createOrder(new DateTimeImmutable());
-        $deliveryId = $this->dispatchFailedSessionCreated($order);
+        $orderPage = $this->createOrder(new DateTimeImmutable());
+        $deliveryId = $this->dispatchFailedSessionCreated($orderPage);
 
         try {
             StripeCheckoutArea::submitLifecycleDeliveryRetryDialog($this->kirby, self::ORDER_ID, $deliveryId);
@@ -294,16 +294,16 @@ final class OperationalRequestsTest extends KirbyTestCase
             'orders.read' => true,
             'orders.delete' => true,
         ], 'GET');
-        $store = new OrderPageStore($this->kirby);
-        $order = $this->createOrder(new DateTimeImmutable('-2 days'));
-        $order = $store->update($order->uuid()->toString(), static fn(array $data): array => [
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $this->createOrder(new DateTimeImmutable('-2 days'));
+        $orderPage = $orderPageStore->update($orderPage->uuid()->toString(), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'creation_failed',
             'creationFailedAt' => $data['createdAt'],
         ]);
         $deleteProps = null;
 
-        foreach ($order->panel()->buttons() as $button) {
+        foreach ($orderPage->panel()->buttons() as $button) {
             if (is_array($button) === false) {
                 continue;
             }
@@ -356,9 +356,9 @@ final class OperationalRequestsTest extends KirbyTestCase
             'orders.read' => true,
             'orders.delete' => true,
         ]);
-        $store = new OrderPageStore($this->kirby);
-        $order = $this->createOrder(new DateTimeImmutable('-2 days'));
-        $order = $store->update($order->uuid()->toString(), static fn(array $data): array => [
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $this->createOrder(new DateTimeImmutable('-2 days'));
+        $orderPage = $orderPageStore->update($orderPage->uuid()->toString(), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'creation_failed',
             'creationFailedAt' => $data['createdAt'],
@@ -371,7 +371,7 @@ final class OperationalRequestsTest extends KirbyTestCase
             'message' => 'The order was deleted.',
             'redirect' => Panel::url('stripe-checkout') . '?tab=orders',
         ], $result);
-        $this->assertNull($store->order($order->uuid()->toString()));
+        $this->assertNull($orderPageStore->order($orderPage->uuid()->toString()));
     }
 
     public function testOrderDeletionDialogDistinguishesRetryableAndTerminalFailures(): void
@@ -387,9 +387,9 @@ final class OperationalRequestsTest extends KirbyTestCase
                 },
             ],
         );
-        $store = new OrderPageStore($this->kirby);
-        $order = $this->createOrder(new DateTimeImmutable('-2 days'));
-        $store->update($order->uuid()->toString(), static fn(array $data): array => [
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $this->createOrder(new DateTimeImmutable('-2 days'));
+        $orderPageStore->update($orderPage->uuid()->toString(), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'creation_failed',
             'creationFailedAt' => $data['createdAt'],
@@ -547,8 +547,8 @@ final class OperationalRequestsTest extends KirbyTestCase
             'orders.reconcile' => true,
         ]);
         $createdAt = new DateTimeImmutable('2026-10-01T12:00:00Z');
-        $order = $this->createOpenOrder($createdAt);
-        ApiRequestor::setHttpClient(new WebhookCheckoutClient($order->uuid()->toString(), $createdAt->getTimestamp()));
+        $orderPage = $this->createOpenOrder($createdAt);
+        ApiRequestor::setHttpClient(new WebhookCheckoutClient($orderPage->uuid()->toString(), $createdAt->getTimestamp()));
 
         $response = Panel::router(self::SYNC_PATH);
 
@@ -569,8 +569,8 @@ final class OperationalRequestsTest extends KirbyTestCase
             'orders.reconcile' => true,
         ]);
         $createdAt = new DateTimeImmutable('2026-10-01T12:00:00Z');
-        $order = $this->createOpenOrder($createdAt);
-        ApiRequestor::setHttpClient(new WebhookCheckoutClient($order->uuid()->toString(), $createdAt->getTimestamp()));
+        $orderPage = $this->createOpenOrder($createdAt);
+        ApiRequestor::setHttpClient(new WebhookCheckoutClient($orderPage->uuid()->toString(), $createdAt->getTimestamp()));
 
         $response = Panel::router('dialogs/' . self::SYNC_PATH);
 
@@ -604,10 +604,10 @@ final class OperationalRequestsTest extends KirbyTestCase
             'orders.reconcile' => true,
         ]);
         $createdAt = new DateTimeImmutable('2026-10-01T12:00:00Z');
-        $order = $this->createOpenOrder($createdAt);
-        $client = new WebhookCheckoutClient($order->uuid()->toString(), $createdAt->getTimestamp());
-        $client->httpStatus = 500;
-        ApiRequestor::setHttpClient($client);
+        $orderPage = $this->createOpenOrder($createdAt);
+        $webhookCheckoutClient = new WebhookCheckoutClient($orderPage->uuid()->toString(), $createdAt->getTimestamp());
+        $webhookCheckoutClient->httpStatus = 500;
+        ApiRequestor::setHttpClient($webhookCheckoutClient);
 
         $response = Panel::router(self::SYNC_PATH);
 
@@ -677,8 +677,8 @@ final class OperationalRequestsTest extends KirbyTestCase
                 },
             ],
         );
-        $order = $this->createOrder(new DateTimeImmutable());
-        $deliveryId = $this->dispatchFailedSessionCreated($order);
+        $orderPage = $this->createOrder(new DateTimeImmutable());
+        $deliveryId = $this->dispatchFailedSessionCreated($orderPage);
         $path = 'stripe-checkout/orders/' . self::ORDER_ID . '/deliveries/' . $deliveryId . '/retry';
 
         $response = Panel::router($path);
@@ -706,9 +706,9 @@ final class OperationalRequestsTest extends KirbyTestCase
             'error' => null,
         ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
         $this->assertSame(3, $calls);
-        $store = new OrderPageStore($this->kirby);
-        $order = $store->requirePage($order->id());
-        $deliveries = OrderData::list($store->data($order)['lifecycleDeliveries']);
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $orderPageStore->requirePage($orderPage->id());
+        $deliveries = OrderData::list($orderPageStore->data($orderPage)['lifecycleDeliveries']);
         $retriedDelivery = null;
 
         foreach ($deliveries as $candidate) {
@@ -732,8 +732,8 @@ final class OperationalRequestsTest extends KirbyTestCase
             'orders.read' => true,
             'lifecycle.retry' => true,
         ]);
-        $order = $this->createOrder(new DateTimeImmutable());
-        $path = 'stripe-checkout/orders/' . $order->slug() . '/deliveries/missing-delivery/retry';
+        $orderPage = $this->createOrder(new DateTimeImmutable());
+        $path = 'stripe-checkout/orders/' . $orderPage->slug() . '/deliveries/missing-delivery/retry';
 
         $response = Panel::router($path);
 
@@ -757,9 +757,9 @@ final class OperationalRequestsTest extends KirbyTestCase
             'orders.delete' => true,
         ], 'DELETE');
         $createdAt = new DateTimeImmutable('-2 days');
-        $store = new OrderPageStore($this->kirby);
-        $order = $this->createOrder($createdAt);
-        $order = $store->update($order->uuid()->toString(), static fn(array $data): array => [
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $this->createOrder($createdAt);
+        $orderPage = $orderPageStore->update($orderPage->uuid()->toString(), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'creation_failed',
             'creationFailedAt' => $data['createdAt'],
@@ -775,7 +775,7 @@ final class OperationalRequestsTest extends KirbyTestCase
             'result' => ['deleted' => true],
             'error' => null,
         ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
-        $this->assertNull($store->order($order->uuid()->toString()));
+        $this->assertNull($orderPageStore->order($orderPage->uuid()->toString()));
     }
 
     public function testIneligibleOrderDeletionReturnsAConflictWithoutDeleting(): void
@@ -784,8 +784,8 @@ final class OperationalRequestsTest extends KirbyTestCase
             'orders.read' => true,
             'orders.delete' => true,
         ], 'DELETE');
-        $store = new OrderPageStore($this->kirby);
-        $order = $this->createOrder(new DateTimeImmutable('-2 days'));
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $this->createOrder(new DateTimeImmutable('-2 days'));
 
         $response = Panel::router(self::DELETION_PATH);
 
@@ -800,7 +800,7 @@ final class OperationalRequestsTest extends KirbyTestCase
                 'retryable' => false,
             ],
         ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
-        $this->assertNotNull($store->order($order->uuid()->toString()));
+        $this->assertNotNull($orderPageStore->order($orderPage->uuid()->toString()));
     }
 
     public function testHousekeepingRequiresItsSpecificPermission(): void
@@ -923,15 +923,15 @@ final class OperationalRequestsTest extends KirbyTestCase
     public function testRemoteDiagnosticsDialogPresentsTheCachedCompletedRun(): void
     {
         $this->restartRequest(['diagnostics.read' => true]);
-        $client = new DiagnosticsClient();
-        ApiRequestor::setHttpClient($client);
+        $diagnosticsClient = new DiagnosticsClient();
+        ApiRequestor::setHttpClient($diagnosticsClient);
 
         $result = StripeCheckoutArea::submitRemoteDiagnosticsDialog($this->kirby);
 
         $this->assertSame([
             'message' => 'Remote Stripe diagnostics completed.',
         ], $result);
-        $this->assertCount(2, $client->requests);
+        $this->assertCount(2, $diagnosticsClient->requests);
         $this->assertNotNull((new RuntimeFactory($this->kirby))->diagnosticReportStore()->read());
     }
 
@@ -1005,8 +1005,8 @@ final class OperationalRequestsTest extends KirbyTestCase
         ], StripeCheckoutArea::submitHousekeepingDialog($this->kirby));
 
         $this->restartRequest($permissions);
-        $order = $this->createOrder(new DateTimeImmutable('2026-09-01T00:00:00Z'), 'order-corrupt-dialog');
-        $order->version('latest')->update(['subtotal' => 'invalid'], 'default');
+        $orderPage = $this->createOrder(new DateTimeImmutable('2026-09-01T00:00:00Z'), 'order-corrupt-dialog');
+        $orderPage->version('latest')->update(['subtotal' => 'invalid'], 'default');
 
         $this->assertSame([
             'message' => 'Housekeeping completed with some order failures. Review the updated diagnostics before running it again.',
@@ -1035,8 +1035,8 @@ final class OperationalRequestsTest extends KirbyTestCase
     public function testDiagnosticsRunsExplicitStripeReadsAndCachesTheSanitizedReport(): void
     {
         $this->restartRequest(['diagnostics.read' => true]);
-        $client = new DiagnosticsClient();
-        $client->webhookPages = ['' => [
+        $diagnosticsClient = new DiagnosticsClient();
+        $diagnosticsClient->webhookPages = ['' => [
             'object' => 'list',
             'has_more' => false,
             'data' => [[
@@ -1049,7 +1049,7 @@ final class OperationalRequestsTest extends KirbyTestCase
                 'status' => 'enabled',
             ]],
         ]];
-        ApiRequestor::setHttpClient($client);
+        ApiRequestor::setHttpClient($diagnosticsClient);
 
         $response = Panel::router(self::DIAGNOSTICS_PATH);
 
@@ -1061,7 +1061,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         $this->assertSame('success', $body['status']);
         $this->assertSame(DiagnosticStatus::Pass->value, $body['result']['status']);
         $this->assertNull($body['error']);
-        $this->assertCount(2, $client->requests);
+        $this->assertCount(2, $diagnosticsClient->requests);
         $storedReport = (new RuntimeFactory($this->kirby))->diagnosticReportStore()->read();
         $this->assertNotNull($storedReport);
         $stored = json_encode($storedReport->toArray(), JSON_THROW_ON_ERROR);
@@ -1072,9 +1072,9 @@ final class OperationalRequestsTest extends KirbyTestCase
     public function testDiagnosticsReturnsCheckFailuresAsACompletedRun(): void
     {
         $this->restartRequest(['diagnostics.read' => true]);
-        $client = new DiagnosticsClient();
-        $client->httpStatus = 401;
-        ApiRequestor::setHttpClient($client);
+        $diagnosticsClient = new DiagnosticsClient();
+        $diagnosticsClient->httpStatus = 401;
+        ApiRequestor::setHttpClient($diagnosticsClient);
 
         $response = Panel::router(self::DIAGNOSTICS_PATH);
 
@@ -1086,7 +1086,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         $this->assertSame(DiagnosticStatus::Fail->value, $body['result']['status']);
         $this->assertNull($body['error']);
         $this->assertStringNotContainsString('PRIVATE_DIAGNOSTICS_CANARY', $response->body());
-        $this->assertCount(1, $client->requests);
+        $this->assertCount(1, $diagnosticsClient->requests);
     }
 
     public function testHousekeepingReturnsTheSanitizedBatchOutcome(): void
@@ -1171,14 +1171,14 @@ final class OperationalRequestsTest extends KirbyTestCase
             'diagnostics.read' => true,
             'housekeeping.run' => true,
         ]);
-        $order = $this->createOrder(new DateTimeImmutable('-8 days'));
+        $orderPage = $this->createOrder(new DateTimeImmutable('-8 days'));
         $this->assertSame('k-text-dialog', StripeCheckoutArea::housekeepingDialog($this->kirby)['component']);
 
         $this->kirby->extend(['options' => ['programmatordev.stripe-checkout.housekeeping.batchSize' => 0]]);
         $response = OperationalRequests::runHousekeeping($this->kirby);
         $this->assertSame(409, $response['code']);
         $this->assertSame(ConfigurationErrorCode::VALUE_INVALID, $response['error']['code'] ?? null);
-        $this->assertTrue($order->exists());
+        $this->assertTrue($orderPage->exists());
 
         try {
             StripeCheckoutArea::housekeepingDialog($this->kirby);
@@ -1227,19 +1227,19 @@ final class OperationalRequestsTest extends KirbyTestCase
                 }
             }],
         );
-        $order = $this->createOrder(new DateTimeImmutable('-8 days'));
+        $orderPage = $this->createOrder(new DateTimeImmutable('-8 days'));
 
         $response = StripeCheckoutArea::submitHousekeepingDialog($this->kirby);
 
-        $this->assertTrue($order->exists());
+        $this->assertTrue($orderPage->exists());
         $this->assertSame('Order recovery and automatic deletion were skipped because the cleanup settings were unavailable or invalid.', $response['message']);
     }
 
     public function testHousekeepingReturnsPartialFailuresAsCompletedBatchOutcomes(): void
     {
         $this->restartRequest(['housekeeping.run' => true]);
-        $order = $this->createOrder(new DateTimeImmutable('2026-09-01T00:00:00Z'), 'order-corrupt');
-        $order->version('latest')->update(['subtotal' => 'invalid'], 'default');
+        $orderPage = $this->createOrder(new DateTimeImmutable('2026-09-01T00:00:00Z'), 'order-corrupt');
+        $orderPage->version('latest')->update(['subtotal' => 'invalid'], 'default');
 
         $response = $this->kirby->panel()->router()?->call(self::HOUSEKEEPING_PATH);
 
@@ -1382,14 +1382,14 @@ final class OperationalRequestsTest extends KirbyTestCase
                 ],
             ]],
         ]);
-        $store = new OrderPageStore($this->kirby);
-        $order = $store->create(
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $orderPageStore->create(
             orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt, sessionRequest: $sessionRequest),
             createdAt: $createdAt,
         );
 
-        return $store->update($order->uuid()->toString(), static fn(array $data): array => [
+        return $orderPageStore->update($orderPage->uuid()->toString(), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_webhook',
@@ -1398,11 +1398,11 @@ final class OperationalRequestsTest extends KirbyTestCase
         ]);
     }
 
-    private function dispatchFailedSessionCreated(OrderPage $order): string
+    private function dispatchFailedSessionCreated(OrderPage $orderPage): string
     {
-        $store = new OrderPageStore($this->kirby);
-        $order = $store->update(
-            orderPageUuid: $order->uuid()->toString(),
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPage = $orderPageStore->update(
+            orderPageUuid: $orderPage->uuid()->toString(),
             reduce: static fn(array $data): array => [
                 ...$data,
                 'checkoutStatus' => 'open',
@@ -1413,13 +1413,13 @@ final class OperationalRequestsTest extends KirbyTestCase
             notifications: [new LifecycleNotification(LifecycleEventType::SessionCreated)],
         );
 
-        return $this->failedDeliveryId($order);
+        return $this->failedDeliveryId($orderPage);
     }
 
-    private function failedDeliveryId(OrderPage $order): string
+    private function failedDeliveryId(OrderPage $orderPage): string
     {
-        $store = new OrderPageStore($this->kirby);
-        $deliveries = OrderData::list($store->data($order)['lifecycleDeliveries']);
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $deliveries = OrderData::list($orderPageStore->data($orderPage)['lifecycleDeliveries']);
 
         foreach ($deliveries as $candidate) {
             $candidate = OrderData::map($candidate);

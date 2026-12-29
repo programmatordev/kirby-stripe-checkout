@@ -171,7 +171,7 @@ export default {
 			const viewProps = this.$panel.view.props;
 			const requestUrl = window.location.href;
 
-			// Extend the native Pages request with the commerce filters it does not know about.
+			// Extend the native Pages request with Order status and attention filters.
 			this.isProcessing = true;
 			this.error = null;
 

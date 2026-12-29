@@ -58,18 +58,18 @@ final class StripePriceField extends StringField
         }
 
         try {
-            $runtime = new RuntimeFactory($this->kirby());
-            $currency = self::currency($runtime);
-            $state = $runtime->stripePriceCatalogue()->cached($currency);
+            $runtimeFactory = new RuntimeFactory($this->kirby());
+            $currency = self::currency($runtimeFactory);
+            $catalogueState = $runtimeFactory->stripePriceCatalogue()->cached($currency);
             $selected = $this->selected(
-                $state->items(),
+                $catalogueState->items(),
                 $value,
                 $this->sourceInactive === false,
             );
 
             return [
                 ...$props,
-                'catalogue' => self::status($state),
+                'catalogue' => self::catalogueStatus($catalogueState),
                 'currency' => $currency,
                 'selected' => $selected,
             ];
@@ -192,10 +192,10 @@ final class StripePriceField extends StringField
         mixed $page,
         bool $refresh,
     ): array {
-        $runtime = self::runtime($kirby);
-        $catalogue = $runtime->stripePriceCatalogue();
-        $currency = self::currency($runtime);
-        $result = $catalogue->search(
+        $runtimeFactory = self::runtime($kirby);
+        $priceCatalogue = $runtimeFactory->stripePriceCatalogue();
+        $currency = self::currency($runtimeFactory);
+        $cataloguePage = $priceCatalogue->search(
             $currency,
             is_string($query) ? $query : null,
             is_numeric($page) ? (int) $page : 1,
@@ -203,16 +203,16 @@ final class StripePriceField extends StringField
         );
 
         return [
-            'catalogue' => self::status($result->state()),
+            'catalogue' => self::catalogueStatus($cataloguePage->state()),
             'data' => array_map(
-                static fn(StripePrice $price): array => self::item($price),
-                $result->items(),
+                static fn(StripePrice $stripePrice): array => self::item($stripePrice),
+                $cataloguePage->items(),
             ),
             'pagination' => [
                 'limit' => CataloguePagination::LIMIT,
-                'page' => $result->page(),
-                'pages' => $result->pages(),
-                'total' => $result->total(),
+                'page' => $cataloguePage->page(),
+                'pages' => $cataloguePage->pages(),
+                'total' => $cataloguePage->total(),
             ],
         ];
     }
@@ -229,35 +229,35 @@ final class StripePriceField extends StringField
         mixed $query,
         mixed $page,
     ): array {
-        $runtime = self::runtime($kirby);
-        $catalogue = $runtime->stripePriceCatalogue();
-        $currency = self::currency($runtime);
-        $state = $catalogue->load($currency);
+        $runtimeFactory = self::runtime($kirby);
+        $priceCatalogue = $runtimeFactory->stripePriceCatalogue();
+        $currency = self::currency($runtimeFactory);
+        $catalogueState = $priceCatalogue->load($currency);
         $query = is_string($query) ? mb_strtolower(trim($query)) : '';
         $page = is_numeric($page) ? (int) $page : 1;
 
         if ($view === 'prices') {
             $productId = is_string($productId) ? $productId : '';
             $prices = array_values(array_filter(
-                $state->items(),
-                static fn(StripePrice $price): bool => $price->productId() === $productId
-                    && self::priceMatches($price, $query),
+                $catalogueState->items(),
+                static fn(StripePrice $stripePrice): bool => $stripePrice->productId() === $productId
+                    && self::priceMatches($stripePrice, $query),
             ));
             $data = array_map(
-                static fn(StripePrice $price): array => self::pickerPriceItem($price),
+                static fn(StripePrice $stripePrice): array => self::pickerPriceItem($stripePrice),
                 $prices,
             );
         } else {
             $groups = [];
 
-            foreach ($state->items() as $price) {
-                $groups[$price->productId()] ??= [
-                    'id' => $price->productId(),
-                    'name' => $price->name(),
-                    'images' => $price->images(),
+            foreach ($catalogueState->items() as $stripePrice) {
+                $groups[$stripePrice->productId()] ??= [
+                    'id' => $stripePrice->productId(),
+                    'name' => $stripePrice->name(),
+                    'images' => $stripePrice->images(),
                     'prices' => [],
                 ];
-                $groups[$price->productId()]['prices'][] = $price;
+                $groups[$stripePrice->productId()]['prices'][] = $stripePrice;
             }
 
             $groups = array_values(array_filter(
@@ -271,8 +271,8 @@ final class StripePriceField extends StringField
         }
 
         return [
-            'catalogue' => self::status($state),
-            ...self::paginate($data, $page, $state),
+            'catalogue' => self::catalogueStatus($catalogueState),
+            ...self::paginate($data, $page, $catalogueState),
         ];
     }
 
@@ -283,10 +283,10 @@ final class StripePriceField extends StringField
      */
     public static function selectedResponse(App $kirby, mixed $priceIds): array
     {
-        $runtime = self::runtime($kirby);
-        $catalogue = $runtime->stripePriceCatalogue();
-        $currency = self::currency($runtime);
-        $state = $catalogue->cached($currency);
+        $runtimeFactory = self::runtime($kirby);
+        $priceCatalogue = $runtimeFactory->stripePriceCatalogue();
+        $currency = self::currency($runtimeFactory);
+        $catalogueState = $priceCatalogue->cached($currency);
         $priceIds = is_array($priceIds)
             ? $priceIds
             : (is_string($priceIds) ? explode(',', $priceIds) : []);
@@ -296,15 +296,15 @@ final class StripePriceField extends StringField
         )), true);
         $data = [];
 
-        foreach ($state->items() as $price) {
-            if (isset($priceIds[$price->priceId()])) {
-                $data[] = self::item($price);
+        foreach ($catalogueState->items() as $stripePrice) {
+            if (isset($priceIds[$stripePrice->priceId()])) {
+                $data[] = self::item($stripePrice);
             }
         }
 
         return [
-            'catalogue' => self::status($state),
-            ...self::paginate($data, 1, $state),
+            'catalogue' => self::catalogueStatus($catalogueState),
+            ...self::paginate($data, 1, $catalogueState),
         ];
     }
 
@@ -345,16 +345,16 @@ final class StripePriceField extends StringField
     }
 
     /** @return array<string, mixed> */
-    private static function item(StripePrice $price): array
+    private static function item(StripePrice $stripePrice): array
     {
-        $name = $price->name();
-        $nickname = $price->nickname();
+        $name = $stripePrice->name();
+        $nickname = $stripePrice->nickname();
 
         return [
-            'id' => $price->priceId(),
+            'id' => $stripePrice->priceId(),
             'icon' => 'money',
-            'image' => self::itemImage($price->images()[0] ?? null, 'money'),
-            'info' => self::formattedAmount($price),
+            'image' => self::itemImage($stripePrice->images()[0] ?? null, 'money'),
+            'info' => self::formattedAmount($stripePrice),
             'text' => $nickname === null ? $name : sprintf('%s (%s)', $name, $nickname),
         ];
     }
@@ -366,9 +366,9 @@ final class StripePriceField extends StringField
         return new RuntimeFactory($kirby);
     }
 
-    private static function currency(RuntimeFactory $runtime): string
+    private static function currency(RuntimeFactory $runtimeFactory): string
     {
-        $currency = $runtime->settings()->currency();
+        $currency = $runtimeFactory->settings()->currency();
 
         if ($currency === null) {
             throw new InvalidArgumentException(self::MISSING_CURRENCY_MESSAGE);
@@ -396,23 +396,23 @@ final class StripePriceField extends StringField
     }
 
     /** @return array<string, mixed> */
-    private static function pickerPriceItem(StripePrice $price): array
+    private static function pickerPriceItem(StripePrice $stripePrice): array
     {
-        $amount = self::formattedAmount($price);
-        $nickname = $price->nickname();
+        $amount = self::formattedAmount($stripePrice);
+        $nickname = $stripePrice->nickname();
 
         return [
-            'id' => $price->priceId(),
-            'image' => self::itemImage($price->images()[0] ?? null, 'money'),
+            'id' => $stripePrice->priceId(),
+            'image' => self::itemImage($stripePrice->images()[0] ?? null, 'money'),
             'info' => $amount,
-            'selected' => self::item($price),
-            'text' => $nickname ?? $price->name(),
+            'selected' => self::item($stripePrice),
+            'text' => $nickname ?? $stripePrice->name(),
         ];
     }
 
-    private static function formattedAmount(StripePrice $price): string
+    private static function formattedAmount(StripePrice $stripePrice): string
     {
-        $money = $price->price();
+        $money = $stripePrice->price();
 
         return $money->getAmount()->toString() . ' ' . $money->getCurrency()->getCurrencyCode();
     }
@@ -436,42 +436,42 @@ final class StripePriceField extends StringField
 
         $values = [$group['id'], $group['name']];
 
-        foreach ($group['prices'] as $price) {
-            $values[] = $price->priceId();
-            $values[] = $price->nickname() ?? '';
+        foreach ($group['prices'] as $stripePrice) {
+            $values[] = $stripePrice->priceId();
+            $values[] = $stripePrice->nickname() ?? '';
         }
 
         return str_contains(mb_strtolower(implode(' ', $values)), $query);
     }
 
-    private static function priceMatches(StripePrice $price, string $query): bool
+    private static function priceMatches(StripePrice $stripePrice, string $query): bool
     {
         if ($query === '') {
             return true;
         }
 
         return str_contains(mb_strtolower(implode(' ', [
-            $price->priceId(),
-            $price->nickname() ?? '',
+            $stripePrice->priceId(),
+            $stripePrice->nickname() ?? '',
         ])), $query);
     }
 
     /**
      * @param list<array<string, mixed>> $data
-     * @param CatalogueState<StripePrice> $state
+     * @param CatalogueState<StripePrice> $catalogueState
      * @return array{data: list<array<string, mixed>>, pagination: array{limit: int, page: int, pages: int, total: int}}
      */
-    private static function paginate(array $data, int $page, CatalogueState $state): array
+    private static function paginate(array $data, int $page, CatalogueState $catalogueState): array
     {
-        $result = CataloguePagination::paginate($data, $page, $state);
+        $cataloguePage = CataloguePagination::paginate($data, $page, $catalogueState);
 
         return [
-            'data' => $result->items(),
+            'data' => $cataloguePage->items(),
             'pagination' => [
                 'limit' => CataloguePagination::LIMIT,
-                'page' => $result->page(),
-                'pages' => $result->pages(),
-                'total' => $result->total(),
+                'page' => $cataloguePage->page(),
+                'pages' => $cataloguePage->pages(),
+                'total' => $cataloguePage->total(),
             ],
         ];
     }
@@ -485,16 +485,16 @@ final class StripePriceField extends StringField
 
     /**
      * @template T
-     * @param CatalogueState<T> $state
+     * @param CatalogueState<T> $catalogueState
      * @return array{error: ?string, failedAt: ?int, refreshedAt: ?int, status: string}
      */
-    private static function status(CatalogueState $state): array
+    private static function catalogueStatus(CatalogueState $catalogueState): array
     {
         return [
-            'error' => $state->error(),
-            'failedAt' => $state->failedAt(),
-            'refreshedAt' => $state->refreshedAt(),
-            'status' => $state->status(),
+            'error' => $catalogueState->error(),
+            'failedAt' => $catalogueState->failedAt(),
+            'refreshedAt' => $catalogueState->refreshedAt(),
+            'status' => $catalogueState->status(),
         ];
     }
 }

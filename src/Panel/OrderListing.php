@@ -53,43 +53,43 @@ final readonly class OrderListing
         'events',
     ];
 
-    private OrderPageStore $orders;
+    private OrderPageStore $orderPageStore;
 
-    private StripeCurrencyRegistry $currencyRegistry;
+    private StripeCurrencyRegistry $stripeCurrencyRegistry;
 
     public function __construct(private App $kirby)
     {
-        $this->orders = new OrderPageStore($kirby);
-        $this->currencyRegistry = new StripeCurrencyRegistry();
+        $this->orderPageStore = new OrderPageStore($kirby);
+        $this->stripeCurrencyRegistry = new StripeCurrencyRegistry();
     }
 
-    public function query(OrderListQuery $query): OrderListResult
+    public function query(OrderListQuery $orderListQuery): OrderListResult
     {
         $summaries = array_values(array_filter(
-            $this->summaries(query: $query),
-            fn(OrderSummary $summary): bool => $this->matches($summary, $query),
+            $this->summaries(orderListQuery: $orderListQuery),
+            fn(OrderSummary $orderSummary): bool => $this->matches($orderSummary, $orderListQuery),
         ));
 
         usort($summaries, static function (OrderSummary $left, OrderSummary $right): int {
-            $createdAt = $right->createdAt()->getTimestamp() <=> $left->createdAt()->getTimestamp();
+            $createdAtComparison = $right->createdAt()->getTimestamp() <=> $left->createdAt()->getTimestamp();
 
             // Persisted timestamps have second precision; UUIDs keep page boundaries stable when Orders share one second.
-            return $createdAt !== 0
-                ? $createdAt
+            return $createdAtComparison !== 0
+                ? $createdAtComparison
                 : strcmp($left->pageUuid(), $right->pageUuid());
         });
 
         $indexed = [];
 
-        foreach ($summaries as $summary) {
-            $indexed[$summary->pageUuid()] = $summary;
+        foreach ($summaries as $orderSummary) {
+            $indexed[$orderSummary->pageUuid()] = $orderSummary;
         }
 
         /** @var Collection<OrderSummary> $collection */
         $collection = new Collection($indexed);
 
         try {
-            $page = $collection->paginate(self::LIMIT, $query->page());
+            $page = $collection->paginate(self::LIMIT, $orderListQuery->page());
         } catch (ErrorPageException) {
             // A previously valid shared URL can outlive the page it referenced as Orders are removed.
             $page = $collection->paginate(self::LIMIT, 1);
@@ -133,19 +133,18 @@ final readonly class OrderListing
      */
     private function recentSuccessful(array $summaries): array
     {
-        $query = OrderListQuery::successful();
+        $orderListQuery = OrderListQuery::successful();
         $summaries = array_filter(
             $summaries,
-            fn(OrderSummary $summary): bool => $this->matches($summary, $query),
+            fn(OrderSummary $orderSummary): bool => $this->matches($orderSummary, $orderListQuery),
         );
 
         // Sort by confirmation so a delayed payment can bring an older order into the Overview.
-        // The stored paidAt also covers checkouts that completed without requiring payment.
         usort($summaries, static function (OrderSummary $left, OrderSummary $right): int {
-            $paidAtComparison = $right->paidAt() <=> $left->paidAt();
+            $confirmedAtComparison = $right->confirmedAt() <=> $left->confirmedAt();
 
-            return $paidAtComparison !== 0
-                ? $paidAtComparison
+            return $confirmedAtComparison !== 0
+                ? $confirmedAtComparison
                 : strcmp($left->pageUuid(), $right->pageUuid());
         });
 
@@ -158,10 +157,10 @@ final readonly class OrderListing
      */
     private function requiringDisputeResponse(array $summaries): array
     {
-        $query = OrderListQuery::requiringDisputeResponse();
+        $orderListQuery = OrderListQuery::requiringDisputeResponse();
         $summaries = array_filter(
             $summaries,
-            fn(OrderSummary $summary): bool => $this->matches($summary, $query),
+            fn(OrderSummary $orderSummary): bool => $this->matches($orderSummary, $orderListQuery),
         );
 
         usort($summaries, static function (OrderSummary $left, OrderSummary $right): int {
@@ -186,7 +185,7 @@ final readonly class OrderListing
      * @param list<OverviewPeriodTotals> $overviewPeriods
      * @return list<OrderSummary>
      */
-    private function summaries(array $overviewPeriods = [], ?OrderListQuery $query = null): array
+    private function summaries(array $overviewPeriods = [], ?OrderListQuery $orderListQuery = null): array
     {
         PluginPermissions::require($this->kirby, 'orders.read');
 
@@ -195,8 +194,8 @@ final readonly class OrderListing
                 throw new OrderStorageException(PersistenceErrorCode::UUID_UNAVAILABLE);
             }
 
-            $pages = $this->orders->container()?->childrenAndDrafts() ?? new Pages();
-            $search = $query?->search();
+            $pages = $this->orderPageStore->container()?->childrenAndDrafts() ?? new Pages();
+            $search = $orderListQuery?->search();
 
             // Kirby's native search matches each Page independently, so it can narrow the candidates before validation.
             if ($search !== null && App::instance()->isNativeComponent('search')) {
@@ -209,7 +208,7 @@ final readonly class OrderListing
             }
 
             // A custom search may depend on seeing the full validated collection before status filters apply.
-            $statusFilters = $search === null && $query !== null ? $this->statusFilters($query) : [];
+            $statusFilters = $search === null && $orderListQuery !== null ? $this->statusFilters($orderListQuery) : [];
             $successfulOrdersQuery = OrderListQuery::successful();
             $summaries = [];
 
@@ -219,7 +218,7 @@ final readonly class OrderListing
                 }
 
                 try {
-                    $data = $this->orders->data($page);
+                    $data = $this->orderPageStore->data($page);
                 } catch (OrderStorageException) {
                     // Match trusted Order queries: malformed children remain invisible but do not hide valid siblings.
                     error_log('Stripe Checkout: ' . PersistenceErrorCode::ORDER_INVALID);
@@ -227,15 +226,15 @@ final readonly class OrderListing
                 }
 
                 /** @var OrderPage $page The store rejects every other Page model above. */
-                $summary = $this->summary($page, $data);
-                $summaries[] = $summary;
+                $orderSummary = $this->summary($page, $data);
+                $summaries[] = $orderSummary;
 
                 if ($overviewPeriods === []) {
                     continue;
                 }
 
-                $confirmedAt = $this->matches($summary, $successfulOrdersQuery) ? $summary->paidAt() : null;
-                $paidOrderTotal = $summary->paymentStatus() === PaymentStatus::Paid ? $summary->total() : null;
+                $confirmedAt = $this->matches($orderSummary, $successfulOrdersQuery) ? $orderSummary->confirmedAt() : null;
+                $paidOrderTotal = $orderSummary->paymentStatus() === PaymentStatus::Paid ? $orderSummary->total() : null;
                 /** @var list<array{status: string, createdAt: int, amount: string, currency: string}> $refunds */
                 $refunds = $data['refunds'] ?? [];
 
@@ -251,13 +250,13 @@ final readonly class OrderListing
     }
 
     /** @return array<string, list<string>> Requested status values by native content field. */
-    private function statusFilters(OrderListQuery $query): array
+    private function statusFilters(OrderListQuery $orderListQuery): array
     {
         return array_filter([
-            'checkoutstatus' => array_column($query->checkoutStatuses(), 'value'),
-            'paymentstatus' => array_column($query->paymentStatuses(), 'value'),
-            'refundstatus' => array_column($query->refundStatuses(), 'value'),
-            'disputestatus' => array_column($query->disputeStatuses(), 'value'),
+            'checkoutstatus' => array_column($orderListQuery->checkoutStatuses(), 'value'),
+            'paymentstatus' => array_column($orderListQuery->paymentStatuses(), 'value'),
+            'refundstatus' => array_column($orderListQuery->refundStatuses(), 'value'),
+            'disputestatus' => array_column($orderListQuery->disputeStatuses(), 'value'),
         ]);
     }
 
@@ -282,7 +281,7 @@ final readonly class OrderListing
     }
 
     /** @param array<string, mixed> $data */
-    private function summary(OrderPage $page, array $data): OrderSummary
+    private function summary(OrderPage $orderPage, array $data): OrderSummary
     {
         $customerEmail = null;
 
@@ -292,14 +291,15 @@ final readonly class OrderListing
             $customerEmail = $customer['email'] === '' ? null : $customer['email'];
         }
 
-        /** @var string $uuid */
-        $uuid = $data['uuid'];
+        /** @var string $orderUuid */
+        $orderUuid = $data['uuid'];
         /** @var string $orderNumber */
         $orderNumber = $data['orderNumber'];
         /** @var string $createdAt */
         $createdAt = $data['createdAt'];
-        /** @var string|null $paidAt */
-        $paidAt = $data['paidAt'] ?? null;
+        // The stored paidAt also covers completed Checkouts that required no payment.
+        /** @var string|null $confirmedAt */
+        $confirmedAt = $data['paidAt'] ?? null;
         /** @var string $checkoutStatus */
         $checkoutStatus = $data['checkoutStatus'];
         /** @var string $paymentStatus */
@@ -315,14 +315,14 @@ final readonly class OrderListing
         $events = $data['events'] ?? [];
         /** @var list<array<string, mixed>> $lifecycleDeliveries */
         $lifecycleDeliveries = $data['lifecycleDeliveries'] ?? [];
-        $pageUuid = OrderData::pageUuid($uuid);
+        $orderPageUuid = OrderData::pageUuid($orderUuid);
 
         return new OrderSummary(
-            orderPage: $page,
-            pageUuid: $pageUuid,
+            orderPage: $orderPage,
+            orderPageUuid: $orderPageUuid,
             orderNumber: $orderNumber,
             createdAt: OrderData::date($createdAt),
-            paidAt: $paidAt === null ? null : OrderData::date($paidAt),
+            confirmedAt: $confirmedAt === null ? null : OrderData::date($confirmedAt),
             customerEmail: $customerEmail,
             checkoutStatus: CheckoutStatus::from($checkoutStatus),
             paymentStatus: PaymentStatus::from($paymentStatus),
@@ -373,7 +373,7 @@ final readonly class OrderListing
             return null;
         }
 
-        return $this->currencyRegistry->toMoney($this->currencyRegistry->fromDecimal(
+        return $this->stripeCurrencyRegistry->toMoney($this->stripeCurrencyRegistry->fromDecimal(
             OrderData::string($data['total']),
             OrderData::string($data['currency']),
         ));
@@ -391,44 +391,44 @@ final readonly class OrderListing
         return false;
     }
 
-    private function matches(OrderSummary $summary, OrderListQuery $query): bool
+    private function matches(OrderSummary $orderSummary, OrderListQuery $orderListQuery): bool
     {
         if (
-            $query->checkoutStatuses() !== []
-            && in_array($summary->checkoutStatus(), $query->checkoutStatuses(), true) === false
+            $orderListQuery->checkoutStatuses() !== []
+            && in_array($orderSummary->checkoutStatus(), $orderListQuery->checkoutStatuses(), true) === false
         ) {
             return false;
         }
 
         if (
-            $query->paymentStatuses() !== []
-            && in_array($summary->paymentStatus(), $query->paymentStatuses(), true) === false
+            $orderListQuery->paymentStatuses() !== []
+            && in_array($orderSummary->paymentStatus(), $orderListQuery->paymentStatuses(), true) === false
         ) {
             return false;
         }
 
         if (
-            $query->refundStatuses() !== []
-            && in_array($summary->refundStatus(), $query->refundStatuses(), true) === false
+            $orderListQuery->refundStatuses() !== []
+            && in_array($orderSummary->refundStatus(), $orderListQuery->refundStatuses(), true) === false
         ) {
             return false;
         }
 
         if (
-            $query->disputeStatuses() !== []
-            && in_array($summary->disputeStatus(), $query->disputeStatuses(), true) === false
+            $orderListQuery->disputeStatuses() !== []
+            && in_array($orderSummary->disputeStatus(), $orderListQuery->disputeStatuses(), true) === false
         ) {
             return false;
         }
 
-        if ($query->attentionFilters() === []) {
+        if ($orderListQuery->attentionFilters() === []) {
             return true;
         }
 
-        foreach ($query->attentionFilters() as $attentionFilter) {
+        foreach ($orderListQuery->attentionFilters() as $attentionFilter) {
             $matches = match ($attentionFilter) {
-                OrderAttentionFilter::FailedEvents => $summary->failedEvents(),
-                OrderAttentionFilter::FailedHooks => $summary->failedHooks(),
+                OrderAttentionFilter::FailedEvents => $orderSummary->failedEvents(),
+                OrderAttentionFilter::FailedHooks => $orderSummary->failedHooks(),
             };
 
             if ($matches) {
@@ -446,7 +446,7 @@ final readonly class OrderListing
     private function searchValidatedSummaries(array $summaries, string $search): array
     {
         $pages = new Pages(array_map(
-            static fn(OrderSummary $summary): OrderPage => $summary->orderPage(),
+            static fn(OrderSummary $orderSummary): OrderPage => $orderSummary->orderPage(),
             $summaries,
         ));
         $matches = $pages->search($search, ['fields' => self::SEARCH_FIELDS]);
@@ -454,7 +454,7 @@ final readonly class OrderListing
         // Intersect with the validated summaries so a search override cannot introduce other Pages.
         return array_values(array_filter(
             $summaries,
-            static fn(OrderSummary $summary): bool => $matches->has($summary->orderPage()->id()),
+            static fn(OrderSummary $orderSummary): bool => $matches->has($orderSummary->orderPage()->id()),
         ));
     }
 }

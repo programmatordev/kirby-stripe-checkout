@@ -80,17 +80,17 @@ final readonly class DiagnosticCheck
                 throw new InvalidArgumentException(self::INVALID_CHECK_MESSAGE);
             }
 
-            $status = is_string($data['status']) ? DiagnosticStatus::tryFrom($data['status']) : null;
+            $diagnosticStatus = is_string($data['status']) ? DiagnosticStatus::tryFrom($data['status']) : null;
             $context = OrderData::map($data['context']);
             $affectedOperations = OrderData::list($data['affectedOperations']);
 
-            if ($status === null) {
+            if ($diagnosticStatus === null) {
                 throw new InvalidArgumentException(self::INVALID_CHECK_MESSAGE);
             }
 
             return new self(
                 code: OrderData::text($data['code']),
-                status: $status,
+                status: $diagnosticStatus,
                 messageKey: OrderData::text($data['messageKey']),
                 context: array_map(OrderData::string(...), $context),
                 affectedOperations: array_map(OrderData::text(...), $affectedOperations),

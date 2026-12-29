@@ -266,7 +266,7 @@ final class RuntimeFactory
     {
         return $this->checkoutConfiguration ??= new Configuration(
             settings: $this->settings(),
-            stripe: $this->configurationResolver->stripe($this->kirby->options()),
+            stripeConfiguration: $this->configurationResolver->stripe($this->kirby->options()),
         );
     }
 
@@ -506,13 +506,13 @@ final class RuntimeFactory
     public function housekeepingRunner(): HousekeepingRunner
     {
         $batchSize = $this->configurationResolver->housekeepingBatchSize($this->kirby->options());
-        $orders = $this->orderPageStore();
+        $orderPageStore = $this->orderPageStore();
 
         return new HousekeepingRunner(
             kirby: $this->kirby,
-            orders: $orders,
-            orderReferenceSelector: new OrderReferenceSelector($orders),
-            stateStore: new HousekeepingStateStore($this->kirby),
+            orderPageStore: $orderPageStore,
+            orderReferenceSelector: new OrderReferenceSelector($orderPageStore),
+            housekeepingStateStore: new HousekeepingStateStore($this->kirby),
             retentionPolicy: $this->retentionPolicy(),
             checkoutSessionReconcilerFactory: $this->checkoutSessionReconciler(...),
             batchSize: $batchSize,

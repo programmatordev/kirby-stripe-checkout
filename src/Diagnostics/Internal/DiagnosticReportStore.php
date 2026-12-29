@@ -38,7 +38,7 @@ final readonly class DiagnosticReportStore
         }
     }
 
-    public function write(DiagnosticReport $report): void
+    public function write(DiagnosticReport $diagnosticReport): void
     {
         if ($this->scope === null) {
             return;
@@ -47,7 +47,7 @@ final readonly class DiagnosticReportStore
         try {
             $this->cache->set(self::KEY, [
                 'scope' => $this->scope,
-                'report' => $report->toArray(),
+                'report' => $diagnosticReport->toArray(),
             ]);
         } catch (Throwable) {
             // A replaceable cached copy must not turn a completed diagnostic run into a failure.

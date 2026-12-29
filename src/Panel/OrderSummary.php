@@ -17,10 +17,10 @@ final readonly class OrderSummary
 {
     public function __construct(
         private OrderPage $orderPage,
-        private string $pageUuid,
+        private string $orderPageUuid,
         private string $orderNumber,
         private DateTimeImmutable $createdAt,
-        private ?DateTimeImmutable $paidAt,
+        private ?DateTimeImmutable $confirmedAt,
         private ?string $customerEmail,
         private CheckoutStatus $checkoutStatus,
         private PaymentStatus $paymentStatus,
@@ -39,7 +39,7 @@ final readonly class OrderSummary
 
     public function pageUuid(): string
     {
-        return $this->pageUuid;
+        return $this->orderPageUuid;
     }
 
     public function orderNumber(): string
@@ -52,9 +52,9 @@ final readonly class OrderSummary
         return $this->createdAt;
     }
 
-    public function paidAt(): ?DateTimeImmutable
+    public function confirmedAt(): ?DateTimeImmutable
     {
-        return $this->paidAt;
+        return $this->confirmedAt;
     }
 
     public function customerEmail(): ?string

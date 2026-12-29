@@ -30,7 +30,7 @@ final class ConfigurationResolver
     private const PREFIX = 'programmatordev.stripe-checkout';
 
     public function __construct(
-        private readonly StripeCurrencyRegistry $currencies = new StripeCurrencyRegistry(),
+        private readonly StripeCurrencyRegistry $stripeCurrencyRegistry = new StripeCurrencyRegistry(),
         private readonly ?string $languageCode = null,
     ) {}
 
@@ -131,9 +131,9 @@ final class ConfigurationResolver
     public function products(#[SensitiveParameter] array $options): ProductConfiguration
     {
         $this->validateGroup($options, 'products');
-        $resolver = A::get($options, self::PREFIX . '.products.resolver');
+        $productResolver = A::get($options, self::PREFIX . '.products.resolver');
 
-        if ($resolver !== null && $resolver instanceof ProductResolverInterface === false && $resolver instanceof Closure === false) {
+        if ($productResolver !== null && $productResolver instanceof ProductResolverInterface === false && $productResolver instanceof Closure === false) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'products.resolver');
         }
 
@@ -178,8 +178,8 @@ final class ConfigurationResolver
 
         /** @var array{name: string, description: ?string, images: list<string>, sku: string, price: string, stripePrice: string, taxCode: string, requiresShipping: string, options: string} $fields */
         return new ProductConfiguration(
-            resolver: $resolver,
-            fields: new ProductFields(
+            productResolver: $productResolver,
+            productFields: new ProductFields(
                 name: $fields['name'],
                 description: $fields['description'],
                 images: $fields['images'],
@@ -197,17 +197,17 @@ final class ConfigurationResolver
     public function shippingResolver(#[SensitiveParameter] array $options): ShippingResolverInterface|Closure|null
     {
         $this->validateGroup($options, 'shipping');
-        $resolver = A::get($options, self::PREFIX . '.shipping.resolver');
+        $shippingResolver = A::get($options, self::PREFIX . '.shipping.resolver');
 
         if (
-            $resolver !== null
-            && $resolver instanceof ShippingResolverInterface === false
-            && $resolver instanceof Closure === false
+            $shippingResolver !== null
+            && $shippingResolver instanceof ShippingResolverInterface === false
+            && $shippingResolver instanceof Closure === false
         ) {
             throw new ConfigurationException(ConfigurationErrorCode::TYPE_INVALID, 'shipping.resolver');
         }
 
-        return $resolver;
+        return $shippingResolver;
     }
 
     /** @return list<string> */
@@ -339,7 +339,7 @@ final class ConfigurationResolver
 
         if (
             $currency !== null
-            && $this->currencies->supports($currency) === false
+            && $this->stripeCurrencyRegistry->supports($currency) === false
         ) {
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'settings.currency');
         }

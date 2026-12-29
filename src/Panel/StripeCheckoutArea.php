@@ -140,20 +140,20 @@ final class StripeCheckoutArea
         self::requireRead($kirby);
 
         try {
-            $page = (new StripeCheckoutPageStore($kirby))->initialize();
+            $stripeCheckoutPage = (new StripeCheckoutPageStore($kirby))->initialize();
         } catch (ConfigurationException $error) {
             return self::errorView($error);
         }
 
-        return self::pageView($kirby, $page);
+        return self::pageView($kirby, $stripeCheckoutPage);
     }
 
     /** @return array<string, mixed> */
-    private static function pageView(App $kirby, StripeCheckoutPage $page): array
+    private static function pageView(App $kirby, StripeCheckoutPage $stripeCheckoutPage): array
     {
         // Reuse Kirby's complete native Page view, changing only the navigation that would otherwise point outside the Stripe Checkout area.
         /** @var array<string, mixed> $view */
-        $view = $page->panel()->view();
+        $view = $stripeCheckoutPage->panel()->view();
         $view['title'] = self::translate('area.label');
         unset($view['breadcrumb']);
         /** @var array<string, mixed> $props */
@@ -186,9 +186,9 @@ final class StripeCheckoutArea
 
         /** @var array<string, \stdClass> $versions */
         $versions = $props['versions'];
-        $fields = Fields::for($page);
-        $latestContent = $page->version('latest')->content('current')->toArray();
-        $changes = $page->version('changes');
+        $fields = Fields::for($stripeCheckoutPage);
+        $latestContent = $stripeCheckoutPage->version('latest')->content('current')->toArray();
+        $changes = $stripeCheckoutPage->version('changes');
         $changesContent = $changes->exists('current') ? $changes->content('current')->toArray() : null;
 
         // Project effective values only into the view.
@@ -648,9 +648,9 @@ final class StripeCheckoutArea
     private static function retryableLifecycleDeliveryOptions(App $kirby, string $orderId): array
     {
         try {
-            $pageUuid = OrderData::pageUuid($orderId);
-            $store = new OrderPageStore($kirby);
-            $data = $store->orderData($pageUuid);
+            $orderPageUuid = OrderData::pageUuid($orderId);
+            $orderPageStore = new OrderPageStore($kirby);
+            $data = $orderPageStore->orderData($orderPageUuid);
 
             if ($data === null) {
                 return [];
@@ -683,9 +683,9 @@ final class StripeCheckoutArea
     private static function hasStripeCheckoutSession(App $kirby, string $orderId): bool
     {
         try {
-            $pageUuid = OrderData::pageUuid($orderId);
-            $store = new OrderPageStore($kirby);
-            $data = $store->orderData($pageUuid);
+            $orderPageUuid = OrderData::pageUuid($orderId);
+            $orderPageStore = new OrderPageStore($kirby);
+            $data = $orderPageStore->orderData($orderPageUuid);
 
             return isset($data['stripeCheckoutSessionId']);
         } catch (OrderDataException|OrderQueryException) {
@@ -696,9 +696,9 @@ final class StripeCheckoutArea
     private static function isOrderManuallyDeletable(App $kirby, string $orderId): bool
     {
         try {
-            $pageUuid = OrderData::pageUuid($orderId);
-            $store = new OrderPageStore($kirby);
-            $data = $store->orderData($pageUuid);
+            $orderPageUuid = OrderData::pageUuid($orderId);
+            $orderPageStore = new OrderPageStore($kirby);
+            $data = $orderPageStore->orderData($orderPageUuid);
 
             if ($data === null) {
                 return false;

@@ -13,14 +13,15 @@ import CatalogueDialogHeader from "./components/CatalogueDialogHeader.vue";
 import MoneyPreview from "./components/MoneyPreview.vue";
 import OrdersSection from "./components/OrdersSection.vue";
 import OrderStatusField from "./components/OrderStatusField.vue";
-import OrderStatePreview from "./components/OrderStatePreview.vue";
+import OrderStatusPreview from "./components/OrderStatusPreview.vue";
 import OverviewSection from "./components/OverviewSection.vue";
 
 panel.plugin("programmatordev/stripe-checkout", {
 	components: {
 		"k-stripe-checkout-catalogue-dialog-header": CatalogueDialogHeader,
 		"k-stripe-checkout-money-field-preview": MoneyPreview,
-		"k-stripe-checkout-order-state-field-preview": OrderStatePreview,
+		// Kirby resolves this preview from the stripe-checkout-order-state column type in OrderTable.
+		"k-stripe-checkout-order-state-field-preview": OrderStatusPreview,
 		"k-stripe-checkout-synchronized-structure-drawer": SynchronizedStructureDrawer,
 		"k-stripe-checkout-price-dialog": StripePriceDialog,
 		"k-stripe-checkout-tax-code-dialog": TaxCodeDialog,

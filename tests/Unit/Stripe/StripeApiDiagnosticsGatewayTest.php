@@ -41,10 +41,10 @@ final class StripeApiDiagnosticsGatewayTest extends TestCase
         ApiRequestor::setHttpClient($client);
         $gateway = new StripeApiDiagnosticsGateway(new StripeClient('sk_test_diagnostics'));
 
-        $mode = $gateway->accountMode();
+        $accountMode = $gateway->accountMode();
         $endpoints = $gateway->webhookEndpoints();
 
-        $this->assertSame(CredentialMode::Test, $mode);
+        $this->assertSame(CredentialMode::Test, $accountMode);
         $this->assertSame(['we_first', 'we_second'], array_map(
             static fn(WebhookEndpointRecord $endpoint): string => $endpoint->endpointId(),
             $endpoints,

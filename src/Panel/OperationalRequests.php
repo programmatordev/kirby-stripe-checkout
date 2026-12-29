@@ -94,33 +94,33 @@ final class OperationalRequests
         PluginPermissions::require($kirby, 'orders.reconcile');
 
         try {
-            $pageUuid = OrderData::pageUuid($orderId);
+            $orderPageUuid = OrderData::pageUuid($orderId);
         } catch (OrderDataException) {
             return self::operationalFailure(OrderErrorCode::DATA_INVALID, self::HTTP_BAD_REQUEST);
         }
 
         try {
-            $result = (new RuntimeFactory($kirby))->checkoutSessionReconciler()->syncOrder($pageUuid);
+            $reconciliationResult = (new RuntimeFactory($kirby))->checkoutSessionReconciler()->syncOrder($orderPageUuid);
         } catch (ConfigurationException $error) {
             return self::operationalFailure($error->errorCode(), self::HTTP_CONFLICT);
         }
 
-        $outcome = $result->outcome();
+        $reconciliationOutcome = $reconciliationResult->outcome();
 
-        if ($outcome === ReconciliationOutcome::Failed) {
+        if ($reconciliationOutcome === ReconciliationOutcome::Failed) {
             // Retryability only tells the Panel whether another manual invocation can help.
             // This request is never replayed automatically.
             return self::operationalFailure(
-                errorCode: $result->errorCodeOrFail(),
-                code: $result->isRetryable() ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_CONFLICT,
-                retryable: $result->isRetryable(),
+                errorCode: $reconciliationResult->errorCodeOrFail(),
+                httpStatus: $reconciliationResult->isRetryable() ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_CONFLICT,
+                retryable: $reconciliationResult->isRetryable(),
             );
         }
 
         return self::operationalResponse(
-            code: self::HTTP_OK,
-            status: self::STATUS_SUCCESS,
-            result: ['outcome' => $outcome->value],
+            httpStatus: self::HTTP_OK,
+            operationStatus: self::STATUS_SUCCESS,
+            result: ['outcome' => $reconciliationOutcome->value],
         );
     }
 
@@ -131,26 +131,26 @@ final class OperationalRequests
         PluginPermissions::require($kirby, 'lifecycle.retry');
 
         try {
-            $pageUuid = OrderData::pageUuid($orderId);
+            $orderPageUuid = OrderData::pageUuid($orderId);
             $deliveryId = OrderData::text($deliveryId, 255);
         } catch (OrderDataException) {
             return self::operationalFailure(OrderErrorCode::DATA_INVALID, self::HTTP_BAD_REQUEST);
         }
 
-        $result = (new OrderHookDispatcher($kirby))->retryFailed($pageUuid, $deliveryId);
-        $errorCode = $result->errorCode();
+        $deliveryResult = (new OrderHookDispatcher($kirby))->retryFailed($orderPageUuid, $deliveryId);
+        $errorCode = $deliveryResult->errorCode();
 
         if ($errorCode !== null) {
             return self::operationalFailure(
                 errorCode: $errorCode,
-                code: $result->isRetryable() ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_CONFLICT,
-                retryable: $result->isRetryable(),
+                httpStatus: $deliveryResult->isRetryable() ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_CONFLICT,
+                retryable: $deliveryResult->isRetryable(),
             );
         }
 
         return self::operationalResponse(
-            code: self::HTTP_OK,
-            status: self::STATUS_SUCCESS,
+            httpStatus: self::HTTP_OK,
+            operationStatus: self::STATUS_SUCCESS,
             result: ['delivered' => true],
         );
     }
@@ -162,17 +162,17 @@ final class OperationalRequests
         PluginPermissions::require($kirby, 'orders.delete');
 
         try {
-            $pageUuid = OrderData::pageUuid($orderId);
+            $orderPageUuid = OrderData::pageUuid($orderId);
         } catch (OrderDataException) {
             return self::operationalFailure(OrderErrorCode::DATA_INVALID, self::HTTP_BAD_REQUEST);
         }
 
         try {
-            $deleted = (new RuntimeFactory($kirby))->orderPageStore()->deleteManually($pageUuid);
+            $deleted = (new RuntimeFactory($kirby))->orderPageStore()->deleteManually($orderPageUuid);
         } catch (OrderStorageException $error) {
             return self::operationalFailure(
                 errorCode: $error->errorCode(),
-                code: $error->isRetryable() ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_CONFLICT,
+                httpStatus: $error->isRetryable() ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_CONFLICT,
                 retryable: $error->isRetryable(),
             );
         }
@@ -184,8 +184,8 @@ final class OperationalRequests
         }
 
         return self::operationalResponse(
-            code: self::HTTP_OK,
-            status: self::STATUS_SUCCESS,
+            httpStatus: self::HTTP_OK,
+            operationStatus: self::STATUS_SUCCESS,
             result: ['deleted' => true],
         );
     }
@@ -196,17 +196,17 @@ final class OperationalRequests
         PluginPermissions::require($kirby, 'housekeeping.run');
 
         try {
-            $outcome = (new RuntimeFactory($kirby))->housekeepingRunner()->run();
+            $housekeepingRunOutcome = (new RuntimeFactory($kirby))->housekeepingRunner()->run();
         } catch (ConfigurationException $error) {
             return self::operationalFailure($error->errorCode(), self::HTTP_CONFLICT);
         } catch (HousekeepingException $error) {
-            $code = $error->errorCode() === HousekeepingErrorCode::LOCKED
+            $httpStatus = $error->errorCode() === HousekeepingErrorCode::LOCKED
                 ? self::HTTP_CONFLICT
                 : self::HTTP_SERVICE_UNAVAILABLE;
 
             return self::operationalFailure(
                 errorCode: $error->errorCode(),
-                code: $code,
+                httpStatus: $httpStatus,
                 retryable: $error->errorCode() === HousekeepingErrorCode::LOCKED,
             );
         } catch (Throwable) {
@@ -215,15 +215,15 @@ final class OperationalRequests
             return self::operationalFailure(HousekeepingErrorCode::RUN_FAILED, self::HTTP_SERVICE_UNAVAILABLE);
         }
 
-        $result = $outcome->toArray();
-        $errorCode = $outcome->errorCode();
+        $result = $housekeepingRunOutcome->toArray();
+        $errorCode = $housekeepingRunOutcome->errorCode();
 
-        if ($outcome->status() === HousekeepingRunStatus::Failed) {
+        if ($housekeepingRunOutcome->status() === HousekeepingRunStatus::Failed) {
             // A failed run has no operation result; partial failures below retain
             // their sanitized counters because the batch itself completed.
             return self::operationalFailure(
                 errorCode: $errorCode ?? HousekeepingErrorCode::RUN_FAILED,
-                code: self::HTTP_SERVICE_UNAVAILABLE,
+                httpStatus: self::HTTP_SERVICE_UNAVAILABLE,
             );
         }
 
@@ -232,8 +232,8 @@ final class OperationalRequests
         unset($result['status'], $result['errorCode']);
 
         return self::operationalResponse(
-            code: self::HTTP_OK,
-            status: $outcome->status()->value,
+            httpStatus: self::HTTP_OK,
+            operationStatus: $housekeepingRunOutcome->status()->value,
             result: $result,
             error: $errorCode === null ? null : self::operationalError($errorCode),
         );
@@ -245,7 +245,7 @@ final class OperationalRequests
         PluginPermissions::require($kirby, 'diagnostics.read');
 
         try {
-            $report = (new RuntimeFactory($kirby))->remoteDiagnostics()->run();
+            $diagnosticReport = (new RuntimeFactory($kirby))->remoteDiagnostics()->run();
         } catch (ConfigurationException $error) {
             return self::operationalFailure($error->errorCode(), self::HTTP_CONFLICT);
         } catch (Throwable) {
@@ -256,9 +256,9 @@ final class OperationalRequests
 
         // Failed checks are report findings; the explicit diagnostic operation itself completed successfully.
         return self::operationalResponse(
-            code: self::HTTP_OK,
-            status: self::STATUS_SUCCESS,
-            result: $report->toArray(),
+            httpStatus: self::HTTP_OK,
+            operationStatus: self::STATUS_SUCCESS,
+            result: $diagnosticReport->toArray(),
         );
     }
 
@@ -269,26 +269,26 @@ final class OperationalRequests
         PluginPermissions::require($kirby, 'prices.read');
 
         try {
-            $runtime = new RuntimeFactory($kirby);
-            $currency = $runtime->settings()->currency();
+            $runtimeFactory = new RuntimeFactory($kirby);
+            $currency = $runtimeFactory->settings()->currency();
 
             if ($currency === null) {
                 return self::operationalFailure(PriceCatalogueErrorCode::CONFIGURATION_INVALID, self::HTTP_CONFLICT);
             }
 
-            $state = $runtime->stripePriceCatalogue()->refresh($currency);
+            $catalogueState = $runtimeFactory->stripePriceCatalogue()->refresh($currency);
         } catch (ConfigurationException $error) {
             return self::operationalFailure($error->errorCode(), self::HTTP_CONFLICT);
         }
 
-        if ($state->error() !== null) {
+        if ($catalogueState->error() !== null) {
             return self::operationalFailure(PriceCatalogueErrorCode::REFRESH_FAILED, self::HTTP_SERVICE_UNAVAILABLE);
         }
 
         return self::operationalResponse(
-            code: self::HTTP_OK,
-            status: self::STATUS_SUCCESS,
-            result: ['catalogueStatus' => $state->status()],
+            httpStatus: self::HTTP_OK,
+            operationStatus: self::STATUS_SUCCESS,
+            result: ['catalogueStatus' => $catalogueState->status()],
         );
     }
 
@@ -299,27 +299,27 @@ final class OperationalRequests
         PluginPermissions::require($kirby, 'taxCodes.read');
 
         try {
-            $state = (new RuntimeFactory($kirby))->taxCodeCatalogue()->refresh();
+            $catalogueState = (new RuntimeFactory($kirby))->taxCodeCatalogue()->refresh();
         } catch (ConfigurationException $error) {
             return self::operationalFailure($error->errorCode(), self::HTTP_CONFLICT);
         }
 
-        if ($state->error() !== null) {
+        if ($catalogueState->error() !== null) {
             return self::operationalFailure(TaxCodeCatalogueErrorCode::REFRESH_FAILED, self::HTTP_SERVICE_UNAVAILABLE);
         }
 
         return self::operationalResponse(
-            code: self::HTTP_OK,
-            status: self::STATUS_SUCCESS,
-            result: ['catalogueStatus' => $state->status()],
+            httpStatus: self::HTTP_OK,
+            operationStatus: self::STATUS_SUCCESS,
+            result: ['catalogueStatus' => $catalogueState->status()],
         );
     }
 
     /** @return array{code: int, status: string, result: null, error: array{code: string, retryable: bool}} */
-    private static function operationalFailure(string $errorCode, int $code, bool $retryable = false): array
+    private static function operationalFailure(string $errorCode, int $httpStatus, bool $retryable = false): array
     {
         return [
-            'code' => $code,
+            'code' => $httpStatus,
             'status' => self::STATUS_FAILED,
             'result' => null,
             'error' => self::operationalError($errorCode, $retryable),
@@ -332,14 +332,14 @@ final class OperationalRequests
      * @return array{code: int, status: string, result: array<string, mixed>, error: array{code: string, retryable: bool}|null}
      */
     private static function operationalResponse(
-        int $code,
-        string $status,
+        int $httpStatus,
+        string $operationStatus,
         array $result,
         ?array $error = null,
     ): array {
         return [
-            'code' => $code,
-            'status' => $status,
+            'code' => $httpStatus,
+            'status' => $operationStatus,
             'result' => $result,
             'error' => $error,
         ];

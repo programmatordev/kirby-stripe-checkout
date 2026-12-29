@@ -47,17 +47,17 @@ final class OrdersSection
     public static function response(App $kirby): array
     {
         try {
-            $query = self::query($kirby);
-            $listing = new OrderListing($kirby);
-            $result = $listing->query($query);
+            $orderListQuery = self::query($kirby);
+            $orderListing = new OrderListing($kirby);
+            $orderListResult = $orderListing->query($orderListQuery);
         } catch (InvalidArgumentException|OrderQueryException $error) {
-            $query = new OrderListQuery();
+            $orderListQuery = new OrderListQuery();
 
             return [
                 'data' => [],
                 'error' => self::errorMessage($error),
-                'filters' => self::filters($query),
-                'options' => self::options($query),
+                'filters' => self::filters($orderListQuery),
+                'options' => self::options($orderListQuery),
                 'pagination' => self::pagination(new Pagination([
                     'limit' => OrderListing::LIMIT,
                     'page' => 1,
@@ -69,36 +69,36 @@ final class OrdersSection
         $orderTable = new OrderTable($kirby);
         $data = [];
 
-        foreach ($result->summaries() as $summary) {
+        foreach ($orderListResult->summaries() as $orderSummary) {
             // Reuse Kirby's native Page item identity and detail metadata for each collection row.
             $item = (new PageItem(
-                page: $summary->orderPage(),
+                page: $orderSummary->orderPage(),
                 image: false,
                 layout: 'table',
-                text: $summary->orderNumber(),
+                text: $orderSummary->orderNumber(),
             ))->props();
             $data[] = [
                 ...$item,
-                ...$orderTable->cells($summary),
-                'createdAt' => $orderTable->formattedDate($summary->createdAt()),
+                ...$orderTable->cells($orderSummary),
+                'createdAt' => $orderTable->formattedDate($orderSummary->createdAt()),
             ];
         }
 
         return [
             'data' => $data,
             'error' => null,
-            'filters' => self::filters($query),
-            'options' => self::options($query),
-            'pagination' => self::pagination($result->pagination()),
+            'filters' => self::filters($orderListQuery),
+            'options' => self::options($orderListQuery),
+            'pagination' => self::pagination($orderListResult->pagination()),
         ];
     }
 
-    public static function filteredUrl(OrderListQuery $query): string
+    public static function filteredUrl(OrderListQuery $orderListQuery): string
     {
         $parameters = ['tab' => 'orders'];
 
         // The Orders tab restores multiselect filters from comma-separated URL values.
-        foreach (self::filters($query) as $name => $values) {
+        foreach (self::filters($orderListQuery) as $name => $values) {
             if ($values !== []) {
                 $parameters[$name] = implode(',', $values);
             }
@@ -111,10 +111,10 @@ final class OrdersSection
     {
         $requestQuery = $kirby->request()->query();
         $checkoutStatus = $requestQuery->get('checkoutStatus');
-        $payment = $requestQuery->get('payment');
+        $paymentStatus = $requestQuery->get('payment');
         $refundStatus = $requestQuery->get('refundStatus');
-        $dispute = $requestQuery->get('dispute');
-        $attention = $requestQuery->get('attention');
+        $disputeStatus = $requestQuery->get('dispute');
+        $attentionFilters = $requestQuery->get('attention');
 
         return new OrderListQuery(
             page: self::page($requestQuery->get('page')),
@@ -124,7 +124,7 @@ final class OrdersSection
                 static fn(string $value): ?CheckoutStatus => CheckoutStatus::tryFrom($value),
             ) ?? [],
             paymentStatuses: self::parseFilters(
-                $payment,
+                $paymentStatus,
                 static fn(string $value): ?PaymentStatus => PaymentStatus::tryFrom($value),
             ) ?? [],
             refundStatuses: self::parseFilters(
@@ -132,11 +132,11 @@ final class OrdersSection
                 static fn(string $value): ?RefundStatus => RefundStatus::tryFrom($value),
             ) ?? [],
             disputeStatuses: self::parseFilters(
-                $dispute,
+                $disputeStatus,
                 static fn(string $value): ?DisputeStatus => DisputeStatus::tryFrom($value),
             ) ?? [],
             attentionFilters: self::parseFilters(
-                $attention,
+                $attentionFilters,
                 static fn(string $value): ?OrderAttentionFilter => OrderAttentionFilter::tryFrom($value),
             ) ?? [],
         );
@@ -151,40 +151,40 @@ final class OrdersSection
      *     refundStatus: list<string>
      * }
      */
-    private static function filters(OrderListQuery $query): array
+    private static function filters(OrderListQuery $orderListQuery): array
     {
         return [
             'attention' => array_map(
-                static fn(OrderAttentionFilter $filter): string => $filter->value,
-                $query->attentionFilters(),
+                static fn(OrderAttentionFilter $attentionFilter): string => $attentionFilter->value,
+                $orderListQuery->attentionFilters(),
             ),
             'checkoutStatus' => array_map(
-                static fn(CheckoutStatus $status): string => $status->value,
-                $query->checkoutStatuses(),
+                static fn(CheckoutStatus $checkoutStatus): string => $checkoutStatus->value,
+                $orderListQuery->checkoutStatuses(),
             ),
             'dispute' => array_map(
-                static fn(DisputeStatus $status): string => $status->value,
-                $query->disputeStatuses(),
+                static fn(DisputeStatus $disputeStatus): string => $disputeStatus->value,
+                $orderListQuery->disputeStatuses(),
             ),
             'payment' => array_map(
-                static fn(PaymentStatus $status): string => $status->value,
-                $query->paymentStatuses(),
+                static fn(PaymentStatus $paymentStatus): string => $paymentStatus->value,
+                $orderListQuery->paymentStatuses(),
             ),
             'refundStatus' => array_map(
-                static fn(RefundStatus $status): string => $status->value,
-                $query->refundStatuses(),
+                static fn(RefundStatus $refundStatus): string => $refundStatus->value,
+                $orderListQuery->refundStatuses(),
             ),
         ];
     }
 
     /** @return array<string, mixed> */
-    private static function options(OrderListQuery $query): array
+    private static function options(OrderListQuery $orderListQuery): array
     {
         return [
             'add' => false,
             'batch' => false,
             'columns' => OrderTable::columns(dateField: 'createdAt', dateLabelKey: 'orders.fields.createdAt'),
-            'empty' => self::translation(self::isFiltered($query)
+            'empty' => self::translation(self::isFiltered($orderListQuery)
                 ? 'orders.index.emptyFiltered'
                 : 'orders.index.empty'),
             'headline' => self::translation('orders.title'),
@@ -199,14 +199,14 @@ final class OrdersSection
         ];
     }
 
-    private static function isFiltered(OrderListQuery $query): bool
+    private static function isFiltered(OrderListQuery $orderListQuery): bool
     {
-        return $query->search() !== null
-            || $query->checkoutStatuses() !== []
-            || $query->paymentStatuses() !== []
-            || $query->refundStatuses() !== []
-            || $query->disputeStatuses() !== []
-            || $query->attentionFilters() !== [];
+        return $orderListQuery->search() !== null
+            || $orderListQuery->checkoutStatuses() !== []
+            || $orderListQuery->paymentStatuses() !== []
+            || $orderListQuery->refundStatuses() !== []
+            || $orderListQuery->disputeStatuses() !== []
+            || $orderListQuery->attentionFilters() !== [];
     }
 
     /**

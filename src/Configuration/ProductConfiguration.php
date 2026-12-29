@@ -15,17 +15,17 @@ use ProgrammatorDev\StripeCheckout\Product\ProductResolverInterface;
 final readonly class ProductConfiguration
 {
     public function __construct(
-        private ProductResolverInterface|Closure|null $resolver,
-        private ProductFields $fields,
+        private ProductResolverInterface|Closure|null $productResolver,
+        private ProductFields $productFields,
     ) {}
 
     public function resolver(): ProductResolverInterface|Closure|null
     {
-        return $this->resolver;
+        return $this->productResolver;
     }
 
     public function fields(): ProductFields
     {
-        return $this->fields;
+        return $this->productFields;
     }
 }

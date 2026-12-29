@@ -45,13 +45,13 @@ final readonly class RemoteDiagnostics
             ? $this->remoteFailure('stripeWebhook', $accountFailure)
             : $this->webhookCheck($accountMode);
 
-        $report = new DiagnosticReport($checkedAt, [
+        $diagnosticReport = new DiagnosticReport($checkedAt, [
             $accountCheck,
             $webhookCheck,
         ]);
-        $this->store->write($report);
+        $this->store->write($diagnosticReport);
 
-        return $report;
+        return $diagnosticReport;
     }
 
     public function latest(): ?DiagnosticReport
@@ -111,12 +111,12 @@ final readonly class RemoteDiagnostics
 
         $matches = array_values(array_filter(
             $endpoints,
-            static fn(WebhookEndpointRecord $endpoint): bool => self::normalizeWebhookUrl($endpoint->url()) === $canonicalUrl,
+            static fn(WebhookEndpointRecord $webhookEndpointRecord): bool => self::normalizeWebhookUrl($webhookEndpointRecord->url()) === $canonicalUrl,
         ));
-        $mode = $accountMode ?? $this->configuredMode;
+        $credentialMode = $accountMode ?? $this->configuredMode;
 
         if ($matches === []) {
-            if ($mode === CredentialMode::Unknown) {
+            if ($credentialMode === CredentialMode::Unknown) {
                 return new DiagnosticCheck(
                     code: 'stripeWebhook',
                     status: DiagnosticStatus::NotVerifiable,
@@ -128,18 +128,18 @@ final readonly class RemoteDiagnostics
             // A missing live endpoint blocks deliveries; test mode can still use local Stripe CLI forwarding.
             return new DiagnosticCheck(
                 code: 'stripeWebhook',
-                status: $mode === CredentialMode::Live ? DiagnosticStatus::Fail : DiagnosticStatus::Warning,
+                status: $credentialMode === CredentialMode::Live ? DiagnosticStatus::Fail : DiagnosticStatus::Warning,
                 messageKey: 'stripeWebhook.missing',
                 context: [
-                    'mode' => $mode->value,
+                    'mode' => $credentialMode->value,
                     'url' => $this->canonicalWebhookUrl,
                 ],
-                affectedOperations: $mode === CredentialMode::Live ? [AffectedOperation::WEBHOOK] : [],
+                affectedOperations: $credentialMode === CredentialMode::Live ? [AffectedOperation::WEBHOOK] : [],
             );
         }
 
-        if ($mode === CredentialMode::Unknown) {
-            $mode = $matches[0]->liveMode() ? CredentialMode::Live : CredentialMode::Test;
+        if ($credentialMode === CredentialMode::Unknown) {
+            $credentialMode = $matches[0]->liveMode() ? CredentialMode::Live : CredentialMode::Test;
         }
 
         $disabled = 0;
@@ -148,8 +148,8 @@ final readonly class RemoteDiagnostics
         $missingEvents = [];
         $validEndpointCount = 0;
 
-        foreach ($matches as $endpoint) {
-            if ($endpoint->status() !== self::WEBHOOK_STATUS_ENABLED) {
+        foreach ($matches as $webhookEndpointRecord) {
+            if ($webhookEndpointRecord->status() !== self::WEBHOOK_STATUS_ENABLED) {
                 $disabled++;
 
                 continue;
@@ -157,19 +157,19 @@ final readonly class RemoteDiagnostics
 
             $invalid = false;
 
-            if ($endpoint->liveMode() !== ($mode === CredentialMode::Live)) {
+            if ($webhookEndpointRecord->liveMode() !== ($credentialMode === CredentialMode::Live)) {
                 $modeMismatches++;
                 $invalid = true;
             }
 
             // Matching the SDK's pinned version keeps webhook payloads compatible with the parser.
             // https://docs.stripe.com/api/webhook_endpoints/object#webhook_endpoint_object-api_version
-            if ($endpoint->apiVersion() !== ApiVersion::CURRENT) {
+            if ($webhookEndpointRecord->apiVersion() !== ApiVersion::CURRENT) {
                 $apiVersionMismatches++;
                 $invalid = true;
             }
 
-            $endpointMissingEvents = $this->missingEvents($endpoint);
+            $endpointMissingEvents = $this->missingEvents($webhookEndpointRecord);
 
             if ($endpointMissingEvents !== []) {
                 $missingEvents = array_values(array_unique([...$missingEvents, ...$endpointMissingEvents]));
@@ -186,7 +186,7 @@ final readonly class RemoteDiagnostics
             'disabled' => (string) $disabled,
             'matches' => (string) count($matches),
             'missingEvents' => $missingEvents === [] ? '—' : implode(', ', $missingEvents),
-            'mode' => $mode->value,
+            'mode' => $credentialMode->value,
             'modeMismatches' => (string) $modeMismatches,
             'url' => $this->canonicalWebhookUrl,
         ];
@@ -194,10 +194,10 @@ final readonly class RemoteDiagnostics
         if ($validEndpointCount === 0) {
             return new DiagnosticCheck(
                 code: 'stripeWebhook',
-                status: $mode === CredentialMode::Live ? DiagnosticStatus::Fail : DiagnosticStatus::Warning,
+                status: $credentialMode === CredentialMode::Live ? DiagnosticStatus::Fail : DiagnosticStatus::Warning,
                 messageKey: 'stripeWebhook.incomplete',
                 context: $context,
-                affectedOperations: $mode === CredentialMode::Live ? [AffectedOperation::WEBHOOK] : [],
+                affectedOperations: $credentialMode === CredentialMode::Live ? [AffectedOperation::WEBHOOK] : [],
             );
         }
 
@@ -219,9 +219,9 @@ final readonly class RemoteDiagnostics
     }
 
     /** @return list<string> */
-    private function missingEvents(WebhookEndpointRecord $endpoint): array
+    private function missingEvents(WebhookEndpointRecord $webhookEndpointRecord): array
     {
-        $enabledEvents = $endpoint->enabledEvents();
+        $enabledEvents = $webhookEndpointRecord->enabledEvents();
 
         return in_array('*', $enabledEvents, true)
             ? []
@@ -230,7 +230,7 @@ final readonly class RemoteDiagnostics
 
     private function remoteFailure(string $code, DiagnosticsException $error): DiagnosticCheck
     {
-        $status = match ($error->errorCode()) {
+        $diagnosticStatus = match ($error->errorCode()) {
             DiagnosticsErrorCode::PERMISSION_DENIED,
             DiagnosticsErrorCode::REMOTE_UNAVAILABLE => DiagnosticStatus::NotVerifiable,
             default => DiagnosticStatus::Fail,
@@ -242,7 +242,7 @@ final readonly class RemoteDiagnostics
             DiagnosticsErrorCode::REMOTE_REJECTED => 'remote.rejected',
             default => 'remote.incompatible',
         };
-        // A failed diagnostic read does not prove commerce is unavailable; rejected credentials do.
+        // Only rejected credentials establish that dependent Stripe operations are unavailable.
         $affectedOperations = match (true) {
             $error->errorCode() !== DiagnosticsErrorCode::AUTHENTICATION_FAILED => [],
             $code === 'stripeAccount' => AffectedOperation::STRIPE_SERVER_OPERATIONS,
@@ -251,7 +251,7 @@ final readonly class RemoteDiagnostics
 
         return new DiagnosticCheck(
             code: $code,
-            status: $status,
+            status: $diagnosticStatus,
             messageKey: $messageKey,
             context: ['code' => $error->errorCode()],
             affectedOperations: $affectedOperations,

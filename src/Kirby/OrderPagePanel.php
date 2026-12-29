@@ -247,7 +247,7 @@ final class OrderPagePanel extends Page
     public function refundRequiresActionNotice(): string
     {
         return $this->refundNotice(
-            status: Refund::STATUS_REQUIRES_ACTION,
+            stripeRefundStatus: Refund::STATUS_REQUIRES_ACTION,
             translationKey: 'orders.refundAttention.requiresAction',
         );
     }
@@ -255,7 +255,7 @@ final class OrderPagePanel extends Page
     public function refundFailureNotice(): string
     {
         return $this->refundNotice(
-            status: Refund::STATUS_FAILED,
+            stripeRefundStatus: Refund::STATUS_FAILED,
             translationKey: 'orders.refundAttention.failed',
             reasonField: 'failureReason',
         );
@@ -718,7 +718,7 @@ final class OrderPagePanel extends Page
         return $value === null ? null : $moneyFormatter->format($value, $currency, $panelLocale);
     }
 
-    private function refundNotice(string $status, string $translationKey, ?string $reasonField = null): string
+    private function refundNotice(string $stripeRefundStatus, string $translationKey, ?string $reasonField = null): string
     {
         $model = $this->model;
 
@@ -732,7 +732,7 @@ final class OrderPagePanel extends Page
         foreach (self::list($this->orderData($model)['refunds'] ?? null) as $value) {
             $refund = self::map($value);
 
-            if (($refund['status'] ?? null) !== $status) {
+            if (($refund['status'] ?? null) !== $stripeRefundStatus) {
                 continue;
             }
 

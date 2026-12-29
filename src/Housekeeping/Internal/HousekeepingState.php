@@ -53,12 +53,12 @@ final readonly class HousekeepingState
         );
     }
 
-    public function withOutcome(HousekeepingRunOutcome $outcome): self
+    public function withOutcome(HousekeepingRunOutcome $housekeepingRunOutcome): self
     {
         return new self(
             continueAfterPageUuid: $this->continueAfterPageUuid,
-            lastAttempt: $outcome,
-            lastSuccess: $outcome->status() === HousekeepingRunStatus::Success ? $outcome : $this->lastSuccess,
+            lastAttempt: $housekeepingRunOutcome,
+            lastSuccess: $housekeepingRunOutcome->status() === HousekeepingRunStatus::Success ? $housekeepingRunOutcome : $this->lastSuccess,
         );
     }
 

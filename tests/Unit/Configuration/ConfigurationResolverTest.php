@@ -29,17 +29,17 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testRetentionDefaultsPageValuesAndPhpLocks(): void
     {
-        $resolver = new ConfigurationResolver();
-        $defaults = $resolver->settings([]);
+        $configurationResolver = new ConfigurationResolver();
+        $defaults = $configurationResolver->settings([]);
         $this->assertTrue($defaults->cleanupIncompleteOrders());
         $this->assertSame(7, $defaults->incompleteOrderRetentionDays());
         $this->assertTrue($defaults->cleanupUnpaidOrders());
         $this->assertSame(30, $defaults->unpaidOrderRetentionDays());
-        $page = new PageSettings(cleanupIncompleteOrders: 'false', incompleteOrderRetentionDays: '14', cleanupUnpaidOrders: 'false', unpaidOrderRetentionDays: '60');
-        $settings = $resolver->settings([
+        $pageSettings = new PageSettings(cleanupIncompleteOrders: 'false', incompleteOrderRetentionDays: '14', cleanupUnpaidOrders: 'false', unpaidOrderRetentionDays: '60');
+        $settings = $configurationResolver->settings([
             self::PREFIX . '.settings.cleanupIncompleteOrders' => true,
             self::PREFIX . '.settings.unpaidOrderRetentionDays' => 90,
-        ], $page);
+        ], $pageSettings);
         $this->assertTrue($settings->cleanupIncompleteOrders());
         $this->assertSame(14, $settings->incompleteOrderRetentionDays());
         $this->assertFalse($settings->cleanupUnpaidOrders());
@@ -53,9 +53,9 @@ final class ConfigurationResolverTest extends TestCase
     #[DataProvider('pageRetentionValues')]
     public function testNormalizesPageRetentionValuesAtTheInputBoundary(string $name, mixed $value, bool|int|null $expected): void
     {
-        $page = new PageSettings(...[$name => $value]);
+        $pageSettings = new PageSettings(...[$name => $value]);
 
-        $this->assertSame($expected, $page->value($name));
+        $this->assertSame($expected, $pageSettings->value($name));
     }
 
     /** @return iterable<string, array{string, mixed, bool|int|null}> */
@@ -139,16 +139,16 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testOrderNumberFormatterSupportsDottedOptionsAndValidatesTheGroup(): void
     {
-        $resolver = new ConfigurationResolver();
+        $configurationResolver = new ConfigurationResolver();
         $formatter = static fn(string $uuid): string => 'CUSTOM';
         $options = [self::PREFIX . '.orders.numberFormatter' => $formatter];
-        $this->assertSame($formatter, $resolver->orderNumberFormatter($options));
-        $this->assertNull($resolver->orderNumberFormatter([]));
+        $this->assertSame($formatter, $configurationResolver->orderNumberFormatter($options));
+        $this->assertNull($configurationResolver->orderNumberFormatter([]));
         $invalid = [null, false, ['numberFormatter' => 'trim']];
 
         foreach ($invalid as $orders) {
             try {
-                $resolver->orderNumberFormatter([self::PREFIX => ['orders' => $orders]]);
+                $configurationResolver->orderNumberFormatter([self::PREFIX => ['orders' => $orders]]);
                 $this->fail('Expected invalid Order options to be rejected.');
             } catch (ConfigurationException $error) {
                 $this->assertContains($error->path(), ['orders', 'orders.numberFormatter']);
@@ -160,16 +160,16 @@ final class ConfigurationResolverTest extends TestCase
     {
         $configurationResolver = new ConfigurationResolver();
         $settings = $configurationResolver->settings([]);
-        $stripe = $configurationResolver->stripe([]);
-        $priceSource = $settings->setting('priceSource');
+        $stripeConfiguration = $configurationResolver->stripe([]);
+        $priceSourceSetting = $settings->setting('priceSource');
 
         $this->assertSame(PriceSource::Kirby, $settings->priceSource());
-        $this->assertNotNull($priceSource);
-        $this->assertSame(PriceSource::Kirby->value, $priceSource->value());
-        $this->assertSame(SettingSource::InternalDefault, $priceSource->source());
-        $this->assertFalse($priceSource->isLocked());
-        $this->assertFalse($priceSource->hasShadowedValue());
-        $this->assertNull($priceSource->shadowedValue());
+        $this->assertNotNull($priceSourceSetting);
+        $this->assertSame(PriceSource::Kirby->value, $priceSourceSetting->value());
+        $this->assertSame(SettingSource::InternalDefault, $priceSourceSetting->source());
+        $this->assertFalse($priceSourceSetting->isLocked());
+        $this->assertFalse($priceSourceSetting->hasShadowedValue());
+        $this->assertNull($priceSourceSetting->shadowedValue());
         $this->assertNull($settings->currency());
         $this->assertNull($settings->defaultRequiresShipping());
         $this->assertSame('hosted', $settings->uiMode()->value);
@@ -185,9 +185,9 @@ final class ConfigurationResolverTest extends TestCase
         $this->assertFalse($settings->promotionsConsent());
         $this->assertSame([], $settings->customFields());
         $this->assertFalse($settings->allowPromotionCodes());
-        $this->assertFalse($stripe->hasSecretKey());
-        $this->assertFalse($stripe->hasPublishableKey());
-        $this->assertFalse($stripe->hasWebhookSecret());
+        $this->assertFalse($stripeConfiguration->hasSecretKey());
+        $this->assertFalse($stripeConfiguration->hasPublishableKey());
+        $this->assertFalse($stripeConfiguration->hasWebhookSecret());
     }
 
     public function testResolvesNestedPhpConfigurationAndProvenance(): void
@@ -208,20 +208,20 @@ final class ConfigurationResolverTest extends TestCase
         ];
         $configurationResolver = new ConfigurationResolver();
         $settings = $configurationResolver->settings($options);
-        $stripe = $configurationResolver->stripe($options);
-        $setting = $settings->setting('priceSource');
+        $stripeConfiguration = $configurationResolver->stripe($options);
+        $priceSourceSetting = $settings->setting('priceSource');
 
         $this->assertSame(PriceSource::Stripe, $settings->priceSource());
         $this->assertSame('EUR', $settings->currency());
         $this->assertFalse($settings->defaultRequiresShipping());
-        $this->assertNotNull($setting);
-        $this->assertSame(SettingSource::Php, $setting->source());
-        $this->assertTrue($setting->isLocked());
-        $this->assertTrue($stripe->hasSecretKey());
-        $this->assertTrue($stripe->hasPublishableKey());
-        $this->assertTrue($stripe->hasWebhookSecret());
-        $this->assertSame(CredentialMode::Test, $stripe->secretKeyMode());
-        $this->assertSame(CredentialMode::Test, $stripe->publishableKeyMode());
+        $this->assertNotNull($priceSourceSetting);
+        $this->assertSame(SettingSource::Php, $priceSourceSetting->source());
+        $this->assertTrue($priceSourceSetting->isLocked());
+        $this->assertTrue($stripeConfiguration->hasSecretKey());
+        $this->assertTrue($stripeConfiguration->hasPublishableKey());
+        $this->assertTrue($stripeConfiguration->hasWebhookSecret());
+        $this->assertSame(CredentialMode::Test, $stripeConfiguration->secretKeyMode());
+        $this->assertSame(CredentialMode::Test, $stripeConfiguration->publishableKeyMode());
     }
 
     public function testResolvesFullyDottedConfiguration(): void
@@ -252,7 +252,7 @@ final class ConfigurationResolverTest extends TestCase
         ];
         $configurationResolver = new ConfigurationResolver();
         $settings = $configurationResolver->settings($options);
-        $stripe = $configurationResolver->stripe($options);
+        $stripeConfiguration = $configurationResolver->stripe($options);
 
         $this->assertSame(PriceSource::Stripe, $settings->priceSource());
         $this->assertSame('USD', $settings->currency());
@@ -270,8 +270,8 @@ final class ConfigurationResolverTest extends TestCase
         $this->assertTrue($settings->promotionsConsent());
         $this->assertTrue($settings->allowPromotionCodes());
         $this->assertSame('reference', $settings->customFields()[0]->key());
-        $this->assertSame(CredentialMode::Unknown, $stripe->secretKeyMode());
-        $this->assertSame(CredentialMode::Unknown, $stripe->publishableKeyMode());
+        $this->assertSame(CredentialMode::Unknown, $stripeConfiguration->secretKeyMode());
+        $this->assertSame(CredentialMode::Unknown, $stripeConfiguration->publishableKeyMode());
     }
 
     public function testAcceptsStripesMaximumCustomFieldIdentifierLengths(): void
@@ -362,13 +362,13 @@ final class ConfigurationResolverTest extends TestCase
         ];
         $configurationResolver = new ConfigurationResolver();
         $settings = $configurationResolver->settings($options);
-        $stripe = $configurationResolver->stripe($options);
+        $stripeConfiguration = $configurationResolver->stripe($options);
 
         $this->assertSame(PriceSource::Stripe, $settings->priceSource());
         $this->assertSame('GBP', $settings->currency());
         $this->assertFalse($settings->defaultRequiresShipping());
-        $this->assertSame(CredentialMode::Live, $stripe->secretKeyMode());
-        $this->assertSame(CredentialMode::Live, $stripe->publishableKeyMode());
+        $this->assertSame(CredentialMode::Live, $stripeConfiguration->secretKeyMode());
+        $this->assertSame(CredentialMode::Live, $stripeConfiguration->publishableKeyMode());
     }
 
     public function testExplicitNullSettingFallsThroughToTheInternalDefault(): void
@@ -380,12 +380,12 @@ final class ConfigurationResolverTest extends TestCase
                 ],
             ],
         ]);
-        $setting = $settings->setting('priceSource');
+        $priceSourceSetting = $settings->setting('priceSource');
 
         $this->assertSame(PriceSource::Kirby, $settings->priceSource());
-        $this->assertNotNull($setting);
-        $this->assertSame(SettingSource::InternalDefault, $setting->source());
-        $this->assertFalse($setting->isLocked());
+        $this->assertNotNull($priceSourceSetting);
+        $this->assertSame(SettingSource::InternalDefault, $priceSourceSetting->source());
+        $this->assertFalse($priceSourceSetting->isLocked());
     }
 
     public function testResolvesLocalizedCustomFieldsFromPhpConfiguration(): void
@@ -436,10 +436,10 @@ final class ConfigurationResolverTest extends TestCase
         $this->assertSame('Manhã', $fields[1]->options()[0]->label());
         $this->assertSame('Afternoon', $fields[1]->options()[1]->label());
         $this->assertSame('morning', $fields[1]->defaultValue());
-        $customFieldSetting = $settings->setting('customFields');
-        $this->assertNotNull($customFieldSetting);
-        $this->assertTrue($customFieldSetting->isLocked());
-        $rawFields = $customFieldSetting->value();
+        $customFieldsSetting = $settings->setting('customFields');
+        $this->assertNotNull($customFieldsSetting);
+        $this->assertTrue($customFieldsSetting->isLocked());
+        $rawFields = $customFieldsSetting->value();
         $this->assertIsArray($rawFields);
         $rawField = $rawFields[0] ?? null;
         $this->assertIsArray($rawField);
@@ -549,9 +549,9 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testResolvesProductDefaultsAndDottedFieldOverrides(): void
     {
-        $resolver = static fn(): never => throw new LogicException('Not called.');
+        $productResolver = static fn(): never => throw new LogicException('Not called.');
         $products = (new ConfigurationResolver())->products([
-            self::PREFIX . '.products.resolver' => $resolver,
+            self::PREFIX . '.products.resolver' => $productResolver,
             self::PREFIX . '.products.fields.name' => 'productName',
             self::PREFIX . '.products.fields.description' => null,
             self::PREFIX . '.products.fields.images' => ['thumbnail', 'gallery'],
@@ -560,7 +560,7 @@ final class ConfigurationResolverTest extends TestCase
             self::PREFIX . '.products.fields.taxCode' => 'taxClass',
         ]);
 
-        $this->assertSame($resolver, $products->resolver());
+        $this->assertSame($productResolver, $products->resolver());
         $fields = $products->fields();
         $this->assertSame('productName', $fields->name());
         $this->assertNull($fields->description());
@@ -622,13 +622,13 @@ final class ConfigurationResolverTest extends TestCase
             [],
             new PageSettings(PriceSource::Stripe->value),
         );
-        $setting = $settings->setting('priceSource');
+        $priceSourceSetting = $settings->setting('priceSource');
 
         $this->assertSame(PriceSource::Stripe, $settings->priceSource());
-        $this->assertNotNull($setting);
-        $this->assertSame(SettingSource::Page, $setting->source());
-        $this->assertFalse($setting->isLocked());
-        $this->assertFalse($setting->hasShadowedValue());
+        $this->assertNotNull($priceSourceSetting);
+        $this->assertSame(SettingSource::Page, $priceSourceSetting->source());
+        $this->assertFalse($priceSourceSetting->isLocked());
+        $this->assertFalse($priceSourceSetting->hasShadowedValue());
     }
 
     public function testPhpSettingOverridesAndReportsThePageShadow(): void
@@ -641,17 +641,17 @@ final class ConfigurationResolverTest extends TestCase
             ],
             new PageSettings(PriceSource::Kirby->value),
         );
-        $setting = $settings->setting('priceSource');
+        $priceSourceSetting = $settings->setting('priceSource');
 
         $this->assertSame(PriceSource::Stripe, $settings->priceSource());
-        $this->assertNotNull($setting);
-        $this->assertSame(SettingSource::Php, $setting->source());
-        $this->assertTrue($setting->isLocked());
-        $this->assertTrue($setting->hasShadowedValue());
-        $this->assertSame(PriceSource::Kirby->value, $setting->shadowedValue());
+        $this->assertNotNull($priceSourceSetting);
+        $this->assertSame(SettingSource::Php, $priceSourceSetting->source());
+        $this->assertTrue($priceSourceSetting->isLocked());
+        $this->assertTrue($priceSourceSetting->hasShadowedValue());
+        $this->assertSame(PriceSource::Kirby->value, $priceSourceSetting->shadowedValue());
     }
 
-    public function testEveryCommerceSettingRetainsIndependentPageAndPhpProvenance(): void
+    public function testEveryStoreSettingRetainsIndependentPageAndPhpProvenance(): void
     {
         $settings = (new ConfigurationResolver())->settings(
             [
@@ -671,27 +671,27 @@ final class ConfigurationResolverTest extends TestCase
                 successDestination: '/page-success',
             ),
         );
-        $currency = $settings->setting('currency');
-        $shipping = $settings->setting('defaultRequiresShipping');
-        $uiMode = $settings->setting('uiMode');
-        $success = $settings->setting('successDestination');
+        $currencySetting = $settings->setting('currency');
+        $defaultRequiresShippingSetting = $settings->setting('defaultRequiresShipping');
+        $uiModeSetting = $settings->setting('uiMode');
+        $successDestinationSetting = $settings->setting('successDestination');
 
         $this->assertSame('USD', $settings->currency());
         $this->assertFalse($settings->defaultRequiresShipping());
-        $this->assertNotNull($currency);
-        $this->assertSame(SettingSource::Php, $currency->source());
-        $this->assertSame('EUR', $currency->shadowedValue());
-        $this->assertNotNull($shipping);
-        $this->assertSame(SettingSource::Php, $shipping->source());
-        $this->assertTrue($shipping->shadowedValue());
+        $this->assertNotNull($currencySetting);
+        $this->assertSame(SettingSource::Php, $currencySetting->source());
+        $this->assertSame('EUR', $currencySetting->shadowedValue());
+        $this->assertNotNull($defaultRequiresShippingSetting);
+        $this->assertSame(SettingSource::Php, $defaultRequiresShippingSetting->source());
+        $this->assertTrue($defaultRequiresShippingSetting->shadowedValue());
         $this->assertSame('embedded', $settings->uiMode()->value);
-        $this->assertNotNull($uiMode);
-        $this->assertSame(SettingSource::Php, $uiMode->source());
-        $this->assertSame('hosted', $uiMode->shadowedValue());
+        $this->assertNotNull($uiModeSetting);
+        $this->assertSame(SettingSource::Php, $uiModeSetting->source());
+        $this->assertSame('hosted', $uiModeSetting->shadowedValue());
         $this->assertSame('/php-success', $settings->successDestination());
-        $this->assertNotNull($success);
-        $this->assertSame(SettingSource::Php, $success->source());
-        $this->assertSame('/page-success', $success->shadowedValue());
+        $this->assertNotNull($successDestinationSetting);
+        $this->assertSame(SettingSource::Php, $successDestinationSetting->source());
+        $this->assertSame('/page-success', $successDestinationSetting->shadowedValue());
     }
 
     public function testInvalidPageSettingUsesTheSafePersistenceFailure(): void
@@ -1010,14 +1010,14 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testMismatchedKeysBlockCheckoutWithoutBlockingServerAccess(): void
     {
-        $stripe = (new ConfigurationResolver())->stripe([
+        $stripeConfiguration = (new ConfigurationResolver())->stripe([
             self::PREFIX . '.stripe.secretKey' => 'sk_test_private',
             self::PREFIX . '.stripe.publishableKey' => 'pk_live_public',
         ]);
-        $this->assertSame(CredentialMode::Test, $stripe->secretKeyMode());
+        $this->assertSame(CredentialMode::Test, $stripeConfiguration->secretKeyMode());
 
         try {
-            $stripe->requireMatchingKeyModes();
+            $stripeConfiguration->requireMatchingKeyModes();
             $this->fail('Expected Checkout to reject mismatched keys.');
         } catch (ConfigurationException $error) {
             $this->assertSame('configuration.credential_mode_mismatch', $error->errorCode());
@@ -1095,7 +1095,7 @@ final class ConfigurationResolverTest extends TestCase
 
     public function testCredentialConfigurationCannotLeakThroughDebuggingOrSerialization(): void
     {
-        $stripe = (new ConfigurationResolver())->stripe([
+        $stripeConfiguration = (new ConfigurationResolver())->stripe([
             self::PREFIX => [
                 'stripe' => [
                     'secretKey' => 'sk_test_private-value',
@@ -1106,7 +1106,7 @@ final class ConfigurationResolverTest extends TestCase
         ]);
 
         ob_start();
-        var_dump($stripe);
+        var_dump($stripeConfiguration);
         $debugOutput = ob_get_clean();
 
         $this->assertIsString($debugOutput);
@@ -1116,7 +1116,7 @@ final class ConfigurationResolverTest extends TestCase
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('Stripe credentials cannot be serialized.');
 
-        serialize($stripe);
+        serialize($stripeConfiguration);
     }
 
     public function testConfigurationErrorsDoNotRetainCredentialArgumentsInTheirTrace(): void

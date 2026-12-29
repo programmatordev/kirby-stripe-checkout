@@ -35,15 +35,15 @@ final readonly class CheckoutSettings
     }
 
     /** A reopened form still needs to present Checkout, even when the Order already contains the full Stripe request. */
-    public function requirePresentation(StripeConfiguration $stripe): ?string
+    public function requirePresentation(StripeConfiguration $stripeConfiguration): ?string
     {
         $this->requireCurrency();
-        $stripe->requireMatchingKeyModes();
+        $stripeConfiguration->requireMatchingKeyModes();
 
-        if ($stripe->hasSecretKey() === false) {
+        if ($stripeConfiguration->hasSecretKey() === false) {
             throw new ConfigurationException(ConfigurationErrorCode::CREDENTIAL_MISSING, 'stripe.secretKey');
         }
 
-        return $this->uiMode === UiMode::Embedded ? $stripe->requirePublishableKey() : null;
+        return $this->uiMode === UiMode::Embedded ? $stripeConfiguration->requirePublishableKey() : null;
     }
 }

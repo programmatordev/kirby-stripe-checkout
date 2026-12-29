@@ -11,7 +11,7 @@ final readonly class Configuration
 {
     public function __construct(
         private Settings $settings,
-        private StripeConfiguration $stripe,
+        private StripeConfiguration $stripeConfiguration,
     ) {}
 
     public function settings(): Settings
@@ -21,15 +21,15 @@ final readonly class Configuration
 
     public function stripe(): StripeConfiguration
     {
-        return $this->stripe;
+        return $this->stripeConfiguration;
     }
 
     /** Returns the publishable key for Embedded forms. A submission must pass the same checks before any new purchase. */
     public function requireNewPurchase(): ?string
     {
-        $publishableKey = $this->settings->checkoutSettings()->requirePresentation($this->stripe);
+        $publishableKey = $this->settings->checkoutSettings()->requirePresentation($this->stripeConfiguration);
 
-        if ($this->stripe->hasWebhookSecret() === false) {
+        if ($this->stripeConfiguration->hasWebhookSecret() === false) {
             throw new ConfigurationException(ConfigurationErrorCode::CREDENTIAL_MISSING, 'stripe.webhookSecret');
         }
 

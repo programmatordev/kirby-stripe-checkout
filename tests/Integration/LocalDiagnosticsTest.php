@@ -99,11 +99,11 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             'Configure the housekeeping command in cron, or run it manually now',
             $attention['housekeepingRun']['info'],
         );
-        $stripe = array_column($sections['stripe']['items'], null, 'id');
-        $this->assertSame('Last Stripe check', $stripe['remote-summary']['text']);
-        $this->assertSame('Not run yet', $stripe['remote-summary']['info']);
-        $this->assertSame('clock', $stripe['remote-summary']['image']['icon']);
-        $this->assertSame('info', $stripe['remote-summary']['theme']);
+        $stripeItems = array_column($sections['stripe']['items'], null, 'id');
+        $this->assertSame('Last Stripe check', $stripeItems['remote-summary']['text']);
+        $this->assertSame('Not run yet', $stripeItems['remote-summary']['info']);
+        $this->assertSame('clock', $stripeItems['remote-summary']['image']['icon']);
+        $this->assertSame('info', $stripeItems['remote-summary']['theme']);
         $this->assertArrayNotHasKey('configuration', $sections);
     }
 
@@ -183,7 +183,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     public function testRendersTheLatestSanitizedRemoteReportWithoutRunningIt(): void
     {
         $this->configureRemoteDiagnostics();
-        $report = new DiagnosticReport(
+        $diagnosticReport = new DiagnosticReport(
             checkedAt: new DateTimeImmutable('2026-11-15T12:00:00Z'),
             checks: [new DiagnosticCheck(
                 code: 'stripeAccount',
@@ -195,7 +195,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
                 ],
             )],
         );
-        (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($report);
+        (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($diagnosticReport);
 
         $response = DiagnosticsSection::response($this->kirby);
         $sections = array_column($response['sections'], null, 'name');
@@ -219,7 +219,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     public function testDoesNotShowRemoteReadinessForAnotherStripeConfiguration(): void
     {
         $this->configureRemoteDiagnostics();
-        $report = new DiagnosticReport(
+        $diagnosticReport = new DiagnosticReport(
             checkedAt: new DateTimeImmutable('2026-11-15T12:00:00Z'),
             checks: [
                 new DiagnosticCheck(
@@ -234,7 +234,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
                 ),
             ],
         );
-        (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($report);
+        (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($diagnosticReport);
         $summary = array_column(DiagnosticsSection::response($this->kirby)['summary']['reports'], 'label', 'value');
         $this->assertSame('Ready', $summary['Stripe account']);
         $this->assertSame('Ready', $summary['Webhooks']);
@@ -284,7 +284,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     public function testPreservesAStableRemoteFailureCodeWithoutATranslation(): void
     {
         $this->configureRemoteDiagnostics();
-        $report = new DiagnosticReport(
+        $diagnosticReport = new DiagnosticReport(
             checkedAt: new DateTimeImmutable('2026-11-15T12:00:00Z'),
             checks: [new DiagnosticCheck(
                 code: 'stripeAccount',
@@ -293,7 +293,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
                 context: ['code' => 'diagnostics.authentication_failed'],
             )],
         );
-        (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($report);
+        (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($diagnosticReport);
 
         $response = DiagnosticsSection::response($this->kirby);
         $sections = array_column($response['sections'], null, 'name');
@@ -322,7 +322,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     {
         $this->configureRemoteDiagnostics();
         $url = 'https://kirby-stripe-checkout.test/stripe-checkout/webhook';
-        $report = new DiagnosticReport(
+        $diagnosticReport = new DiagnosticReport(
             checkedAt: new DateTimeImmutable('2026-11-15T12:00:00Z'),
             checks: [new DiagnosticCheck(
                 code: 'stripeWebhook',
@@ -334,7 +334,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
                 ],
             )],
         );
-        (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($report);
+        (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($diagnosticReport);
 
         $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
         $attention = array_column($sections['attention']['items'], null, 'id');
@@ -351,10 +351,10 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
     public function testReportsDependenciesIncompleteCredentialsAndInitializedSettingsLocally(): void
     {
-        $report = (new LocalDiagnostics($this->kirby))->report();
-        $checks = $this->checks($report);
+        $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
+        $checks = $this->checks($diagnosticReport);
 
-        $this->assertSame(DiagnosticStatus::Warning, $report->status());
+        $this->assertSame(DiagnosticStatus::Warning, $diagnosticReport->status());
         $this->assertSame(DiagnosticStatus::Pass, $checks['php']->status());
         $this->assertSame(DiagnosticStatus::Pass, $checks['kirby']->status());
         $this->assertSame(DiagnosticStatus::Pass, $checks['stripePhp']->status());
@@ -415,7 +415,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     public function testReportsAPrivateKeyInThePublishableKeySettingWithoutDisclosingIt(
         string $uiMode,
         string $publishableKey,
-        DiagnosticStatus $status,
+        DiagnosticStatus $diagnosticStatus,
         array $affectedOperations,
     ): void {
         $this->environment->close();
@@ -425,13 +425,13 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             'programmatordev.stripe-checkout.stripe.publishableKey' => $publishableKey,
         ]);
         $this->kirby = $this->environment->app();
-        $report = (new LocalDiagnostics($this->kirby))->report();
-        $checks = $this->checks($report);
+        $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
+        $checks = $this->checks($diagnosticReport);
 
         $this->assertSame(DiagnosticStatus::Pass, $checks['secretKey']->status());
-        $this->assertSame($status, $checks['publishableKey']->status());
+        $this->assertSame($diagnosticStatus, $checks['publishableKey']->status());
         $this->assertSame($affectedOperations, $checks['publishableKey']->affectedOperations());
-        $this->assertStringNotContainsString('rk_test_private', json_encode($report->toArray(), JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('rk_test_private', json_encode($diagnosticReport->toArray(), JSON_THROW_ON_ERROR));
     }
 
     public function testReportsCredentialPresenceAndModeWithoutTheirValues(): void
@@ -451,9 +451,9 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
 
-        $report = (new LocalDiagnostics($this->kirby))->report();
-        $encoded = json_encode($report->toArray(), JSON_THROW_ON_ERROR);
-        $checks = $this->checks($report);
+        $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
+        $encoded = json_encode($diagnosticReport->toArray(), JSON_THROW_ON_ERROR);
+        $checks = $this->checks($diagnosticReport);
 
         $this->assertStringNotContainsString($secret, $encoded);
         $this->assertStringNotContainsString($publishable, $encoded);
@@ -475,11 +475,11 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
 
-        $report = (new LocalDiagnostics($this->kirby))->report();
-        $encoded = json_encode($report->toArray(), JSON_THROW_ON_ERROR);
-        $checks = $this->checks($report);
+        $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
+        $encoded = json_encode($diagnosticReport->toArray(), JSON_THROW_ON_ERROR);
+        $checks = $this->checks($diagnosticReport);
 
-        $this->assertSame(DiagnosticStatus::Fail, $report->status());
+        $this->assertSame(DiagnosticStatus::Fail, $diagnosticReport->status());
         $this->assertSame(DiagnosticStatus::Fail, $checks['configuration.settings']->status());
         $this->assertSame('configuration.type_invalid', $checks['configuration.settings']->context()['code']);
         $this->assertSame(DiagnosticStatus::Pass, $checks['secretKey']->status());
@@ -603,9 +603,9 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         array $affectedOperations,
     ): void {
         $kirby = $this->kirby->clone(['options' => ['programmatordev.stripe-checkout' => $options]]);
-        $report = (new LocalDiagnostics($kirby))->report();
+        $diagnosticReport = (new LocalDiagnostics($kirby))->report();
         $failures = array_filter(
-            $report->checks(),
+            $diagnosticReport->checks(),
             static fn(DiagnosticCheck $check): bool => $check->messageKey() === 'configuration.invalid',
         );
 
@@ -613,7 +613,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $failure = reset($failures);
         $this->assertSame($path, $failure->context()['path']);
         $this->assertSame($affectedOperations, $failure->affectedOperations());
-        $this->assertSame(DiagnosticStatus::Pass, $report->check('hubPage')?->status());
+        $this->assertSame(DiagnosticStatus::Pass, $diagnosticReport->check('hubPage')?->status());
     }
 
     public function testDiagnosticsDistinguishBatchSizeFromSchedulingNewDeliveries(): void
@@ -667,15 +667,15 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             'programmatordev.stripe-checkout.stripe.publishableKey' => ' pk_test_private',
             'programmatordev.stripe-checkout.stripe.webhookSecret' => ' whsec_private',
         ]]);
-        $report = (new LocalDiagnostics($kirby))->report();
-        $checks = $this->checks($report);
+        $diagnosticReport = (new LocalDiagnostics($kirby))->report();
+        $checks = $this->checks($diagnosticReport);
 
         $this->assertSame(DiagnosticStatus::Pass, $checks['secretKey']->status());
         $this->assertSame(DiagnosticStatus::NotVerifiable, $checks['publishableKey']->status());
         $this->assertSame(DiagnosticStatus::NotVerifiable, $checks['webhookSecret']->status());
         $this->assertSame(['checkout'], $checks['configuration.publishableKey']->affectedOperations());
         $this->assertSame(['checkout', 'webhook'], $checks['configuration.webhookSecret']->affectedOperations());
-        $this->assertStringNotContainsString('private', json_encode($report->toArray(), JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('private', json_encode($diagnosticReport->toArray(), JSON_THROW_ON_ERROR));
         $sections = array_column(DiagnosticsSection::response($kirby)['sections'], null, 'name');
         $this->assertSame('stripe-checkout/diagnostics/run', $sections['stripe']['action']['dialog'] ?? null);
     }
@@ -711,14 +711,14 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             $this->assertSame('settings.shippingZones.0.scope', $error->path());
         }
 
-        $report = (new LocalDiagnostics($kirby))->report();
-        $renderer = $report->check('configuration.cartRenderer');
-        $settings = $report->check('configuration.settings');
+        $diagnosticReport = (new LocalDiagnostics($kirby))->report();
+        $renderer = $diagnosticReport->check('configuration.cartRenderer');
+        $settings = $diagnosticReport->check('configuration.settings');
         $this->assertSame('cart.renderer', $renderer?->context()['path']);
         $this->assertSame(['cart_html'], $renderer->affectedOperations());
         $this->assertSame('settings.shippingZones.0.scope', $settings?->context()['path']);
         $this->assertSame(['cart', 'checkout', 'housekeeping_recovery', 'housekeeping_deletion'], $settings->affectedOperations());
-        $this->assertSame(DiagnosticStatus::NotVerifiable, $report->check('currency')?->status());
+        $this->assertSame(DiagnosticStatus::NotVerifiable, $diagnosticReport->check('currency')?->status());
 
         $response = DiagnosticsSection::response($kirby);
         $summary = array_column($response['summary']['reports'], 'label', 'value');
@@ -737,11 +737,11 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             'programmatordev.stripe-checkout.stripe.publishableKey' => 'pk_live_browser',
         ]]);
         $kirby->impersonate('kirby');
-        $report = (new LocalDiagnostics($kirby))->report();
+        $diagnosticReport = (new LocalDiagnostics($kirby))->report();
 
-        $this->assertSame('configuration.credential_mode_mismatch', $report->check('publishableKey')?->context()['code']);
-        $this->assertSame('destination.missing', $report->check('returnDestination')?->messageKey());
-        $this->assertSame('prices.empty', $report->check('prices')?->messageKey());
+        $this->assertSame('configuration.credential_mode_mismatch', $diagnosticReport->check('publishableKey')?->context()['code']);
+        $this->assertSame('destination.missing', $diagnosticReport->check('returnDestination')?->messageKey());
+        $this->assertSame('prices.empty', $diagnosticReport->check('prices')?->messageKey());
     }
 
     public function testInvalidCartRendererDoesNotHideCheckoutOrStripeReadiness(): void
@@ -821,7 +821,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(['panel', 'checkout', 'housekeeping_recovery', 'housekeeping_deletion'], $checks['hubPage']->affectedOperations());
     }
 
-    public function testReportsConfiguredCommerceDefaultsLocally(): void
+    public function testReportsConfiguredStoreDefaultsLocally(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(options: [
@@ -861,8 +861,8 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
 
-        $report = (new LocalDiagnostics($this->kirby))->report();
-        $check = $report->check('taxCodes');
+        $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
+        $check = $diagnosticReport->check('taxCodes');
         $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
         $visibleIds = array_merge(...array_map(
             static fn(array $section): array => array_column($section['items'], 'id'),
@@ -889,8 +889,8 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
 
-        $report = (new LocalDiagnostics($this->kirby))->report();
-        $check = $report->check('prices');
+        $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
+        $check = $diagnosticReport->check('prices');
         $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
         $visibleIds = array_merge(...array_map(
             static fn(array $section): array => array_column($section['items'], 'id'),
@@ -917,10 +917,10 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             ],
         ]);
         $this->kirby = $this->environment->app();
-        $runtime = new RuntimeFactory($this->kirby);
-        $stripe = $runtime->stripeServerConfiguration();
+        $runtimeFactory = new RuntimeFactory($this->kirby);
+        $stripeConfiguration = $runtimeFactory->stripeServerConfiguration();
         $this->kirby->cache('programmatordev.stripe-checkout.taxCodes')->set(
-            $stripe->secretKeyFingerprint('tax-codes'),
+            $stripeConfiguration->secretKeyFingerprint('tax-codes'),
             [
                 'failedAt' => 1_763_208_000,
                 'items' => [],
@@ -953,10 +953,10 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             'slugs.maxlength' => 16,
         ]);
         $this->kirby = $this->environment->app();
-        $report = (new LocalDiagnostics($this->kirby))->report();
-        $checks = $this->checks($report);
+        $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
+        $checks = $this->checks($diagnosticReport);
 
-        $this->assertSame(DiagnosticStatus::Fail, $report->status());
+        $this->assertSame(DiagnosticStatus::Fail, $diagnosticReport->status());
         $this->assertSame(DiagnosticStatus::Fail, $checks['orderIdentity']->status());
         $this->assertSame('orderIdentity.incompatible', $checks['orderIdentity']->messageKey());
     }
@@ -973,10 +973,10 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]);
         $this->kirby = $this->kirby->clone(['options' => ['content.uuid' => false]]);
 
-        $report = (new LocalDiagnostics($this->kirby))->report();
-        $checks = $this->checks($report);
+        $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
+        $checks = $this->checks($diagnosticReport);
 
-        $this->assertSame(DiagnosticStatus::Fail, $report->status());
+        $this->assertSame(DiagnosticStatus::Fail, $diagnosticReport->status());
         $this->assertSame(DiagnosticStatus::Fail, $checks['orderIdentity']->status());
         $this->assertSame('orderIdentity.disabled', $checks['orderIdentity']->messageKey());
         $this->assertArrayNotHasKey('successDestination', $checks);
@@ -1018,10 +1018,10 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         );
         $this->kirby = $this->environment->app();
 
-        $report = (new LocalDiagnostics($this->kirby))->report();
-        $checks = $this->checks($report);
+        $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
+        $checks = $this->checks($diagnosticReport);
 
-        $this->assertSame(DiagnosticStatus::Fail, $report->status());
+        $this->assertSame(DiagnosticStatus::Fail, $diagnosticReport->status());
         $this->assertSame('cart.renderer', $checks['configuration.cartRenderer']->context()['path']);
         $this->assertSame(DiagnosticStatus::NotVerifiable, $checks['currency']->status());
         $this->assertSame(DiagnosticStatus::Fail, $checks['hubPage']->status());
@@ -1045,13 +1045,13 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             currency: 'EUR',
             lineItems: [OrderFixture::lineItem()],
         );
-        $store = new OrderPageStore($this->kirby);
-        $store->create(
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPageStore->create(
             orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt),
             createdAt: $createdAt,
         );
-        $store->update($orderCreationContext->pageUuid(), static function (array $data) use ($createdAt): array {
+        $orderPageStore->update($orderCreationContext->pageUuid(), static function (array $data) use ($createdAt): array {
             $data['events'] = [[
                 'id' => 'evt_diagnostic',
                 'type' => 'checkout.session.completed',
@@ -1096,13 +1096,13 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             currency: 'EUR',
             lineItems: [OrderFixture::lineItem()],
         );
-        $store = new OrderPageStore($this->kirby);
-        $store->create(
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPageStore->create(
             orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt),
             createdAt: $createdAt,
         );
-        $store->update($orderCreationContext->pageUuid(), static function (array $data) use ($createdAt): array {
+        $orderPageStore->update($orderCreationContext->pageUuid(), static function (array $data) use ($createdAt): array {
             $deliveries = array_map(
                 OrderData::map(...),
                 OrderData::list($data['lifecycleDeliveries'] ?? []),
@@ -1132,9 +1132,9 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             return $data;
         });
 
-        $report = (new LocalDiagnostics($this->kirby, $createdAt))->report();
-        $eventCheck = $report->check('events');
-        $lifecycleCheck = $report->check('lifecycle');
+        $diagnosticReport = (new LocalDiagnostics($this->kirby, $createdAt))->report();
+        $eventCheck = $diagnosticReport->check('events');
+        $lifecycleCheck = $diagnosticReport->check('lifecycle');
 
         $this->assertNotNull($eventCheck);
         $this->assertSame(DiagnosticStatus::Warning, $eventCheck->status());
@@ -1168,8 +1168,8 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             currency: 'EUR',
             lineItems: [OrderFixture::lineItem()],
         );
-        $store = new OrderPageStore($this->kirby);
-        $store->create(
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPageStore->create(
             orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt),
             createdAt: $createdAt,
@@ -1186,13 +1186,13 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame('1', $checks['orders']->context()['count']);
     }
 
-    private function recordHousekeepingRun(HousekeepingRunStatus $status, ?string $errorCode = null): void
+    private function recordHousekeepingRun(HousekeepingRunStatus $housekeepingRunStatus, ?string $errorCode = null): void
     {
         $attemptedAt = new DateTimeImmutable('2026-11-15T12:55:00Z');
         $housekeepingRunOutcome = new HousekeepingRunOutcome(
             attemptedAt: $attemptedAt,
             completedAt: $attemptedAt->modify('+1 minute'),
-            status: $status,
+            status: $housekeepingRunStatus,
             selectedOrders: 0,
             processedOrders: 0,
             prunedDeliveries: 0,
@@ -1218,11 +1218,11 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     }
 
     /** @return array<string, DiagnosticCheck> */
-    private function checks(DiagnosticReport $report): array
+    private function checks(DiagnosticReport $diagnosticReport): array
     {
         $checks = [];
 
-        foreach ($report->checks() as $check) {
+        foreach ($diagnosticReport->checks() as $check) {
             $checks[$check->code()] = $check;
         }
 

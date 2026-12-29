@@ -20,7 +20,7 @@ final readonly class DiagnosticReport
         private array $checks,
     ) {
         $codes = array_map(
-            static fn(DiagnosticCheck $check): string => $check->code(),
+            static fn(DiagnosticCheck $diagnosticCheck): string => $diagnosticCheck->code(),
             $checks,
         );
 
@@ -42,9 +42,9 @@ final readonly class DiagnosticReport
 
     public function check(string $code): ?DiagnosticCheck
     {
-        foreach ($this->checks as $check) {
-            if ($check->code() === $code) {
-                return $check;
+        foreach ($this->checks as $diagnosticCheck) {
+            if ($diagnosticCheck->code() === $code) {
+                return $diagnosticCheck;
             }
         }
 
@@ -54,7 +54,7 @@ final readonly class DiagnosticReport
     public function status(): DiagnosticStatus
     {
         $statuses = array_map(
-            static fn(DiagnosticCheck $check): DiagnosticStatus => $check->status(),
+            static fn(DiagnosticCheck $diagnosticCheck): DiagnosticStatus => $diagnosticCheck->status(),
             $this->checks,
         );
 
@@ -73,7 +73,7 @@ final readonly class DiagnosticReport
             'checkedAt' => OrderData::timestamp($this->checkedAt),
             'status' => $this->status()->value,
             'checks' => array_map(
-                static fn(DiagnosticCheck $check): array => $check->toArray(),
+                static fn(DiagnosticCheck $diagnosticCheck): array => $diagnosticCheck->toArray(),
                 $this->checks,
             ),
         ];
@@ -93,19 +93,19 @@ final readonly class DiagnosticReport
             }
 
             $checks = array_map(
-                static fn(mixed $check): DiagnosticCheck => DiagnosticCheck::fromArray($check),
+                static fn(mixed $checkData): DiagnosticCheck => DiagnosticCheck::fromArray($checkData),
                 OrderData::list($data['checks']),
             );
-            $report = new self(
+            $diagnosticReport = new self(
                 checkedAt: OrderData::date($data['checkedAt']),
                 checks: $checks,
             );
 
-            if ($report->status()->value !== $data['status']) {
+            if ($diagnosticReport->status()->value !== $data['status']) {
                 throw new InvalidArgumentException(self::INVALID_REPORT_MESSAGE);
             }
 
-            return $report;
+            return $diagnosticReport;
         } catch (Throwable $error) {
             throw new InvalidArgumentException(self::INVALID_REPORT_MESSAGE, previous: $error);
         }

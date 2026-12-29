@@ -25,8 +25,8 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
 
     public function testCachesASanitizedPassingReportForOneWildcardEndpoint(): void
     {
-        $gateway = new FakeDiagnosticsGateway();
-        $gateway->webhookEndpoints = [new WebhookEndpointRecord(
+        $fakeDiagnosticsGateway = new FakeDiagnosticsGateway();
+        $fakeDiagnosticsGateway->webhookEndpoints = [new WebhookEndpointRecord(
             endpointId: 'we_test',
             url: 'HTTPS://KIRBY-STRIPE-CHECKOUT.TEST:443/stripe-checkout/webhook/',
             enabledEvents: ['*'],
@@ -34,31 +34,31 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
             apiVersion: ApiVersion::CURRENT,
             status: 'enabled',
         )];
-        $diagnostics = $this->diagnostics($gateway, CredentialMode::Test);
+        $remoteDiagnostics = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Test);
 
-        $report = $diagnostics->run(new DateTimeImmutable('2026-10-23T10:15:00Z'));
-        $latest = $diagnostics->latest();
+        $diagnosticReport = $remoteDiagnostics->run(new DateTimeImmutable('2026-10-23T10:15:00Z'));
+        $latest = $remoteDiagnostics->latest();
 
-        $this->assertSame(DiagnosticStatus::Pass, $report->status());
+        $this->assertSame(DiagnosticStatus::Pass, $diagnosticReport->status());
         $this->assertNotNull($latest);
-        $this->assertSame($report->toArray(), $latest->toArray());
+        $this->assertSame($diagnosticReport->toArray(), $latest->toArray());
         $encoded = json_encode($latest->toArray(), JSON_THROW_ON_ERROR);
         $this->assertStringNotContainsString('we_test', $encoded);
     }
 
     public function testMissingLiveEndpointFailsWhileMissingTestEndpointWarns(): void
     {
-        $gateway = new FakeDiagnosticsGateway();
-        $gateway->accountMode = CredentialMode::Live;
-        $liveReport = $this->diagnostics($gateway, CredentialMode::Live)->run();
+        $fakeDiagnosticsGateway = new FakeDiagnosticsGateway();
+        $fakeDiagnosticsGateway->accountMode = CredentialMode::Live;
+        $liveReport = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Live)->run();
         $liveCheck = $liveReport->check('stripeWebhook');
 
         $this->assertNotNull($liveCheck);
         $this->assertSame(DiagnosticStatus::Fail, $liveCheck->status());
         $this->assertSame(['webhook'], $liveCheck->affectedOperations());
 
-        $gateway->accountMode = CredentialMode::Test;
-        $testReport = $this->diagnostics($gateway, CredentialMode::Test)->run();
+        $fakeDiagnosticsGateway->accountMode = CredentialMode::Test;
+        $testReport = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Test)->run();
         $testCheck = $testReport->check('stripeWebhook');
 
         $this->assertNotNull($testCheck);
@@ -68,8 +68,8 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
 
     public function testDuplicateExactEndpointsWarnAndUnrelatedEndpointsAreIgnored(): void
     {
-        $gateway = new FakeDiagnosticsGateway();
-        $gateway->webhookEndpoints = [
+        $fakeDiagnosticsGateway = new FakeDiagnosticsGateway();
+        $fakeDiagnosticsGateway->webhookEndpoints = [
             $this->endpoint('we_first'),
             $this->endpoint('we_second'),
             new WebhookEndpointRecord(
@@ -81,8 +81,8 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
                 status: 'disabled',
             ),
         ];
-        $report = $this->diagnostics($gateway, CredentialMode::Test)->run();
-        $check = $report->check('stripeWebhook');
+        $diagnosticReport = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Test)->run();
+        $check = $diagnosticReport->check('stripeWebhook');
 
         $this->assertNotNull($check);
         $this->assertSame(DiagnosticStatus::Warning, $check->status());
@@ -92,9 +92,9 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
 
     public function testValidLiveEndpointWithAnIncompleteDuplicateWarns(): void
     {
-        $gateway = new FakeDiagnosticsGateway();
-        $gateway->accountMode = CredentialMode::Live;
-        $gateway->webhookEndpoints = [
+        $fakeDiagnosticsGateway = new FakeDiagnosticsGateway();
+        $fakeDiagnosticsGateway->accountMode = CredentialMode::Live;
+        $fakeDiagnosticsGateway->webhookEndpoints = [
             new WebhookEndpointRecord(
                 endpointId: 'we_valid',
                 url: self::WEBHOOK_URL,
@@ -112,8 +112,8 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
                 status: 'enabled',
             ),
         ];
-        $report = $this->diagnostics($gateway, CredentialMode::Live)->run();
-        $check = $report->check('stripeWebhook');
+        $diagnosticReport = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Live)->run();
+        $check = $diagnosticReport->check('stripeWebhook');
 
         $this->assertNotNull($check);
         $this->assertSame(DiagnosticStatus::Warning, $check->status());
@@ -126,9 +126,9 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
 
     public function testIncompleteLiveEndpointReportsMissingConfiguration(): void
     {
-        $gateway = new FakeDiagnosticsGateway();
-        $gateway->accountMode = CredentialMode::Live;
-        $gateway->webhookEndpoints = [new WebhookEndpointRecord(
+        $fakeDiagnosticsGateway = new FakeDiagnosticsGateway();
+        $fakeDiagnosticsGateway->accountMode = CredentialMode::Live;
+        $fakeDiagnosticsGateway->webhookEndpoints = [new WebhookEndpointRecord(
             endpointId: 'we_live',
             url: self::WEBHOOK_URL,
             enabledEvents: ['checkout.session.completed'],
@@ -136,8 +136,8 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
             apiVersion: null,
             status: 'enabled',
         )];
-        $report = $this->diagnostics($gateway, CredentialMode::Live)->run();
-        $check = $report->check('stripeWebhook');
+        $diagnosticReport = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Live)->run();
+        $check = $diagnosticReport->check('stripeWebhook');
 
         $this->assertNotNull($check);
         $this->assertSame(DiagnosticStatus::Fail, $check->status());
@@ -148,9 +148,9 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
 
     public function testDisabledLiveEndpointFailsConfiguration(): void
     {
-        $gateway = new FakeDiagnosticsGateway();
-        $gateway->accountMode = CredentialMode::Live;
-        $gateway->webhookEndpoints = [new WebhookEndpointRecord(
+        $fakeDiagnosticsGateway = new FakeDiagnosticsGateway();
+        $fakeDiagnosticsGateway->accountMode = CredentialMode::Live;
+        $fakeDiagnosticsGateway->webhookEndpoints = [new WebhookEndpointRecord(
             endpointId: 'we_disabled',
             url: self::WEBHOOK_URL,
             enabledEvents: ['*'],
@@ -158,8 +158,8 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
             apiVersion: ApiVersion::CURRENT,
             status: 'disabled',
         )];
-        $report = $this->diagnostics($gateway, CredentialMode::Live)->run();
-        $check = $report->check('stripeWebhook');
+        $diagnosticReport = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Live)->run();
+        $check = $diagnosticReport->check('stripeWebhook');
 
         $this->assertNotNull($check);
         $this->assertSame(DiagnosticStatus::Fail, $check->status());
@@ -170,9 +170,9 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
 
     public function testReportsConfiguredAndProviderAccountModeMismatch(): void
     {
-        $gateway = new FakeDiagnosticsGateway();
-        $gateway->accountMode = CredentialMode::Live;
-        $gateway->webhookEndpoints = [new WebhookEndpointRecord(
+        $fakeDiagnosticsGateway = new FakeDiagnosticsGateway();
+        $fakeDiagnosticsGateway->accountMode = CredentialMode::Live;
+        $fakeDiagnosticsGateway->webhookEndpoints = [new WebhookEndpointRecord(
             endpointId: 'we_live',
             url: self::WEBHOOK_URL,
             enabledEvents: ['*'],
@@ -180,9 +180,9 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
             apiVersion: ApiVersion::CURRENT,
             status: 'enabled',
         )];
-        $report = $this->diagnostics($gateway, CredentialMode::Test)->run();
-        $accountCheck = $report->check('stripeAccount');
-        $webhookCheck = $report->check('stripeWebhook');
+        $diagnosticReport = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Test)->run();
+        $accountCheck = $diagnosticReport->check('stripeAccount');
+        $webhookCheck = $diagnosticReport->check('stripeWebhook');
 
         $this->assertNotNull($accountCheck);
         $this->assertSame(DiagnosticStatus::Fail, $accountCheck->status());
@@ -195,9 +195,9 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
 
     public function testReportsWebhookEndpointModeMismatch(): void
     {
-        $gateway = new FakeDiagnosticsGateway();
-        $gateway->accountMode = CredentialMode::Test;
-        $gateway->webhookEndpoints = [new WebhookEndpointRecord(
+        $fakeDiagnosticsGateway = new FakeDiagnosticsGateway();
+        $fakeDiagnosticsGateway->accountMode = CredentialMode::Test;
+        $fakeDiagnosticsGateway->webhookEndpoints = [new WebhookEndpointRecord(
             endpointId: 'we_wrong_mode',
             url: self::WEBHOOK_URL,
             enabledEvents: ['*'],
@@ -205,8 +205,8 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
             apiVersion: ApiVersion::CURRENT,
             status: 'enabled',
         )];
-        $report = $this->diagnostics($gateway, CredentialMode::Test)->run();
-        $check = $report->check('stripeWebhook');
+        $diagnosticReport = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Test)->run();
+        $check = $diagnosticReport->check('stripeWebhook');
 
         $this->assertNotNull($check);
         $this->assertSame(DiagnosticStatus::Warning, $check->status());
@@ -216,10 +216,10 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
 
     public function testRestrictedRemoteReadIsNotVerifiable(): void
     {
-        $gateway = new FakeDiagnosticsGateway();
-        $gateway->webhookFailure = new DiagnosticsException(DiagnosticsErrorCode::PERMISSION_DENIED);
-        $report = $this->diagnostics($gateway, CredentialMode::Test)->run();
-        $check = $report->check('stripeWebhook');
+        $fakeDiagnosticsGateway = new FakeDiagnosticsGateway();
+        $fakeDiagnosticsGateway->webhookFailure = new DiagnosticsException(DiagnosticsErrorCode::PERMISSION_DENIED);
+        $diagnosticReport = $this->diagnostics($fakeDiagnosticsGateway, CredentialMode::Test)->run();
+        $check = $diagnosticReport->check('stripeWebhook');
 
         $this->assertNotNull($check);
         $this->assertSame(DiagnosticStatus::NotVerifiable, $check->status());
@@ -233,24 +233,24 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
             'scope' => self::REPORT_SCOPE,
             'report' => ['status' => 'pass'],
         ]);
-        $store = new DiagnosticReportStore(cache: $cache, scope: self::REPORT_SCOPE);
+        $diagnosticReportStore = new DiagnosticReportStore(cache: $cache, scope: self::REPORT_SCOPE);
 
-        $this->assertNull($store->read());
+        $this->assertNull($diagnosticReportStore->read());
     }
 
     public function testCompletesWhenDiagnosticCachingIsDisabled(): void
     {
-        $diagnostics = new RemoteDiagnostics(
+        $remoteDiagnostics = new RemoteDiagnostics(
             gateway: new FakeDiagnosticsGateway(),
             store: new DiagnosticReportStore(cache: new NullCache(), scope: self::REPORT_SCOPE),
             configuredMode: CredentialMode::Test,
             canonicalWebhookUrl: self::WEBHOOK_URL,
         );
 
-        $report = $diagnostics->run();
+        $diagnosticReport = $remoteDiagnostics->run();
 
-        $this->assertNotNull($report->check('stripeAccount'));
-        $this->assertNull($diagnostics->latest());
+        $this->assertNotNull($diagnosticReport->check('stripeAccount'));
+        $this->assertNull($remoteDiagnostics->latest());
     }
 
     public function testCompletesWhenDiagnosticCacheIsUnavailable(): void
@@ -266,23 +266,23 @@ final class RemoteDiagnosticsTest extends KirbyTestCase
                 throw new \RuntimeException('Cache unavailable.');
             }
         };
-        $diagnostics = new RemoteDiagnostics(
+        $remoteDiagnostics = new RemoteDiagnostics(
             gateway: new FakeDiagnosticsGateway(),
             store: new DiagnosticReportStore(cache: $cache, scope: self::REPORT_SCOPE),
             configuredMode: CredentialMode::Test,
             canonicalWebhookUrl: self::WEBHOOK_URL,
         );
 
-        $report = $diagnostics->run();
+        $diagnosticReport = $remoteDiagnostics->run();
 
-        $this->assertNotNull($report->check('stripeAccount'));
-        $this->assertNull($diagnostics->latest());
+        $this->assertNotNull($diagnosticReport->check('stripeAccount'));
+        $this->assertNull($remoteDiagnostics->latest());
     }
 
-    private function diagnostics(FakeDiagnosticsGateway $gateway, CredentialMode $configuredMode): RemoteDiagnostics
+    private function diagnostics(FakeDiagnosticsGateway $fakeDiagnosticsGateway, CredentialMode $configuredMode): RemoteDiagnostics
     {
         return new RemoteDiagnostics(
-            gateway: $gateway,
+            gateway: $fakeDiagnosticsGateway,
             store: new DiagnosticReportStore(
                 cache: $this->kirby->cache('programmatordev.stripe-checkout.diagnostics'),
                 scope: self::REPORT_SCOPE,

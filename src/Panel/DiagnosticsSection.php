@@ -86,11 +86,11 @@ final class DiagnosticsSection
     /** @return DiagnosticResponse */
     public static function response(App $kirby): array
     {
-        $report = (new LocalDiagnostics($kirby))->report();
-        $runtime = new RuntimeFactory($kirby);
-        $remoteReport = $runtime->diagnosticReportStore()->read();
-        $isStripeServerConfigured = $runtime->hasStripeServerKey();
-        $housekeepingAction = self::housekeepingAction($kirby, $runtime);
+        $localReport = (new LocalDiagnostics($kirby))->report();
+        $runtimeFactory = new RuntimeFactory($kirby);
+        $remoteReport = $runtimeFactory->diagnosticReportStore()->read();
+        $isStripeServerConfigured = $runtimeFactory->hasStripeServerKey();
+        $housekeepingAction = self::housekeepingAction($kirby, $runtimeFactory);
         $attentionItems = [];
         $groups = [
             'operations' => [],
@@ -98,16 +98,16 @@ final class DiagnosticsSection
             'environment' => [],
         ];
 
-        foreach ($report->checks() as $check) {
-            $needsAttention = self::needsAttention($check);
+        foreach ($localReport->checks() as $diagnosticCheck) {
+            $needsAttention = self::needsAttention($diagnosticCheck);
 
-            if ($needsAttention === false && self::displayHealthyCheck($check) === false) {
+            if ($needsAttention === false && self::displayHealthyCheck($diagnosticCheck) === false) {
                 continue;
             }
 
             $item = self::checkItem(
                 kirby: $kirby,
-                check: $check,
+                diagnosticCheck: $diagnosticCheck,
                 isStripeServerConfigured: $isStripeServerConfigured,
                 housekeepingDialog: $housekeepingAction['dialog'] ?? null,
             );
@@ -118,9 +118,9 @@ final class DiagnosticsSection
                 continue;
             }
 
-            $group = self::localGroup($check);
+            $group = self::localGroup($diagnosticCheck);
 
-            if ($group === 'operations' && $check->code() === 'housekeepingRun') {
+            if ($group === 'operations' && $diagnosticCheck->code() === 'housekeepingRun') {
                 array_unshift($groups[$group], $item);
 
                 continue;
@@ -132,15 +132,15 @@ final class DiagnosticsSection
         $stripeItems = [self::remoteSummaryItem($kirby, $remoteReport)];
 
         if ($remoteReport !== null) {
-            foreach ($remoteReport->checks() as $check) {
+            foreach ($remoteReport->checks() as $diagnosticCheck) {
                 $item = self::checkItem(
                     kirby: $kirby,
-                    check: $check,
+                    diagnosticCheck: $diagnosticCheck,
                     isStripeServerConfigured: $isStripeServerConfigured,
                     idPrefix: 'remote-',
                 );
 
-                if (self::needsAttention($check)) {
+                if (self::needsAttention($diagnosticCheck)) {
                     $attentionItems[] = $item;
 
                     continue;
@@ -172,7 +172,7 @@ final class DiagnosticsSection
         return [
             'summary' => [
                 'headline' => self::translate('diagnostics.summary.label'),
-                'reports' => self::summaryReports($report, $remoteReport),
+                'reports' => self::summaryReports($localReport, $remoteReport),
             ],
             'sections' => $sections,
         ];
@@ -181,12 +181,12 @@ final class DiagnosticsSection
     /** @return DiagnosticItem */
     private static function checkItem(
         App $kirby,
-        DiagnosticCheck $check,
+        DiagnosticCheck $diagnosticCheck,
         bool $isStripeServerConfigured,
         string $idPrefix = '',
         ?string $housekeepingDialog = null,
     ): array {
-        $context = $check->context();
+        $context = $diagnosticCheck->context();
 
         foreach (['mode', 'configuredMode', 'providerMode'] as $contextKey) {
             if (isset($context[$contextKey])) {
@@ -204,16 +204,16 @@ final class DiagnosticsSection
 
         $item = self::item(
             kirby: $kirby,
-            id: $idPrefix . $check->code(),
-            label: in_array($check->code(), self::DESTINATION_CHECKS, true)
-                ? self::translate('settings.' . $check->code() . '.label')
-                : self::translate('diagnostics.' . self::baseCheckCode($check)),
-            message: self::template('diagnostics.' . $check->messageKey(), $context),
-            status: $check->status(),
-            buttons: self::checkButtons($kirby, $check, $isStripeServerConfigured, $housekeepingDialog),
+            id: $idPrefix . $diagnosticCheck->code(),
+            label: in_array($diagnosticCheck->code(), self::DESTINATION_CHECKS, true)
+                ? self::translate('settings.' . $diagnosticCheck->code() . '.label')
+                : self::translate('diagnostics.' . self::baseCheckCode($diagnosticCheck)),
+            message: self::template('diagnostics.' . $diagnosticCheck->messageKey(), $context),
+            diagnosticStatus: $diagnosticCheck->status(),
+            buttons: self::checkButtons($kirby, $diagnosticCheck, $isStripeServerConfigured, $housekeepingDialog),
         );
 
-        if ($check->code() === 'housekeepingRun' && $check->status() === DiagnosticStatus::Pass) {
+        if ($diagnosticCheck->code() === 'housekeepingRun' && $diagnosticCheck->status() === DiagnosticStatus::Pass) {
             // Successful run rows are metadata, matching the latest Stripe check.
             $item['image']['icon'] = 'clock';
             $item['theme'] = 'info';
@@ -249,7 +249,7 @@ final class DiagnosticsSection
         string $id,
         string $label,
         string $message,
-        DiagnosticStatus $status,
+        DiagnosticStatus $diagnosticStatus,
         array $buttons = [],
     ): array {
         return [
@@ -258,17 +258,17 @@ final class DiagnosticsSection
             'image' => [
                 'back' => 'light-dark(var(--theme-color-200), var(--theme-color-900))',
                 'color' => 'var(--theme-color-icon)',
-                'icon' => self::statusIcon($status),
+                'icon' => self::statusIcon($diagnosticStatus),
             ],
             'info' => $kirby->kirbytext($message, ['markdown' => ['inline' => true]]),
             'text' => $label,
-            'theme' => self::itemTheme($status),
+            'theme' => self::itemTheme($diagnosticStatus),
         ];
     }
 
-    private static function itemTheme(DiagnosticStatus $status): string
+    private static function itemTheme(DiagnosticStatus $diagnosticStatus): string
     {
-        return match ($status) {
+        return match ($diagnosticStatus) {
             DiagnosticStatus::Pass => 'passive',
             DiagnosticStatus::Fail => 'negative',
             DiagnosticStatus::Warning => 'notice',
@@ -276,32 +276,32 @@ final class DiagnosticsSection
         };
     }
 
-    private static function localGroup(DiagnosticCheck $check): string
+    private static function localGroup(DiagnosticCheck $diagnosticCheck): string
     {
         return match (true) {
-            in_array($check->code(), self::SYSTEM_CHECKS, true) => 'system',
-            in_array($check->code(), self::ENVIRONMENT_CHECKS, true) => 'environment',
+            in_array($diagnosticCheck->code(), self::SYSTEM_CHECKS, true) => 'system',
+            in_array($diagnosticCheck->code(), self::ENVIRONMENT_CHECKS, true) => 'environment',
             default => 'operations',
         };
     }
 
-    private static function displayHealthyCheck(DiagnosticCheck $check): bool
+    private static function displayHealthyCheck(DiagnosticCheck $diagnosticCheck): bool
     {
-        if (in_array($check->messageKey(), ['prices.empty', 'taxCodes.empty'], true)) {
+        if (in_array($diagnosticCheck->messageKey(), ['prices.empty', 'taxCodes.empty'], true)) {
             return false;
         }
 
-        return in_array($check->code(), [
+        return in_array($diagnosticCheck->code(), [
             ...self::SYSTEM_CHECKS,
             ...self::ENVIRONMENT_CHECKS,
             ...self::OPERATION_CHECKS,
         ], true);
     }
 
-    private static function needsAttention(DiagnosticCheck $check): bool
+    private static function needsAttention(DiagnosticCheck $diagnosticCheck): bool
     {
-        return $check->status() === DiagnosticStatus::Fail
-            || $check->status() === DiagnosticStatus::Warning;
+        return $diagnosticCheck->status() === DiagnosticStatus::Fail
+            || $diagnosticCheck->status() === DiagnosticStatus::Warning;
     }
 
     /** @return DiagnosticAction */
@@ -319,12 +319,12 @@ final class DiagnosticsSection
     }
 
     /** @return DiagnosticItem */
-    private static function remoteSummaryItem(App $kirby, ?DiagnosticReport $report): array
+    private static function remoteSummaryItem(App $kirby, ?DiagnosticReport $remoteReport): array
     {
-        $message = $report === null
+        $message = $remoteReport === null
             ? self::translate('diagnostics.remoteReport.never')
             : self::template('diagnostics.remoteReport.ready', [
-                'checkedAt' => gmdate('Y-m-d H:i \U\T\C', $report->checkedAt()->getTimestamp()),
+                'checkedAt' => gmdate('Y-m-d H:i \U\T\C', $remoteReport->checkedAt()->getTimestamp()),
             ]);
 
         $item = self::item(
@@ -332,7 +332,7 @@ final class DiagnosticsSection
             id: 'remote-summary',
             label: self::translate('diagnostics.remoteSummary'),
             message: $message,
-            status: DiagnosticStatus::Pass,
+            diagnosticStatus: DiagnosticStatus::Pass,
         );
         // This row is run metadata; individual Stripe checks carry health status.
         $item['image']['icon'] = 'clock';
@@ -357,70 +357,70 @@ final class DiagnosticsSection
     }
 
     /** @return list<DiagnosticSummaryReport> */
-    private static function summaryReports(DiagnosticReport $report, ?DiagnosticReport $remoteReport): array
+    private static function summaryReports(DiagnosticReport $localReport, ?DiagnosticReport $remoteReport): array
     {
-        $setupChecks = self::checks($report, self::CHECKOUT_SETUP_CHECKS);
+        $setupChecks = self::checks($localReport, self::CHECKOUT_SETUP_CHECKS);
         $stripeChecks = [$remoteReport?->check('stripeAccount')];
         $webhookChecks = [
-            $report->check('webhookRoute'),
-            $report->check('webhookSecret'),
+            $localReport->check('webhookRoute'),
+            $localReport->check('webhookSecret'),
             $remoteReport?->check('stripeWebhook'),
         ];
-        $operationChecks = self::checks($report, self::OPERATION_CHECKS);
+        $operationChecks = self::checks($localReport, self::OPERATION_CHECKS);
 
         return [
             self::summaryReport(
                 label: self::translate('diagnostics.summary.setup'),
-                status: self::combinedStatus($setupChecks),
+                diagnosticStatus: self::combinedStatus($setupChecks),
                 issueCount: self::issueCount($setupChecks),
             ),
             self::summaryReport(
                 label: self::translate('diagnostics.summary.stripeAccount'),
-                status: self::combinedStatus($stripeChecks),
+                diagnosticStatus: self::combinedStatus($stripeChecks),
             ),
             self::summaryReport(
                 label: self::translate('diagnostics.summary.webhooks'),
-                status: self::combinedStatus($webhookChecks),
+                diagnosticStatus: self::combinedStatus($webhookChecks),
                 issueCount: self::issueCount($webhookChecks),
             ),
             self::summaryReport(
                 label: self::translate('diagnostics.summary.operations'),
-                status: self::combinedStatus($operationChecks),
+                diagnosticStatus: self::combinedStatus($operationChecks),
                 issueCount: self::issueCount($operationChecks),
             ),
         ];
     }
 
     // Independent configuration failures have distinct row IDs but share one label and summary category.
-    private static function baseCheckCode(DiagnosticCheck $check): string
+    private static function baseCheckCode(DiagnosticCheck $diagnosticCheck): string
     {
-        return explode('.', $check->code(), 2)[0];
+        return explode('.', $diagnosticCheck->code(), 2)[0];
     }
 
     /**
      * @param list<string> $codes
      * @return list<DiagnosticCheck>
      */
-    private static function checks(DiagnosticReport $report, array $codes): array
+    private static function checks(DiagnosticReport $diagnosticReport, array $codes): array
     {
         return array_values(array_filter(
-            $report->checks(),
-            static fn(DiagnosticCheck $check): bool => in_array(self::baseCheckCode($check), $codes, true),
+            $diagnosticReport->checks(),
+            static fn(DiagnosticCheck $diagnosticCheck): bool => in_array(self::baseCheckCode($diagnosticCheck), $codes, true),
         ));
     }
 
     /** @param list<DiagnosticCheck|null> $checks */
     private static function combinedStatus(array $checks): DiagnosticStatus
     {
-        $statuses = array_map(
-            static fn(?DiagnosticCheck $check): DiagnosticStatus => $check?->status() ?? DiagnosticStatus::NotVerifiable,
+        $diagnosticStatuses = array_map(
+            static fn(?DiagnosticCheck $diagnosticCheck): DiagnosticStatus => $diagnosticCheck?->status() ?? DiagnosticStatus::NotVerifiable,
             $checks,
         );
 
         return match (true) {
-            in_array(DiagnosticStatus::Fail, $statuses, true) => DiagnosticStatus::Fail,
-            in_array(DiagnosticStatus::Warning, $statuses, true) => DiagnosticStatus::Warning,
-            in_array(DiagnosticStatus::NotVerifiable, $statuses, true) => DiagnosticStatus::NotVerifiable,
+            in_array(DiagnosticStatus::Fail, $diagnosticStatuses, true) => DiagnosticStatus::Fail,
+            in_array(DiagnosticStatus::Warning, $diagnosticStatuses, true) => DiagnosticStatus::Warning,
+            in_array(DiagnosticStatus::NotVerifiable, $diagnosticStatuses, true) => DiagnosticStatus::NotVerifiable,
             default => DiagnosticStatus::Pass,
         };
     }
@@ -440,18 +440,18 @@ final class DiagnosticsSection
     {
         return count(array_filter(
             $checks,
-            static fn(?DiagnosticCheck $check): bool => $check?->status() === DiagnosticStatus::Fail
-                || $check?->status() === DiagnosticStatus::Warning,
+            static fn(?DiagnosticCheck $diagnosticCheck): bool => $diagnosticCheck?->status() === DiagnosticStatus::Fail
+                || $diagnosticCheck?->status() === DiagnosticStatus::Warning,
         ));
     }
 
     /** @return DiagnosticSummaryReport */
     private static function summaryReport(
         string $label,
-        DiagnosticStatus $status,
+        DiagnosticStatus $diagnosticStatus,
         int $issueCount = 0,
     ): array {
-        $statusLabel = self::summaryValue($status);
+        $statusLabel = self::summaryValue($diagnosticStatus);
 
         if ($issueCount > 0) {
             $statusLabel .= ' (' . self::issueLabel($issueCount) . ')';
@@ -461,14 +461,14 @@ final class DiagnosticsSection
             'label' => $statusLabel,
             'value' => $label,
             'info' => null,
-            'icon' => self::statusIcon($status),
-            'theme' => self::statusTheme($status),
+            'icon' => self::statusIcon($diagnosticStatus),
+            'theme' => self::statusTheme($diagnosticStatus),
         ];
     }
 
-    private static function summaryValue(DiagnosticStatus $status): string
+    private static function summaryValue(DiagnosticStatus $diagnosticStatus): string
     {
-        return match ($status) {
+        return match ($diagnosticStatus) {
             DiagnosticStatus::Pass => self::translate('diagnostics.summary.ready'),
             DiagnosticStatus::Fail => self::translate('diagnostics.summary.failed'),
             DiagnosticStatus::Warning => self::translate('diagnostics.summary.needsAttention'),
@@ -489,9 +489,9 @@ final class DiagnosticsSection
         return is_string($translation) ? $translation : $suffix;
     }
 
-    private static function statusIcon(DiagnosticStatus $status): string
+    private static function statusIcon(DiagnosticStatus $diagnosticStatus): string
     {
-        return match ($status) {
+        return match ($diagnosticStatus) {
             DiagnosticStatus::Pass => 'check',
             DiagnosticStatus::Fail => 'alert',
             DiagnosticStatus::Warning => 'alert',
@@ -499,9 +499,9 @@ final class DiagnosticsSection
         };
     }
 
-    private static function statusTheme(DiagnosticStatus $status): string
+    private static function statusTheme(DiagnosticStatus $diagnosticStatus): string
     {
-        return match ($status) {
+        return match ($diagnosticStatus) {
             DiagnosticStatus::Pass => 'positive',
             DiagnosticStatus::Fail => 'negative',
             DiagnosticStatus::Warning => 'notice',
@@ -512,37 +512,37 @@ final class DiagnosticsSection
     /** @return list<DiagnosticItemButton> */
     private static function checkButtons(
         App $kirby,
-        DiagnosticCheck $check,
+        DiagnosticCheck $diagnosticCheck,
         bool $isStripeServerConfigured,
         ?string $housekeepingDialog,
     ): array {
-        if (self::needsAttention($check) === false) {
+        if (self::needsAttention($diagnosticCheck) === false) {
             return [];
         }
 
         return match (true) {
-            $check->code() === 'currency',
-            in_array($check->messageKey(), ['destination.missing', 'destination.invalid', 'destination.fallback'], true) => self::settingsButton($kirby),
-            $check->messageKey() === 'credential.invalidPublishableKey',
-            in_array($check->code(), ['publishableKey', 'secretKey'], true)
-                && $check->messageKey() === 'credential.missing' => self::stripeApiKeysButton(),
-            $check->code() === 'webhookSecret'
-                && $check->messageKey() === 'credential.missing' => self::stripeWebhooksButton(),
-            $check->code() === 'stripeAccount'
-                && in_array($check->messageKey(), ['stripeAccount.modeMismatch', 'remote.authenticationFailed'], true) => self::stripeApiKeysButton(),
-            $check->code() === 'stripeWebhook'
-                && in_array($check->messageKey(), ['stripeWebhook.missing', 'stripeWebhook.incomplete', 'stripeWebhook.duplicate'], true) => self::stripeWebhooksButton(),
-            $check->code() === 'events'
-                && $check->messageKey() === 'events.failed' => self::ordersButton($kirby, OrderAttentionFilter::FailedEvents),
-            $check->code() === 'housekeepingRun' && $housekeepingDialog !== null => [[
+            $diagnosticCheck->code() === 'currency',
+            in_array($diagnosticCheck->messageKey(), ['destination.missing', 'destination.invalid', 'destination.fallback'], true) => self::settingsButton($kirby),
+            $diagnosticCheck->messageKey() === 'credential.invalidPublishableKey',
+            in_array($diagnosticCheck->code(), ['publishableKey', 'secretKey'], true)
+                && $diagnosticCheck->messageKey() === 'credential.missing' => self::stripeApiKeysButton(),
+            $diagnosticCheck->code() === 'webhookSecret'
+                && $diagnosticCheck->messageKey() === 'credential.missing' => self::stripeWebhooksButton(),
+            $diagnosticCheck->code() === 'stripeAccount'
+                && in_array($diagnosticCheck->messageKey(), ['stripeAccount.modeMismatch', 'remote.authenticationFailed'], true) => self::stripeApiKeysButton(),
+            $diagnosticCheck->code() === 'stripeWebhook'
+                && in_array($diagnosticCheck->messageKey(), ['stripeWebhook.missing', 'stripeWebhook.incomplete', 'stripeWebhook.duplicate'], true) => self::stripeWebhooksButton(),
+            $diagnosticCheck->code() === 'events'
+                && $diagnosticCheck->messageKey() === 'events.failed' => self::ordersButton($kirby, OrderAttentionFilter::FailedEvents),
+            $diagnosticCheck->code() === 'housekeepingRun' && $housekeepingDialog !== null => [[
                 'dialog' => $housekeepingDialog,
                 'icon' => 'refresh',
                 'title' => self::translate('housekeeping.actions.run'),
                 'variant' => 'filled',
             ]],
-            $check->code() === 'lifecycle'
-                && $check->messageKey() === 'lifecycle.failed' => self::ordersButton($kirby, OrderAttentionFilter::FailedHooks),
-            $check->code() === 'prices' => self::catalogueRefreshButton(
+            $diagnosticCheck->code() === 'lifecycle'
+                && $diagnosticCheck->messageKey() === 'lifecycle.failed' => self::ordersButton($kirby, OrderAttentionFilter::FailedHooks),
+            $diagnosticCheck->code() === 'prices' => self::catalogueRefreshButton(
                 kirby: $kirby,
                 isStripeServerConfigured: $isStripeServerConfigured,
                 permission: 'prices.read',
@@ -550,7 +550,7 @@ final class DiagnosticsSection
                 label: 'prices.refresh',
                 successMessage: 'prices.refreshSuccess',
             ),
-            $check->code() === 'taxCodes' => self::catalogueRefreshButton(
+            $diagnosticCheck->code() === 'taxCodes' => self::catalogueRefreshButton(
                 kirby: $kirby,
                 isStripeServerConfigured: $isStripeServerConfigured,
                 permission: 'taxCodes.read',

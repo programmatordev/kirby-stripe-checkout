@@ -53,8 +53,8 @@ final class OrderListingTest extends KirbyTestCase
         );
 
         for ($day = 2; $day <= 12; $day++) {
-            $order = $this->createOrder(new DateTimeImmutable(sprintf('2026-10-%02dT10:00:00Z', $day)));
-            $this->complete($order, $day === 12 ? PaymentStatus::NoPaymentRequired : PaymentStatus::Paid);
+            $orderPage = $this->createOrder(new DateTimeImmutable(sprintf('2026-10-%02dT10:00:00Z', $day)));
+            $this->complete($orderPage, $day === 12 ? PaymentStatus::NoPaymentRequired : PaymentStatus::Paid);
         }
 
         $this->complete($this->createOrder(new DateTimeImmutable('2026-10-14T10:00:00Z')), PaymentStatus::Pending);
@@ -161,9 +161,9 @@ final class OrderListingTest extends KirbyTestCase
 
         try {
             date_default_timezone_set('Atlantic/Azores');
-            $listing = new OrderListing($this->kirby);
-            $onTransitionDay = $listing->overview(new DateTimeImmutable('2026-10-25T12:00:00Z'));
-            $thirtyDaysLater = $listing->overview(new DateTimeImmutable('2026-11-24T12:00:00Z'));
+            $orderListing = new OrderListing($this->kirby);
+            $onTransitionDay = $orderListing->overview(new DateTimeImmutable('2026-10-25T12:00:00Z'));
+            $thirtyDaysLater = $orderListing->overview(new DateTimeImmutable('2026-11-24T12:00:00Z'));
         } finally {
             date_default_timezone_set($previousTimezone);
         }
@@ -189,8 +189,8 @@ final class OrderListingTest extends KirbyTestCase
 
     public function testOverviewShowsAtMostFiveOrdersByTheirEarliestDisputeResponseDeadline(): void
     {
-        $dispute = static fn(string $status, string|int|null $evidenceDueBy = null): array => [
-            'status' => $status,
+        $dispute = static fn(string $disputeStatus, string|int|null $evidenceDueBy = null): array => [
+            'status' => $disputeStatus,
             'evidenceDueBy' => $evidenceDueBy,
         ];
         $disputesByOrder = [
@@ -255,7 +255,7 @@ final class OrderListingTest extends KirbyTestCase
             impersonate: 'panel-admin',
         );
         $this->kirby = $this->environment->app();
-        $order = $this->complete(
+        $orderPage = $this->complete(
             $this->createOrder(new DateTimeImmutable('2026-07-01T22:30:00Z')),
             PaymentStatus::Paid,
             ['paidAt' => '2026-07-01T23:59:48Z'],
@@ -266,7 +266,7 @@ final class OrderListingTest extends KirbyTestCase
             date_default_timezone_set('Europe/Lisbon');
             $orders = OrdersSection::response($this->kirby);
             $overview = OverviewSection::response($this->kirby)['sections']['successfulOrders'];
-            $detail = $order->panel()->versions()['latest'] ?? null;
+            $detail = $orderPage->panel()->versions()['latest'] ?? null;
         } finally {
             date_default_timezone_set($previousTimezone);
         }
@@ -295,24 +295,24 @@ final class OrderListingTest extends KirbyTestCase
                 ],
             ],
         );
-        $listing = new OrderListing($this->kirby);
+        $orderListing = new OrderListing($this->kirby);
 
-        $default = $listing->query(new OrderListQuery());
+        $default = $orderListing->query(new OrderListQuery());
         $this->assertSame(
             [$completed->uuid()->toString(), $older->uuid()->toString()],
-            array_map(static fn($item): string => $item->pageUuid(), $default->summaries()),
+            array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $default->summaries()),
         );
-        $summary = $default->summaries()[0];
-        $this->assertSame($completed->uuid()->toString(), $summary->pageUuid());
-        $this->assertSame('Buyer@Example.test', $summary->customerEmail());
-        $this->assertSame(PaymentStatus::Paid, $summary->paymentStatus());
-        $this->assertSame('32.00', (string) $summary->total()?->getAmount());
+        $orderSummary = $default->summaries()[0];
+        $this->assertSame($completed->uuid()->toString(), $orderSummary->pageUuid());
+        $this->assertSame('Buyer@Example.test', $orderSummary->customerEmail());
+        $this->assertSame(PaymentStatus::Paid, $orderSummary->paymentStatus());
+        $this->assertSame('32.00', (string) $orderSummary->total()?->getAmount());
 
         $this->assertSame(
             [$older->uuid()->toString()],
             array_map(
-                static fn($item): string => $item->pageUuid(),
-                $listing->query(new OrderListQuery(
+                static fn($orderSummary): string => $orderSummary->pageUuid(),
+                $orderListing->query(new OrderListQuery(
                     checkoutStatuses: [CheckoutStatus::Creating],
                     paymentStatuses: [],
                 ))->summaries(),
@@ -320,8 +320,8 @@ final class OrderListingTest extends KirbyTestCase
         );
 
         $searches = [
-            $summary->orderNumber(),
-            substr($summary->orderNumber(), 4, 8),
+            $orderSummary->orderNumber(),
+            substr($orderSummary->orderNumber(), 4, 8),
             substr($completed->uuid()->toString(), -8),
             'cs_list',
             'CUS_LIST',
@@ -330,15 +330,15 @@ final class OrderListingTest extends KirbyTestCase
         ];
 
         foreach ($searches as $search) {
-            $result = $listing->query(new OrderListQuery(search: $search));
-            $this->assertSame([$completed->uuid()->toString()], array_map(static fn($item): string => $item->pageUuid(), $result->summaries()));
+            $orderListResult = $orderListing->query(new OrderListQuery(search: $search));
+            $this->assertSame([$completed->uuid()->toString()], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $orderListResult->summaries()));
         }
 
-        $this->assertSame([], $listing->query(new OrderListQuery(search: 'unavailable'))->summaries());
-        $this->assertSame([], $listing->query(new OrderListQuery(search: 'missing'))->summaries());
+        $this->assertSame([], $orderListing->query(new OrderListQuery(search: 'unavailable'))->summaries());
+        $this->assertSame([], $orderListing->query(new OrderListQuery(search: 'missing'))->summaries());
         $broken = $this->createOrder(new DateTimeImmutable('2026-10-03T10:00:00Z'));
         $broken->version('latest')->update(['subtotal' => 'invalid'], 'default');
-        $this->assertCount(2, $listing->query(new OrderListQuery())->summaries());
+        $this->assertCount(2, $orderListing->query(new OrderListQuery())->summaries());
     }
 
     public function testCustomSearchStillReceivesAllValidatedOrdersBeforeStatusFiltering(): void
@@ -356,15 +356,15 @@ final class OrderListingTest extends KirbyTestCase
         $this->createOrder($createdAt);
         $this->createOrder($createdAt)->version('latest')->update(['subtotal' => 'invalid'], 'default');
 
-        $result = (new OrderListing($this->kirby))->query(new OrderListQuery(
+        $orderListResult = (new OrderListing($this->kirby))->query(new OrderListQuery(
             search: 'custom search',
             paymentStatuses: [PaymentStatus::Paid],
         ));
 
-        $this->assertSame([$paid->uuid()->toString()], array_map(static fn($item): string => $item->pageUuid(), $result->summaries()));
+        $this->assertSame([$paid->uuid()->toString()], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $orderListResult->summaries()));
     }
 
-    public function testFixedCommerceAndAttentionFiltersRemainIndependent(): void
+    public function testStatusAndAttentionFiltersRemainIndependent(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(hooks: [
@@ -392,7 +392,7 @@ final class OrderListingTest extends KirbyTestCase
         $failed = $this->complete($this->createOrder(new DateTimeImmutable('2026-10-04T10:00:00Z')), PaymentStatus::Failed);
         $free = $this->complete($this->createOrder(new DateTimeImmutable('2026-10-05T10:00:00Z')), PaymentStatus::NoPaymentRequired);
         $this->addFailedEvent($partial);
-        $listing = new OrderListing($this->kirby);
+        $orderListing = new OrderListing($this->kirby);
 
         $cases = [
             [new OrderListQuery(paymentStatuses: [PaymentStatus::Pending]), $pending],
@@ -405,16 +405,16 @@ final class OrderListingTest extends KirbyTestCase
             [new OrderListQuery(attentionFilters: [OrderAttentionFilter::FailedHooks]), $partial],
         ];
 
-        foreach ($cases as [$query, $expected]) {
-            $result = $listing->query($query);
-            $this->assertSame([$expected->uuid()->toString()], array_map(static fn($item): string => $item->pageUuid(), $result->summaries()));
+        foreach ($cases as [$orderListQuery, $expected]) {
+            $orderListResult = $orderListing->query($orderListQuery);
+            $this->assertSame([$expected->uuid()->toString()], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $orderListResult->summaries()));
         }
 
         $this->assertSame(
             [$full->uuid()->toString(), $partial->uuid()->toString()],
             array_map(
-                static fn($item): string => $item->pageUuid(),
-                $listing->query(new OrderListQuery(
+                static fn($orderSummary): string => $orderSummary->pageUuid(),
+                $orderListing->query(new OrderListQuery(
                     paymentStatuses: [PaymentStatus::Paid],
                 ))->summaries(),
             ),
@@ -422,8 +422,8 @@ final class OrderListingTest extends KirbyTestCase
         $this->assertSame(
             [$free->uuid()->toString(), $full->uuid()->toString(), $partial->uuid()->toString()],
             array_map(
-                static fn($item): string => $item->pageUuid(),
-                $listing->query(new OrderListQuery(paymentStatuses: [
+                static fn($orderSummary): string => $orderSummary->pageUuid(),
+                $orderListing->query(new OrderListQuery(paymentStatuses: [
                     PaymentStatus::Paid,
                     PaymentStatus::NoPaymentRequired,
                 ]))->summaries(),
@@ -431,27 +431,27 @@ final class OrderListingTest extends KirbyTestCase
         );
 
         foreach (['pi_listing-order-01', 'pm_listing-order-01', 're_listing-order-01', 'du_listing-order-01', 'evt_listing'] as $search) {
-            $result = $listing->query(new OrderListQuery(search: $search));
-            $this->assertSame([$partial->uuid()->toString()], array_map(static fn($item): string => $item->pageUuid(), $result->summaries()));
+            $orderListResult = $orderListing->query(new OrderListQuery(search: $search));
+            $this->assertSame([$partial->uuid()->toString()], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $orderListResult->summaries()));
         }
 
         $search = 're_listing-order-01';
-        $paidSearch = $listing->query(new OrderListQuery(
+        $paidSearch = $orderListing->query(new OrderListQuery(
             search: $search,
             paymentStatuses: [PaymentStatus::Paid],
         ));
-        $pendingSearch = $listing->query(new OrderListQuery(
+        $pendingSearch = $orderListing->query(new OrderListQuery(
             search: $search,
             paymentStatuses: [PaymentStatus::Pending],
         ));
 
-        $this->assertSame([$partial->uuid()->toString()], array_map(static fn($item): string => $item->pageUuid(), $paidSearch->summaries()));
+        $this->assertSame([$partial->uuid()->toString()], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $paidSearch->summaries()));
         $this->assertSame([], $pendingSearch->summaries());
     }
 
     public function testOrdersSectionPresentsNativeOrderRowsWithoutProviderReads(): void
     {
-        $order = $this->completeFinancial(
+        $orderPage = $this->completeFinancial(
             $this->createOrder(new DateTimeImmutable('2026-10-02T10:00:00Z')),
             refundAmount: '16.00',
             disputes: [[
@@ -459,7 +459,7 @@ final class OrderListingTest extends KirbyTestCase
                 'evidenceDueBy' => '2026-10-03T10:00:00Z',
             ]],
         );
-        $order = (new OrderPageStore($this->kirby))->update($order->uuid()->toString(), static fn(array $data): array => [
+        $orderPage = (new OrderPageStore($this->kirby))->update($orderPage->uuid()->toString(), static fn(array $data): array => [
             ...$data,
             'customer' => [
                 'email' => 'buyer@example.test',
@@ -480,10 +480,10 @@ final class OrderListingTest extends KirbyTestCase
         ], $response['pagination']);
         $this->assertCount(1, $response['data']);
         $row = $response['data'][0];
-        $this->assertSame($order->uuid()->toString(), $row['uuid']);
+        $this->assertSame($orderPage->uuid()->toString(), $row['uuid']);
         $this->assertSame([
-            'href' => $order->panel()->url(),
-            'text' => $order->title()->value(),
+            'href' => $orderPage->panel()->url(),
+            'text' => $orderPage->title()->value(),
         ], $row['title']);
         $this->assertSame('buyer@example.test', $row['customer']);
         $this->assertSame([[
@@ -535,10 +535,10 @@ final class OrderListingTest extends KirbyTestCase
             'url' => 'https://kirby-stripe-checkout.test/panel/stripe-checkout?tab=orders',
         ]);
         $this->kirby = $this->environment->app();
-        $order = $this->createOrder(new DateTimeImmutable('2026-10-02T10:00:00Z'));
+        $orderPage = $this->createOrder(new DateTimeImmutable('2026-10-02T10:00:00Z'));
         $response = OrdersSection::response($this->kirby);
 
-        $this->assertSame($order->uuid()->toString(), $response['data'][0]['uuid']);
+        $this->assertSame($orderPage->uuid()->toString(), $response['data'][0]['uuid']);
         $this->assertSame('–', $response['data'][0]['customer']);
         $this->assertSame([[
             'key' => 'checkout-creating',
@@ -559,11 +559,11 @@ final class OrderListingTest extends KirbyTestCase
         $expected = [];
 
         foreach ($states as [$checkoutStatus, $label, $theme]) {
-            $order = $this->withCheckoutStatus(
+            $orderPage = $this->withCheckoutStatus(
                 orderPage: $this->createOrder(new DateTimeImmutable('2026-10-02T10:00:00Z')),
                 checkoutStatus: $checkoutStatus,
             );
-            $orderNumber = OrderData::string($order->title()->value());
+            $orderNumber = OrderData::string($orderPage->title()->value());
             $expected[$orderNumber] = [[
                 'key' => 'checkout-' . $checkoutStatus->value,
                 'text' => $label,
@@ -651,16 +651,16 @@ final class OrderListingTest extends KirbyTestCase
         $oldest = null;
 
         for ($day = 1; $day <= 26; $day++) {
-            $order = $this->createOrder(new DateTimeImmutable(sprintf('2026-10-%02dT10:00:00Z', $day)));
-            $oldest ??= $order;
+            $orderPage = $this->createOrder(new DateTimeImmutable(sprintf('2026-10-%02dT10:00:00Z', $day)));
+            $oldest ??= $orderPage;
         }
 
         $broken = $this->createOrder(new DateTimeImmutable('2026-10-27T10:00:00Z'));
         $broken->version('latest')->update(['subtotal' => 'invalid'], 'default');
 
-        $listing = new OrderListing($this->kirby);
-        $first = $listing->query(new OrderListQuery());
-        $second = $listing->query(new OrderListQuery(
+        $orderListing = new OrderListing($this->kirby);
+        $first = $orderListing->query(new OrderListQuery());
+        $second = $orderListing->query(new OrderListQuery(
             page: 2,
             search: 'ORDER-',
             checkoutStatuses: [CheckoutStatus::Creating],
@@ -678,14 +678,14 @@ final class OrderListingTest extends KirbyTestCase
 
     public function testListingReturnsToTheFirstPageWhenASharedPageIsStale(): void
     {
-        $order = $this->complete(
+        $orderPage = $this->complete(
             $this->createOrder(new DateTimeImmutable('2026-10-02T10:00:00Z')),
             PaymentStatus::Paid,
         );
-        $result = (new OrderListing($this->kirby))->query(new OrderListQuery(page: 2));
+        $orderListResult = (new OrderListing($this->kirby))->query(new OrderListQuery(page: 2));
 
-        $this->assertSame(1, $result->pagination()->page());
-        $this->assertSame($order->uuid()->toString(), $result->summaries()[0]->pageUuid());
+        $this->assertSame(1, $orderListResult->pagination()->page());
+        $this->assertSame($orderPage->uuid()->toString(), $orderListResult->summaries()[0]->pageUuid());
     }
 
     public function testQueryRejectsUnsupportedOrUnboundedInputs(): void
@@ -729,9 +729,9 @@ final class OrderListingTest extends KirbyTestCase
     private function createOrder(DateTimeImmutable $createdAt, string $currency = 'EUR'): OrderPage
     {
         $this->sequence++;
-        $uuid = sprintf('listing-order-%02d', $this->sequence);
+        $orderUuid = sprintf('listing-order-%02d', $this->sequence);
         $orderCreationContext = new OrderCreationContext(
-            uuid: $uuid,
+            uuid: $orderUuid,
             orderNumber: 'ORDER-' . $this->sequence,
             checkoutSource: CheckoutSource::Direct,
             cartRevision: null,
@@ -818,8 +818,8 @@ final class OrderListingTest extends KirbyTestCase
         array $disputes = [],
         ?DateTimeImmutable $refundCreatedAt = null,
     ): OrderPage {
-        $store = new OrderPageStore($this->kirby);
-        $createdAt = OrderData::date($store->data($orderPage)['createdAt']);
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $createdAt = OrderData::date($orderPageStore->data($orderPage)['createdAt']);
         $refundCreatedAt ??= $createdAt;
         $paymentIntentId = 'pi_' . $orderPage->slug();
         $chargeId = 'ch_' . $orderPage->slug();
@@ -898,8 +898,8 @@ final class OrderListingTest extends KirbyTestCase
 
     private function addFailedEvent(OrderPage $orderPage): void
     {
-        $store = new OrderPageStore($this->kirby);
-        $store->update($orderPage->uuid()->toString(), static function (array $data): array {
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPageStore->update($orderPage->uuid()->toString(), static function (array $data): array {
             $data['events'] = [[
                 'id' => 'evt_listing',
                 'type' => 'checkout.session.completed',
@@ -916,7 +916,7 @@ final class OrderListingTest extends KirbyTestCase
 
         // The failing creation hook above produced this outcome through the real dispatcher.
         // Assert the fixture still carries that independently persisted attention signal.
-        $deliveries = OrderData::list($store->data($store->order($orderPage->uuid()->toString()) ?? throw new \LogicException())['lifecycleDeliveries']);
+        $deliveries = OrderData::list($orderPageStore->data($orderPageStore->order($orderPage->uuid()->toString()) ?? throw new \LogicException())['lifecycleDeliveries']);
         $delivery = OrderData::map($deliveries[0]);
 
         if ($delivery['status'] !== 'failed' || $delivery['errorCode'] !== LifecycleErrorCode::LISTENER_FAILED) {

@@ -54,9 +54,9 @@ final class OverviewSection
                     dateLabelKey: 'overview.successfulOrders.confirmedAt',
                 ),
                 'rows' => array_map(
-                    static fn(OrderSummary $summary): array => [
-                        ...$orderTable->cells($summary),
-                        'confirmedAt' => $orderTable->formattedDate($summary->paidAt()),
+                    static fn(OrderSummary $orderSummary): array => [
+                        ...$orderTable->cells($orderSummary),
+                        'confirmedAt' => $orderTable->formattedDate($orderSummary->confirmedAt()),
                     ],
                     $overviewOrders->recentSuccessful(),
                 ),
@@ -74,9 +74,9 @@ final class OverviewSection
                     prioritizeDateOnMobile: true,
                 ),
                 'rows' => array_map(
-                    static fn(OrderSummary $summary): array => [
-                        ...$orderTable->cells($summary),
-                        'evidenceDueBy' => $orderTable->formattedDate($summary->earliestDisputeResponseDeadline()) ?? '–',
+                    static fn(OrderSummary $orderSummary): array => [
+                        ...$orderTable->cells($orderSummary),
+                        'evidenceDueBy' => $orderTable->formattedDate($orderSummary->earliestDisputeResponseDeadline()) ?? '–',
                     ],
                     $ordersRequiringDisputeResponse,
                 ),
@@ -119,7 +119,7 @@ final class OverviewSection
                     default => $numberFormatter->format($current) ?: (string) $current,
                 },
                 ...self::comparison(
-                    formatter: $percentFormatter,
+                    percentFormatter: $percentFormatter,
                     current: $current instanceof AbstractMoney ? $current->getAmount() : $current,
                     previous: $previous instanceof AbstractMoney ? $previous->getAmount() : $previous,
                     colorize: $colorize,
@@ -150,7 +150,7 @@ final class OverviewSection
     }
 
     /** @return array{info?: string, theme?: string} */
-    private static function comparison(NumberFormatter $formatter, BigNumber|int|null $current, BigNumber|int|null $previous, bool $colorize): array
+    private static function comparison(NumberFormatter $percentFormatter, BigNumber|int|null $current, BigNumber|int|null $previous, bool $colorize): array
     {
         if ($current === null) {
             return [];
@@ -164,7 +164,7 @@ final class OverviewSection
         }
 
         $change = $current->minus($previous)->dividedBy($previous)->toScale(3, RoundingMode::HalfUp);
-        $percentage = $formatter->format($change->toFloat());
+        $percentage = $percentFormatter->format($change->toFloat());
         $info = ($change->isPositive() ? '+' : '') . ($percentage === false ? $change->multipliedBy(100) . '%' : $percentage);
 
         return $colorize && $change->isZero() === false

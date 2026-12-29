@@ -535,11 +535,11 @@ final class OrderPageStore
         return $deliveryIds === [] ? $updated : $this->requirePage($pageId);
     }
 
-    /** Internal single-order cleanup; returns the number pruned under the existing lock, without scans or hook dispatch. */
+    /** Counts expired payloads removed under the Order lock. Delivery records remain in the ledger. */
     public function pruneLifecycleDeliveryPayloads(string $orderPageUuid, DateTimeImmutable $now): int
     {
-        $prunedDeliveries = 0;
-        $this->update($orderPageUuid, static function (array $data) use ($now, &$prunedDeliveries): array {
+        $prunedDeliveryPayloads = 0;
+        $this->update($orderPageUuid, static function (array $data) use ($now, &$prunedDeliveryPayloads): array {
             /** @var list<array<string, mixed>> $entries */
             $entries = $data['lifecycleDeliveries'] ?? [];
 
@@ -549,7 +549,7 @@ final class OrderPageStore
                 // Count the protected transition itself; separate reads before and after this lock could observe concurrent ledger changes.
                 foreach ($entries as $index => $entry) {
                     if ($entry['payloadPrunedAt'] === null && $prunedEntries[$index]['payloadPrunedAt'] !== null) {
-                        $prunedDeliveries++;
+                        $prunedDeliveryPayloads++;
                     }
                 }
 
@@ -559,7 +559,7 @@ final class OrderPageStore
             return $data;
         });
 
-        return $prunedDeliveries;
+        return $prunedDeliveryPayloads;
     }
 
     /** Internal single-order primitive; no scan, route or automatic execution. */

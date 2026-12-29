@@ -24,7 +24,7 @@ final class TaxCodeField extends StringField
     {
         return parent::isDisabled()
             || PluginPermissions::allows($this->kirby(), 'taxCodes.read') === false
-            || $this->sourceInactive();
+            || $this->localTaxCodesInactive();
     }
 
     public function toFormValue(): string
@@ -38,7 +38,7 @@ final class TaxCodeField extends StringField
 
         // Kirby still converts disabled fields when saving the form.
         // Dormant classification must survive unrelated edits without active validation.
-        if ($value === '' || $this->sourceInactive()) {
+        if ($value === '' || $this->localTaxCodesInactive()) {
             return $value;
         }
 
@@ -64,19 +64,19 @@ final class TaxCodeField extends StringField
         /** @var array<string, mixed> $props */
         $props = parent::props();
         $value = $this->toFormValue();
-        $inactive = $this->sourceInactive();
+        $localTaxCodesInactive = $this->localTaxCodesInactive();
         $catalogueReadable = PluginPermissions::allows($this->kirby(), 'taxCodes.read');
-        $state = self::emptyState();
+        $catalogueState = self::emptyState();
 
         try {
-            $runtime = new RuntimeFactory($this->kirby());
+            $runtimeFactory = new RuntimeFactory($this->kirby());
 
             if ($catalogueReadable) {
                 // Only relevant, authorized Panel loads own automatic refresh.
-                $state = $inactive ? $runtime->taxCodeCatalogue()->cached() : $runtime->taxCodeCatalogue()->load();
+                $catalogueState = $localTaxCodesInactive ? $runtimeFactory->taxCodeCatalogue()->cached() : $runtimeFactory->taxCodeCatalogue()->load();
             }
         } catch (\Throwable) {
-            $state = new CatalogueState(
+            $catalogueState = new CatalogueState(
                 items: [],
                 refreshedAt: null,
                 failedAt: null,
@@ -86,25 +86,25 @@ final class TaxCodeField extends StringField
 
         $selected = $value === '' ? null : [
             'id' => $value,
-            'icon' => $inactive ? 'tag' : 'alert',
+            'icon' => $localTaxCodesInactive ? 'tag' : 'alert',
             'info' => $value,
             'text' => I18n::translate('programmatordev.stripe-checkout.taxCodes.savedReference'),
-            'unavailable' => $inactive === false,
-            ...($inactive ? [] : ['theme' => 'warning']),
+            'unavailable' => $localTaxCodesInactive === false,
+            ...($localTaxCodesInactive ? [] : ['theme' => 'warning']),
         ];
 
-        foreach ($state->items() as $code) {
-            if ($code->id() === $value) {
-                $selected = self::item($code);
+        foreach ($catalogueState->items() as $taxCode) {
+            if ($taxCode->id() === $value) {
+                $selected = self::item($taxCode);
                 break;
             }
         }
 
         return [
             ...$props,
-            'catalogue' => self::status($state),
+            'catalogue' => self::catalogueStatus($catalogueState),
             'catalogueReadable' => $catalogueReadable,
-            'sourceInactive' => $inactive,
+            'sourceInactive' => $localTaxCodesInactive,
             'selected' => $selected,
         ];
     }
@@ -115,7 +115,7 @@ final class TaxCodeField extends StringField
         return self::catalogueRoutes();
     }
 
-    private function sourceInactive(): bool
+    private function localTaxCodesInactive(): bool
     {
         try {
             $settings = (new RuntimeFactory($this->kirby()))->settings();
@@ -161,44 +161,44 @@ final class TaxCodeField extends StringField
     public static function apiResponse(App $kirby, mixed $query, mixed $page, bool $refresh, mixed $selected = null): array
     {
         PluginPermissions::require($kirby, 'taxCodes.read');
-        $catalogue = (new RuntimeFactory($kirby))->taxCodeCatalogue();
+        $taxCodeCatalogue = (new RuntimeFactory($kirby))->taxCodeCatalogue();
 
         if ($selected !== null && $refresh === false) {
             // Saved-reference hydration never contacts Stripe.
-            $state = $catalogue->cached();
+            $catalogueState = $taxCodeCatalogue->cached();
             $ids = is_array($selected) ? $selected : (is_string($selected) ? explode(',', $selected) : []);
-            $items = array_values(array_filter($state->items(), static fn(TaxCode $code): bool => in_array($code->id(), $ids, true)));
-            $result = CataloguePagination::paginate($items, 1, $state);
+            $items = array_values(array_filter($catalogueState->items(), static fn(TaxCode $taxCode): bool => in_array($taxCode->id(), $ids, true)));
+            $cataloguePage = CataloguePagination::paginate($items, 1, $catalogueState);
         } else {
-            $result = $catalogue->search(is_string($query) ? $query : null, is_numeric($page) ? (int) $page : 1, $refresh);
-            $state = $result->state();
+            $cataloguePage = $taxCodeCatalogue->search(is_string($query) ? $query : null, is_numeric($page) ? (int) $page : 1, $refresh);
+            $catalogueState = $cataloguePage->state();
         }
 
         return [
-            'catalogue' => self::status($state),
-            'data' => array_map(static fn(TaxCode $code): array => self::item($code), $result->items()),
+            'catalogue' => self::catalogueStatus($catalogueState),
+            'data' => array_map(static fn(TaxCode $taxCode): array => self::item($taxCode), $cataloguePage->items()),
             'pagination' => [
                 'limit' => CataloguePagination::LIMIT,
-                'page' => $result->page(),
-                'pages' => $result->pages(),
-                'total' => $result->total(),
+                'page' => $cataloguePage->page(),
+                'pages' => $cataloguePage->pages(),
+                'total' => $cataloguePage->total(),
             ],
         ];
     }
 
     /** @return array<string, mixed> */
-    private static function item(TaxCode $code): array
+    private static function item(TaxCode $taxCode): array
     {
         // Warn without making the code invalid: a trusted Session request filter may supply the location even though the Panel cannot configure it.
-        $warning = $code->requiresPerformanceLocation() === true
+        $warning = $taxCode->requiresPerformanceLocation() === true
             ? I18n::translate('programmatordev.stripe-checkout.taxCodes.performanceLocationUnsupported')
             : null;
 
         return [
-            'id' => $code->id(),
+            'id' => $taxCode->id(),
             'icon' => $warning === null ? 'tag' : 'alert',
-            'text' => $code->providerName(),
-            'info' => $code->providerDescription(),
+            'text' => $taxCode->providerName(),
+            'info' => $taxCode->providerDescription(),
             ...($warning === null ? [] : [
                 'theme' => 'warning',
                 'warning' => $warning,
@@ -208,16 +208,16 @@ final class TaxCodeField extends StringField
 
     /**
      * @template T
-     * @param CatalogueState<T> $state
+     * @param CatalogueState<T> $catalogueState
      * @return array{error: ?string, failedAt: ?int, refreshedAt: ?int, status: string}
      */
-    private static function status(CatalogueState $state): array
+    private static function catalogueStatus(CatalogueState $catalogueState): array
     {
         return [
-            'error' => $state->error(),
-            'failedAt' => $state->failedAt(),
-            'refreshedAt' => $state->refreshedAt(),
-            'status' => $state->status(),
+            'error' => $catalogueState->error(),
+            'failedAt' => $catalogueState->failedAt(),
+            'refreshedAt' => $catalogueState->refreshedAt(),
+            'status' => $catalogueState->status(),
         ];
     }
 

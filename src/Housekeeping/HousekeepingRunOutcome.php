@@ -14,6 +14,7 @@ final readonly class HousekeepingRunOutcome
 {
     private const INVALID_OUTCOME_MESSAGE = 'Invalid housekeeping run outcome.';
 
+    /** @param int $prunedDeliveries Number of expired lifecycle payloads removed, including multiple payloads per Order. */
     public function __construct(
         private DateTimeImmutable $attemptedAt,
         private DateTimeImmutable $completedAt,
@@ -124,10 +125,10 @@ final readonly class HousekeepingRunOutcome
         }
 
         try {
-            $status = is_string($data['status']) ? HousekeepingRunStatus::tryFrom($data['status']) : null;
+            $housekeepingRunStatus = is_string($data['status']) ? HousekeepingRunStatus::tryFrom($data['status']) : null;
             $errorCode = $data['errorCode'];
 
-            if ($status === null) {
+            if ($housekeepingRunStatus === null) {
                 throw new InvalidArgumentException(self::INVALID_OUTCOME_MESSAGE);
             }
 
@@ -138,7 +139,7 @@ final readonly class HousekeepingRunOutcome
             return new self(
                 attemptedAt: OrderData::date($data['attemptedAt']),
                 completedAt: OrderData::date($data['completedAt']),
-                status: $status,
+                status: $housekeepingRunStatus,
                 selectedOrders: OrderData::integer($data['selectedOrders']),
                 processedOrders: OrderData::integer($data['processedOrders']),
                 prunedDeliveries: OrderData::integer($data['prunedDeliveries']),

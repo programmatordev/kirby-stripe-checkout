@@ -776,7 +776,7 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
     }
 
     /** @return iterable<string, array{string, string}> */
-    public static function invalidCommerceSettingProvider(): iterable
+    public static function invalidStoreSettingProvider(): iterable
     {
         yield 'unsupported currency' => ['currency', 'XXX'];
         yield 'lowercase currency' => ['currency', 'eur'];
@@ -794,8 +794,8 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         yield 'invalid tax behavior' => ['taxBehavior', 'automatic'];
     }
 
-    #[DataProvider('invalidCommerceSettingProvider')]
-    public function testMalformedCommercePageValuesProduceSafeFailures(
+    #[DataProvider('invalidStoreSettingProvider')]
+    public function testMalformedStoreSettingValuesProduceSafeFailures(
         string $field,
         string $value,
     ): void {

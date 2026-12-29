@@ -731,7 +731,7 @@ final class PanelAreaTest extends KirbyTestCase
         );
     }
 
-    public function testCommerceSettingOptionsAreLocalizedAndUseStableValues(): void
+    public function testStoreSettingOptionsAreLocalizedAndUseStableValues(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(

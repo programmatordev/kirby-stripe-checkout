@@ -6,7 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Kirby\Guards\PagePermissions;
 
-/** @internal Blueprint customization must not remove commerce permissions. */
+/** @internal Blueprint customization must not remove Order permissions. */
 final class OrderPagePermissions extends PagePermissions
 {
     public function setting(string $action, ?bool $default = null): ?bool

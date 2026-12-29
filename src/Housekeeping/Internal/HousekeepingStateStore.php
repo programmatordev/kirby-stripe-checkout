@@ -43,10 +43,10 @@ final readonly class HousekeepingStateStore
         }
     }
 
-    public function write(HousekeepingState $state): void
+    public function write(HousekeepingState $housekeepingState): void
     {
         try {
-            $contents = Json::encode($state->toArray(), true);
+            $contents = Json::encode($housekeepingState->toArray(), true);
             $this->replace($contents);
         } catch (HousekeepingException $error) {
             throw $error;

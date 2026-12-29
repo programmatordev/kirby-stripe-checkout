@@ -291,7 +291,7 @@ final class SessionRequestContextTest extends KirbyTestCase
 
         return new Configuration(
             settings: $configurationResolver->settings($options, $pageSettings),
-            stripe: $configurationResolver->stripe($options),
+            stripeConfiguration: $configurationResolver->stripe($options),
         );
     }
 

@@ -25,8 +25,8 @@ final class HousekeepingFoundationTest extends KirbyTestCase
 {
     public function testSelectsAStableBoundedReferenceBatchWithoutValidatingOrderContent(): void
     {
-        $store = new OrderPageStore($this->kirby);
-        $container = $store->initialize();
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $container = $orderPageStore->initialize();
 
         foreach (['charlie', 'alpha', 'bravo'] as $slug) {
             $this->kirby->impersonate('kirby', fn(): Page => Page::create([
@@ -39,12 +39,12 @@ final class HousekeepingFoundationTest extends KirbyTestCase
             ]));
         }
 
-        $selector = new OrderReferenceSelector($store);
-        $first = $selector->select(afterPageUuid: null, limit: 2);
+        $orderReferenceSelector = new OrderReferenceSelector($orderPageStore);
+        $first = $orderReferenceSelector->select(afterPageUuid: null, limit: 2);
         $this->assertSame(['page://alpha', 'page://bravo'], $first->pageUuids());
         $this->assertSame('page://bravo', $first->continueAfterPageUuid());
 
-        $second = $selector->select(afterPageUuid: $first->continueAfterPageUuid(), limit: 2);
+        $second = $orderReferenceSelector->select(afterPageUuid: $first->continueAfterPageUuid(), limit: 2);
         $this->assertSame(['page://charlie'], $second->pageUuids());
         $this->assertNull($second->continueAfterPageUuid());
     }
@@ -52,7 +52,7 @@ final class HousekeepingFoundationTest extends KirbyTestCase
     public function testStateRoundTripsContinuationAndSanitizedOutcomes(): void
     {
         $attemptedAt = new DateTimeImmutable('2026-10-18T10:00:00Z');
-        $outcome = new HousekeepingRunOutcome(
+        $successfulOutcome = new HousekeepingRunOutcome(
             attemptedAt: $attemptedAt,
             completedAt: $attemptedAt->modify('+2 seconds'),
             status: HousekeepingRunStatus::Success,
@@ -76,28 +76,28 @@ final class HousekeepingFoundationTest extends KirbyTestCase
             failedOrders: 0,
             errorCode: HousekeepingErrorCode::WRITE_FAILED,
         );
-        $state = (new HousekeepingState())
+        $housekeepingState = (new HousekeepingState())
             ->withContinueAfterPageUuid('page://order-one')
-            ->withOutcome($outcome)
+            ->withOutcome($successfulOutcome)
             ->withOutcome($failedOutcome);
-        $store = new HousekeepingStateStore($this->kirby);
-        $store->write($state);
-        $restored = $store->read();
+        $housekeepingStateStore = new HousekeepingStateStore($this->kirby);
+        $housekeepingStateStore->write($housekeepingState);
+        $restored = $housekeepingStateStore->read();
 
         $this->assertSame('page://order-one', $restored->continueAfterPageUuid());
         $this->assertSame($failedOutcome->toArray(), $restored->lastAttempt()?->toArray());
-        $this->assertSame($outcome->toArray(), $restored->lastSuccess()?->toArray());
+        $this->assertSame($successfulOutcome->toArray(), $restored->lastSuccess()?->toArray());
     }
 
     public function testExistingStateKeepsItsBatchCursorAndDropsTheObsoleteSessionSearch(): void
     {
-        $state = new HousekeepingState(continueAfterPageUuid: 'page://order-one');
+        $housekeepingState = new HousekeepingState(continueAfterPageUuid: 'page://order-one');
         $restored = HousekeepingState::fromArray([
-            ...$state->toArray(),
+            ...$housekeepingState->toArray(),
             'discoveryProgress' => [],
         ]);
 
-        $this->assertSame($state->toArray(), $restored->toArray());
+        $this->assertSame($housekeepingState->toArray(), $restored->toArray());
     }
 
     #[DataProvider('invalidRunOutcomeProvider')]
@@ -137,10 +137,10 @@ final class HousekeepingFoundationTest extends KirbyTestCase
     {
         $path = $this->kirby->root('site') . '/storage/stripe-checkout/housekeeping.json';
         F::write($path, '{invalid');
-        $store = new HousekeepingStateStore($this->kirby);
+        $housekeepingStateStore = new HousekeepingStateStore($this->kirby);
 
         try {
-            $store->read();
+            $housekeepingStateStore->read();
             $this->fail('Expected invalid housekeeping state.');
         } catch (HousekeepingException $error) {
             $this->assertSame(HousekeepingErrorCode::STATE_INVALID, $error->errorCode());
@@ -150,18 +150,18 @@ final class HousekeepingFoundationTest extends KirbyTestCase
 
     public function testStateReplacementKeepsOpenReadersOnThePreviousCompleteDocument(): void
     {
-        $store = new HousekeepingStateStore($this->kirby);
-        $store->write((new HousekeepingState())->withContinueAfterPageUuid('page://order-one'));
+        $housekeepingStateStore = new HousekeepingStateStore($this->kirby);
+        $housekeepingStateStore->write((new HousekeepingState())->withContinueAfterPageUuid('page://order-one'));
         $path = $this->kirby->root('site') . '/storage/stripe-checkout/housekeeping.json';
         $handle = fopen($path, 'r');
         $this->assertIsResource($handle);
 
         try {
-            $store->write((new HousekeepingState())->withContinueAfterPageUuid('page://order-two'));
+            $housekeepingStateStore->write((new HousekeepingState())->withContinueAfterPageUuid('page://order-two'));
             $previous = HousekeepingState::fromArray(Json::decode((string) stream_get_contents($handle)));
 
             $this->assertSame('page://order-one', $previous->continueAfterPageUuid());
-            $this->assertSame('page://order-two', $store->read()->continueAfterPageUuid());
+            $this->assertSame('page://order-two', $housekeepingStateStore->read()->continueAfterPageUuid());
         } finally {
             fclose($handle);
         }

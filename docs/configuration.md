@@ -315,7 +315,9 @@ Composer installs the Kirby CLI with the plugin. Run housekeeping directly with 
 php /path/to/kirby/vendor/bin/kirby stripe-checkout:housekeeping
 ```
 
-The command prints a JSON outcome with selected and processed Order counts, pruned lifecycle deliveries, deleted Orders, recovered Orders, failed Orders and a stable error code when applicable. One invocation processes its full selected batch of at most `batchSize` Orders. It saves continuation after each processed Order, so a later invocation resumes safely. Stripe recovery uses the same request and retry behavior as the plugin's other Stripe operations.
+The command prints a JSON outcome with counts for selected, processed, deleted, recovered and failed Orders and a stable error code when applicable. `prunedDeliveries` counts expired lifecycle payloads removed during the run. One Order can contribute several payloads. Its delivery history stays intact.
+
+One invocation processes its full selected batch of at most `batchSize` Orders. It saves continuation after each processed Order, so a later invocation resumes safely. Stripe recovery uses the same request and retry behavior as the plugin's other Stripe operations.
 
 Housekeeping prunes expired payloads by their saved deadlines. Only Orders that need a Session lookup require Stripe access. If the server key is unavailable or Stripe cannot confirm a Session, housekeeping keeps that Order, counts one failure and continues with the remaining Orders. A run that needs no Stripe reads can succeed without a key.
 

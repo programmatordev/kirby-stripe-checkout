@@ -64,7 +64,7 @@ final class LocalDiagnostics
         $checks = [...$checks, ...$this->configurationChecks(), ...$this->orderChecks()];
 
         if ((new OrderHookDispatcher($this->kirby))->hasFailedDeletionDelivery()) {
-            $checks[] = $this->check('lifecycleDeletion', DiagnosticStatus::Warning, 'lifecycleDeletion.failed');
+            $checks[] = new DiagnosticCheck('lifecycleDeletion', DiagnosticStatus::Warning, 'lifecycleDeletion.failed');
         }
 
         $checks[] = $this->housekeepingRun();
@@ -86,12 +86,12 @@ final class LocalDiagnostics
         try {
             $pageSettings = (new StripeCheckoutPageStore($this->kirby))->settings();
             $hubPage = $pageSettings === null
-                ? $this->check('hubPage', DiagnosticStatus::Warning, 'hubPage.missing', affectedOperations: [
+                ? new DiagnosticCheck('hubPage', DiagnosticStatus::Warning, 'hubPage.missing', affectedOperations: [
                     AffectedOperation::PANEL,
                     AffectedOperation::CHECKOUT,
                     ...AffectedOperation::RETENTION_POLICY_OPERATIONS,
                 ])
-                : $this->check('hubPage', DiagnosticStatus::Pass, 'hubPage.ready');
+                : new DiagnosticCheck('hubPage', DiagnosticStatus::Pass, 'hubPage.ready');
 
             try {
                 $settings = $configurationResolver->settings($options, $pageSettings);
@@ -123,7 +123,7 @@ final class LocalDiagnostics
             }
         }
 
-        $stripe = new StripeConfiguration(
+        $stripeConfiguration = new StripeConfiguration(
             secretKey: $credentials['secretKey'] ?? null,
             publishableKey: $credentials['publishableKey'] ?? null,
             webhookSecret: $credentials['webhookSecret'] ?? null,
@@ -152,19 +152,19 @@ final class LocalDiagnostics
         $checks = $this->configurationFailures($errors, $settings);
 
         if ($checks === [] && $settings !== null) {
-            $checks[] = $this->check('configuration', DiagnosticStatus::Pass, 'configuration.ready');
+            $checks[] = new DiagnosticCheck('configuration', DiagnosticStatus::Pass, 'configuration.ready');
         }
 
-        $checks = [...$checks, $hubPage, ...$this->credentialChecks($stripe, $settings, $errors)];
+        $checks = [...$checks, $hubPage, ...$this->credentialChecks($stripeConfiguration, $settings, $errors)];
         $checks[] = match (true) {
-            $settings === null => $this->check('currency', DiagnosticStatus::NotVerifiable, 'setting.unknown'),
-            $settings->currency() === null => $this->check(
+            $settings === null => new DiagnosticCheck('currency', DiagnosticStatus::NotVerifiable, 'setting.unknown'),
+            $settings->currency() === null => new DiagnosticCheck(
                 'currency',
                 DiagnosticStatus::Warning,
                 'setting.missing',
                 affectedOperations: [AffectedOperation::CART, AffectedOperation::CHECKOUT],
             ),
-            default => $this->check('currency', DiagnosticStatus::Pass, 'setting.ready'),
+            default => new DiagnosticCheck('currency', DiagnosticStatus::Pass, 'setting.ready'),
         };
 
         if ($settings === null) {
@@ -182,7 +182,7 @@ final class LocalDiagnostics
             }
         }
 
-        return [...$checks, ...$this->destinationChecks($settings, $stripe->secretKeyMode())];
+        return [...$checks, ...$this->destinationChecks($settings, $stripeConfiguration->secretKeyMode())];
     }
 
     /**
@@ -245,25 +245,25 @@ final class LocalDiagnostics
      * @param array<string, ConfigurationException> $errors
      * @return list<DiagnosticCheck>
      */
-    private function credentialChecks(StripeConfiguration $stripe, ?Settings $settings, array $errors): array
+    private function credentialChecks(StripeConfiguration $stripeConfiguration, ?Settings $settings, array $errors): array
     {
         // Invalid options are already reported by path. Do not also describe them as missing.
         return [
             isset($errors['secretKey'])
-                ? $this->check('secretKey', DiagnosticStatus::NotVerifiable, 'credential.unknown')
+                ? new DiagnosticCheck('secretKey', DiagnosticStatus::NotVerifiable, 'credential.unknown')
                 : $this->credential(
                     code: 'secretKey',
-                    configured: $stripe->hasSecretKey(),
-                    mode: $stripe->secretKeyMode(),
+                    configured: $stripeConfiguration->hasSecretKey(),
+                    credentialMode: $stripeConfiguration->secretKeyMode(),
                     affectedOperations: $this->secretKeyOperations($settings),
                 ),
             isset($errors['publishableKey'])
-                ? $this->check('publishableKey', DiagnosticStatus::NotVerifiable, 'credential.unknown')
-                : $this->publishableKey($stripe, $settings),
+                ? new DiagnosticCheck('publishableKey', DiagnosticStatus::NotVerifiable, 'credential.unknown')
+                : $this->publishableKey($stripeConfiguration, $settings),
             match (true) {
-                isset($errors['webhookSecret']) => $this->check('webhookSecret', DiagnosticStatus::NotVerifiable, 'credential.unknown'),
-                $stripe->hasWebhookSecret() => $this->check('webhookSecret', DiagnosticStatus::Pass, 'webhookSecret.configured'),
-                default => $this->check(
+                isset($errors['webhookSecret']) => new DiagnosticCheck('webhookSecret', DiagnosticStatus::NotVerifiable, 'credential.unknown'),
+                $stripeConfiguration->hasWebhookSecret() => new DiagnosticCheck('webhookSecret', DiagnosticStatus::Pass, 'webhookSecret.configured'),
+                default => new DiagnosticCheck(
                     code: 'webhookSecret',
                     status: DiagnosticStatus::Warning,
                     messageKey: 'credential.missing',
@@ -273,10 +273,10 @@ final class LocalDiagnostics
         ];
     }
 
-    private function publishableKey(StripeConfiguration $stripe, ?Settings $settings): DiagnosticCheck
+    private function publishableKey(StripeConfiguration $stripeConfiguration, ?Settings $settings): DiagnosticCheck
     {
         try {
-            $stripe->requireMatchingKeyModes();
+            $stripeConfiguration->requireMatchingKeyModes();
         } catch (ConfigurationException $error) {
             return $this->failure('publishableKey', $error, affectedOperations: [AffectedOperation::CHECKOUT]);
         }
@@ -284,20 +284,20 @@ final class LocalDiagnostics
         $isEmbedded = $settings?->uiMode() === UiMode::Embedded;
 
         return match (true) {
-            $stripe->hasUnrecognizedPublishableKey() => $this->check(
+            $stripeConfiguration->hasUnrecognizedPublishableKey() => new DiagnosticCheck(
                 code: 'publishableKey',
                 status: $isEmbedded ? DiagnosticStatus::Fail : DiagnosticStatus::Warning,
                 messageKey: 'credential.invalidPublishableKey',
                 affectedOperations: $isEmbedded ? [AffectedOperation::CHECKOUT] : [],
             ),
-            $isEmbedded || $stripe->hasPublishableKey() => $this->credential(
+            $isEmbedded || $stripeConfiguration->hasPublishableKey() => $this->credential(
                 code: 'publishableKey',
-                configured: $stripe->hasPublishableKey(),
-                mode: $stripe->publishableKeyMode(),
+                configured: $stripeConfiguration->hasPublishableKey(),
+                credentialMode: $stripeConfiguration->publishableKeyMode(),
                 affectedOperations: [AffectedOperation::CHECKOUT],
             ),
-            $settings === null => $this->check('publishableKey', DiagnosticStatus::NotVerifiable, 'credential.unknown'),
-            default => $this->check('publishableKey', DiagnosticStatus::Pass, 'credential.notRequired'),
+            $settings === null => new DiagnosticCheck('publishableKey', DiagnosticStatus::NotVerifiable, 'credential.unknown'),
+            default => new DiagnosticCheck('publishableKey', DiagnosticStatus::Pass, 'credential.notRequired'),
         };
     }
 
@@ -317,7 +317,7 @@ final class LocalDiagnostics
                 languageCode: $this->kirby->languageCode(),
             );
         } catch (ConfigurationException) {
-            return [$this->check('siteUrl', DiagnosticStatus::Fail, 'siteUrl.invalid', affectedOperations: [AffectedOperation::CHECKOUT])];
+            return [new DiagnosticCheck('siteUrl', DiagnosticStatus::Fail, 'siteUrl.invalid', affectedOperations: [AffectedOperation::CHECKOUT])];
         }
 
         $checks = [];
@@ -333,14 +333,14 @@ final class LocalDiagnostics
                     $isLocked => 'destination.invalidPhp',
                     default => 'destination.invalid',
                 };
-                $checks[] = $this->check($name, DiagnosticStatus::Warning, $messageKey, affectedOperations: [AffectedOperation::CHECKOUT]);
+                $checks[] = new DiagnosticCheck($name, DiagnosticStatus::Warning, $messageKey, affectedOperations: [AffectedOperation::CHECKOUT]);
 
                 continue;
             }
 
             $checks[] = $destination === null
-                ? $this->check($name, DiagnosticStatus::Warning, $isLocked ? 'destination.fallbackPhp' : 'destination.fallback')
-                : $this->check($name, DiagnosticStatus::Pass, 'setting.ready');
+                ? new DiagnosticCheck($name, DiagnosticStatus::Warning, $isLocked ? 'destination.fallbackPhp' : 'destination.fallback')
+                : new DiagnosticCheck($name, DiagnosticStatus::Pass, 'setting.ready');
         }
 
         return $checks;
@@ -350,83 +350,83 @@ final class LocalDiagnostics
     private function orderChecks(): array
     {
         try {
-            $store = new OrderPageStore($this->kirby);
-            $container = $store->container();
-            $invalidCount = 0;
-            $pendingCount = 0;
-            $failedCount = 0;
-            $pendingEventCount = 0;
-            $failedEventCount = 0;
+            $orderPageStore = new OrderPageStore($this->kirby);
+            $container = $orderPageStore->container();
+            $invalidOrderCount = 0;
+            $pendingDeliveryCount = 0;
+            $failedDeliveryCount = 0;
+            $pendingStripeEventCount = 0;
+            $failedStripeEventCount = 0;
 
-            foreach ($container?->childrenAndDrafts() ?? [] as $order) {
+            foreach ($container?->childrenAndDrafts() ?? [] as $orderPage) {
                 try {
-                    $data = $store->data($order);
+                    $data = $orderPageStore->data($orderPage);
                 } catch (OrderStorageException) {
-                    $invalidCount++;
+                    $invalidOrderCount++;
 
                     continue;
                 }
 
-                foreach (OrderData::list($data['lifecycleDeliveries'] ?? []) as $entry) {
-                    $entry = OrderData::map($entry);
-                    $pendingCount += $entry['status'] === 'pending' ? 1 : 0;
-                    $failedCount += $entry['status'] === 'failed' ? 1 : 0;
+                foreach (OrderData::list($data['lifecycleDeliveries'] ?? []) as $lifecycleDelivery) {
+                    $lifecycleDelivery = OrderData::map($lifecycleDelivery);
+                    $pendingDeliveryCount += $lifecycleDelivery['status'] === 'pending' ? 1 : 0;
+                    $failedDeliveryCount += $lifecycleDelivery['status'] === 'failed' ? 1 : 0;
                 }
 
-                foreach (OrderData::list($data['events'] ?? []) as $entry) {
-                    $entry = OrderData::map($entry);
-                    $pendingEventCount += $entry['status'] === 'pending' ? 1 : 0;
-                    $failedEventCount += $entry['status'] === 'failed' ? 1 : 0;
+                foreach (OrderData::list($data['events'] ?? []) as $stripeEvent) {
+                    $stripeEvent = OrderData::map($stripeEvent);
+                    $pendingStripeEventCount += $stripeEvent['status'] === 'pending' ? 1 : 0;
+                    $failedStripeEventCount += $stripeEvent['status'] === 'failed' ? 1 : 0;
                 }
 
             }
 
             $orderCheck = match (true) {
-                $container === null => $this->check('orders', DiagnosticStatus::Warning, 'orders.missing'),
-                $invalidCount > 0 => $this->check(
+                $container === null => new DiagnosticCheck('orders', DiagnosticStatus::Warning, 'orders.missing'),
+                $invalidOrderCount > 0 => new DiagnosticCheck(
                     code: 'orders',
                     status: DiagnosticStatus::Fail,
                     messageKey: 'orders.invalidChildren',
-                    context: ['count' => (string) $invalidCount],
+                    context: ['count' => (string) $invalidOrderCount],
                     affectedOperations: [
                         AffectedOperation::WEBHOOK,
                         AffectedOperation::ORDER_SYNC,
                         AffectedOperation::HOUSEKEEPING,
                     ],
                 ),
-                default => $this->check('orders', DiagnosticStatus::Pass, 'orders.ready'),
+                default => new DiagnosticCheck('orders', DiagnosticStatus::Pass, 'orders.ready'),
             };
 
             // Synchronous work can remain pending after an interrupted request, so both incomplete and failed outcomes require attention.
             // Failure-specific message keys identify when the failed-only Orders filters are relevant.
-            $lifecycleStatus = $pendingCount + $failedCount > 0 ? DiagnosticStatus::Warning : DiagnosticStatus::Pass;
-            $lifecycleMessageKey = $failedCount > 0 ? 'lifecycle.failed' : 'lifecycle.summary';
-            $eventStatus = $pendingEventCount + $failedEventCount > 0 ? DiagnosticStatus::Warning : DiagnosticStatus::Pass;
-            $eventMessageKey = $failedEventCount > 0 ? 'events.failed' : 'events.summary';
+            $deliveryCheckStatus = $pendingDeliveryCount + $failedDeliveryCount > 0 ? DiagnosticStatus::Warning : DiagnosticStatus::Pass;
+            $deliveryMessageKey = $failedDeliveryCount > 0 ? 'lifecycle.failed' : 'lifecycle.summary';
+            $stripeEventCheckStatus = $pendingStripeEventCount + $failedStripeEventCount > 0 ? DiagnosticStatus::Warning : DiagnosticStatus::Pass;
+            $stripeEventMessageKey = $failedStripeEventCount > 0 ? 'events.failed' : 'events.summary';
             $checks = [
                 $orderCheck,
-                $this->check(
+                new DiagnosticCheck(
                     code: 'lifecycle',
-                    status: $lifecycleStatus,
-                    messageKey: $lifecycleMessageKey,
+                    status: $deliveryCheckStatus,
+                    messageKey: $deliveryMessageKey,
                     context: [
-                        'pending' => (string) $pendingCount,
-                        'failed' => (string) $failedCount,
+                        'pending' => (string) $pendingDeliveryCount,
+                        'failed' => (string) $failedDeliveryCount,
                     ],
                 ),
-                $this->check(
+                new DiagnosticCheck(
                     code: 'events',
-                    status: $eventStatus,
-                    messageKey: $eventMessageKey,
+                    status: $stripeEventCheckStatus,
+                    messageKey: $stripeEventMessageKey,
                     context: [
-                        'pending' => (string) $pendingEventCount,
-                        'failed' => (string) $failedEventCount,
+                        'pending' => (string) $pendingStripeEventCount,
+                        'failed' => (string) $failedStripeEventCount,
                     ],
                 ),
             ];
             return $checks;
         } catch (OrderStorageException $error) {
-            return [$this->check(
+            return [new DiagnosticCheck(
                 code: 'orders',
                 status: DiagnosticStatus::Fail,
                 messageKey: 'orders.invalid',
@@ -444,9 +444,9 @@ final class LocalDiagnostics
     private function housekeepingRun(): DiagnosticCheck
     {
         try {
-            $state = (new HousekeepingStateStore($this->kirby))->read();
+            $housekeepingState = (new HousekeepingStateStore($this->kirby))->read();
         } catch (HousekeepingException $error) {
-            return $this->check(
+            return new DiagnosticCheck(
                 code: 'housekeepingRun',
                 status: DiagnosticStatus::Fail,
                 messageKey: 'housekeepingRun.invalid',
@@ -455,13 +455,13 @@ final class LocalDiagnostics
             );
         }
 
-        $lastAttempt = $state->lastAttempt();
+        $lastAttempt = $housekeepingState->lastAttempt();
 
         if ($lastAttempt === null) {
-            return $this->check('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.never');
+            return new DiagnosticCheck('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.never');
         }
 
-        $lastSuccess = $state->lastSuccess();
+        $lastSuccess = $housekeepingState->lastSuccess();
         $context = [
             'attemptedAt' => gmdate('Y-m-d H:i \U\T\C', $lastAttempt->attemptedAt()->getTimestamp()),
             'completedAt' => gmdate('Y-m-d H:i \U\T\C', $lastAttempt->completedAt()->getTimestamp()),
@@ -473,17 +473,17 @@ final class LocalDiagnostics
         ];
 
         return match ($lastAttempt->status()) {
-            HousekeepingRunStatus::Success => $this->check('housekeepingRun', DiagnosticStatus::Pass, 'housekeepingRun.ready', $context),
-            HousekeepingRunStatus::PartialFailure => $this->check('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.partial', $context),
-            HousekeepingRunStatus::Failed => $this->check('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.issue', $context),
+            HousekeepingRunStatus::Success => new DiagnosticCheck('housekeepingRun', DiagnosticStatus::Pass, 'housekeepingRun.ready', $context),
+            HousekeepingRunStatus::PartialFailure => new DiagnosticCheck('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.partial', $context),
+            HousekeepingRunStatus::Failed => new DiagnosticCheck('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.issue', $context),
         };
     }
 
     private function dependency(string $code, ?string $version): DiagnosticCheck
     {
         return $version !== null
-            ? $this->check($code, DiagnosticStatus::Pass, 'dependency.ready', ['version' => $version])
-            : $this->check($code, DiagnosticStatus::Fail, 'dependency.missing');
+            ? new DiagnosticCheck($code, DiagnosticStatus::Pass, 'dependency.ready', ['version' => $version])
+            : new DiagnosticCheck($code, DiagnosticStatus::Fail, 'dependency.missing');
     }
 
     private function webhookRoute(): DiagnosticCheck
@@ -509,8 +509,8 @@ final class LocalDiagnostics
             && in_array(strtolower($parts['scheme']), ['http', 'https'], true);
 
         return $registered && $validUrl
-            ? $this->check('webhookRoute', DiagnosticStatus::Pass, 'webhookRoute.ready', ['url' => $url])
-            : $this->check(
+            ? new DiagnosticCheck('webhookRoute', DiagnosticStatus::Pass, 'webhookRoute.ready', ['url' => $url])
+            : new DiagnosticCheck(
                 code: 'webhookRoute',
                 status: DiagnosticStatus::Fail,
                 messageKey: 'webhookRoute.invalid',
@@ -541,8 +541,8 @@ final class LocalDiagnostics
         ];
 
         return $contentWritable && $storageWritable
-            ? $this->check('storageWriteAccess', DiagnosticStatus::Pass, 'storageWriteAccess.ready', $context)
-            : $this->check(
+            ? new DiagnosticCheck('storageWriteAccess', DiagnosticStatus::Pass, 'storageWriteAccess.ready', $context)
+            : new DiagnosticCheck(
                 code: 'storageWriteAccess',
                 status: DiagnosticStatus::Fail,
                 messageKey: 'storageWriteAccess.unavailable',
@@ -556,49 +556,49 @@ final class LocalDiagnostics
             );
     }
 
-    private function taxCodes(RuntimeFactory $runtime): DiagnosticCheck
+    private function taxCodes(RuntimeFactory $runtimeFactory): DiagnosticCheck
     {
         if (PluginPermissions::allows($this->kirby, 'taxCodes.read') === false) {
-            return $this->check('taxCodes', DiagnosticStatus::NotVerifiable, 'taxCodes.denied');
+            return new DiagnosticCheck('taxCodes', DiagnosticStatus::NotVerifiable, 'taxCodes.denied');
         }
 
         // These are cache facts, not Stripe Tax/account readiness checks.
-        $state = $runtime->taxCodeCatalogue()->cached();
-        $values = [
-            'count' => (string) count($state->items()),
-            'refreshedAt' => $state->refreshedAt() === null ? '—' : gmdate('Y-m-d H:i \U\T\C', $state->refreshedAt()),
-            'failedAt' => $state->failedAt() === null ? '—' : gmdate('Y-m-d H:i \U\T\C', $state->failedAt()),
+        $catalogueState = $runtimeFactory->taxCodeCatalogue()->cached();
+        $context = [
+            'count' => (string) count($catalogueState->items()),
+            'refreshedAt' => $catalogueState->refreshedAt() === null ? '—' : gmdate('Y-m-d H:i \U\T\C', $catalogueState->refreshedAt()),
+            'failedAt' => $catalogueState->failedAt() === null ? '—' : gmdate('Y-m-d H:i \U\T\C', $catalogueState->failedAt()),
         ];
 
         return match (true) {
-            $state->error() !== null => $this->check('taxCodes', DiagnosticStatus::Warning, 'taxCodes.failed', $values),
-            $state->refreshedAt() === null => $this->check('taxCodes', DiagnosticStatus::Pass, 'taxCodes.empty', $values),
-            default => $this->check('taxCodes', DiagnosticStatus::Pass, 'taxCodes.ready', $values),
+            $catalogueState->error() !== null => new DiagnosticCheck('taxCodes', DiagnosticStatus::Warning, 'taxCodes.failed', $context),
+            $catalogueState->refreshedAt() === null => new DiagnosticCheck('taxCodes', DiagnosticStatus::Pass, 'taxCodes.empty', $context),
+            default => new DiagnosticCheck('taxCodes', DiagnosticStatus::Pass, 'taxCodes.ready', $context),
         };
     }
 
-    private function prices(RuntimeFactory $runtime, ?string $currency): DiagnosticCheck
+    private function prices(RuntimeFactory $runtimeFactory, ?string $currency): DiagnosticCheck
     {
         if (PluginPermissions::allows($this->kirby, 'prices.read') === false) {
-            return $this->check('prices', DiagnosticStatus::NotVerifiable, 'prices.denied');
+            return new DiagnosticCheck('prices', DiagnosticStatus::NotVerifiable, 'prices.denied');
         }
 
         if ($currency === null) {
-            return $this->check('prices', DiagnosticStatus::NotVerifiable, 'prices.currencyMissing');
+            return new DiagnosticCheck('prices', DiagnosticStatus::NotVerifiable, 'prices.currencyMissing');
         }
 
         // Read the existing catalogue snapshot without invoking its refresh policy.
-        $state = $runtime->stripePriceCatalogue()->cached($currency);
+        $catalogueState = $runtimeFactory->stripePriceCatalogue()->cached($currency);
         $context = [
-            'count' => (string) count($state->items()),
-            'refreshedAt' => $state->refreshedAt() === null ? '—' : gmdate('Y-m-d H:i \U\T\C', $state->refreshedAt()),
-            'failedAt' => $state->failedAt() === null ? '—' : gmdate('Y-m-d H:i \U\T\C', $state->failedAt()),
+            'count' => (string) count($catalogueState->items()),
+            'refreshedAt' => $catalogueState->refreshedAt() === null ? '—' : gmdate('Y-m-d H:i \U\T\C', $catalogueState->refreshedAt()),
+            'failedAt' => $catalogueState->failedAt() === null ? '—' : gmdate('Y-m-d H:i \U\T\C', $catalogueState->failedAt()),
         ];
 
         return match (true) {
-            $state->error() !== null => $this->check('prices', DiagnosticStatus::Warning, 'prices.failed', $context),
-            $state->refreshedAt() === null => $this->check('prices', DiagnosticStatus::Pass, 'prices.empty', $context),
-            default => $this->check('prices', DiagnosticStatus::Pass, 'prices.ready', $context),
+            $catalogueState->error() !== null => new DiagnosticCheck('prices', DiagnosticStatus::Warning, 'prices.failed', $context),
+            $catalogueState->refreshedAt() === null => new DiagnosticCheck('prices', DiagnosticStatus::Pass, 'prices.empty', $context),
+            default => new DiagnosticCheck('prices', DiagnosticStatus::Pass, 'prices.ready', $context),
         };
     }
 
@@ -606,11 +606,11 @@ final class LocalDiagnostics
     private function credential(
         string $code,
         bool $configured,
-        CredentialMode $mode,
+        CredentialMode $credentialMode,
         array $affectedOperations,
     ): DiagnosticCheck {
         if ($configured === false) {
-            return $this->check(
+            return new DiagnosticCheck(
                 code: $code,
                 status: DiagnosticStatus::Warning,
                 messageKey: 'credential.missing',
@@ -618,18 +618,18 @@ final class LocalDiagnostics
             );
         }
 
-        return $this->check(
+        return new DiagnosticCheck(
             $code,
             DiagnosticStatus::Pass,
             'credential.configured',
-            ['mode' => $mode->value],
+            ['mode' => $credentialMode->value],
         );
     }
 
     private function orderIdentity(): DiagnosticCheck
     {
         if (Uuids::enabled() === false) {
-            return $this->check(
+            return new DiagnosticCheck(
                 code: 'orderIdentity',
                 status: DiagnosticStatus::Fail,
                 messageKey: 'orderIdentity.disabled',
@@ -640,7 +640,7 @@ final class LocalDiagnostics
         // Calling a project-defined generator could consume a sequence number or trigger other project work merely by opening Diagnostics.
         // Its concrete output is therefore checked only when Checkout issues a real token.
         if (Uuid::$generator !== null) {
-            return $this->check('orderIdentity', DiagnosticStatus::NotVerifiable, 'orderIdentity.custom');
+            return new DiagnosticCheck('orderIdentity', DiagnosticStatus::NotVerifiable, 'orderIdentity.custom');
         }
 
         $option = $this->kirby->option('content.uuid');
@@ -656,7 +656,7 @@ final class LocalDiagnostics
         try {
             OrderUuidValidator::validate($sample);
         } catch (OrderDataException) {
-            return $this->check(
+            return new DiagnosticCheck(
                 code: 'orderIdentity',
                 status: DiagnosticStatus::Fail,
                 messageKey: 'orderIdentity.incompatible',
@@ -664,7 +664,7 @@ final class LocalDiagnostics
             );
         }
 
-        return $this->check('orderIdentity', DiagnosticStatus::Pass, 'orderIdentity.ready');
+        return new DiagnosticCheck('orderIdentity', DiagnosticStatus::Pass, 'orderIdentity.ready');
     }
 
     /** @param list<string> $affectedOperations */
@@ -674,28 +674,14 @@ final class LocalDiagnostics
         string $messageKey = 'configuration.invalid',
         array $affectedOperations = [],
     ): DiagnosticCheck {
-        return $this->check($code, DiagnosticStatus::Fail, $messageKey, [
-            'code' => $error->errorCode(),
-            'path' => $error->path() ?? 'programmatordev.stripe-checkout',
-        ], $affectedOperations);
-    }
-
-    /**
-     * @param array<string, string> $context
-     * @param list<string> $affectedOperations
-     */
-    private function check(
-        string $code,
-        DiagnosticStatus $status,
-        string $messageKey,
-        array $context = [],
-        array $affectedOperations = [],
-    ): DiagnosticCheck {
         return new DiagnosticCheck(
             code: $code,
-            status: $status,
+            status: DiagnosticStatus::Fail,
             messageKey: $messageKey,
-            context: $context,
+            context: [
+                'code' => $error->errorCode(),
+                'path' => $error->path() ?? 'programmatordev.stripe-checkout',
+            ],
             affectedOperations: $affectedOperations,
         );
     }

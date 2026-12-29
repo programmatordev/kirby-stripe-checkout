@@ -72,25 +72,25 @@ final readonly class OrderTable
     }
 
     /** @return array{title: array{href: string, text: string}, customer: string, status: list<array{key: string, text: string, theme: string}>, total: string} */
-    public function cells(OrderSummary $summary): array
+    public function cells(OrderSummary $orderSummary): array
     {
-        $total = $summary->total();
+        $total = $orderSummary->total();
 
         return [
             'title' => [
-                'href' => $summary->orderPage()->panel()->url(),
-                'text' => $summary->orderNumber(),
+                'href' => $orderSummary->orderPage()->panel()->url(),
+                'text' => $orderSummary->orderNumber(),
             ],
-            'customer' => $summary->customerEmail() ?? '–',
-            'status' => self::statusTags($summary),
+            'customer' => $orderSummary->customerEmail() ?? '–',
+            'status' => self::statusTags($orderSummary),
             'total' => $total === null ? '–' : $this->moneyFormatter->format($total, locale: $this->panelLocale),
         ];
     }
 
     /** @return list<array{key: string, text: string, theme: string}> */
-    private static function statusTags(OrderSummary $summary): array
+    private static function statusTags(OrderSummary $orderSummary): array
     {
-        $checkoutStatus = $summary->checkoutStatus();
+        $checkoutStatus = $orderSummary->checkoutStatus();
 
         if ($checkoutStatus !== CheckoutStatus::Complete) {
             return [[
@@ -105,8 +105,8 @@ final readonly class OrderTable
             ]];
         }
 
-        $paymentStatus = $summary->paymentStatus();
-        // Payment remains the primary state; related financial states follow only when they apply.
+        $paymentStatus = $orderSummary->paymentStatus();
+        // Show the payment status first. Add refund and dispute tags only when they apply.
         $tags = [[
             'key' => 'payment-' . $paymentStatus->value,
             'text' => self::translate('orders.index.status.payment.' . $paymentStatus->value),
@@ -119,7 +119,7 @@ final readonly class OrderTable
             },
         ]];
 
-        $refundStatus = $summary->refundStatus();
+        $refundStatus = $orderSummary->refundStatus();
 
         if ($refundStatus !== RefundStatus::None) {
             $tags[] = [
@@ -134,7 +134,7 @@ final readonly class OrderTable
             ];
         }
 
-        $disputeStatus = $summary->disputeStatus();
+        $disputeStatus = $orderSummary->disputeStatus();
 
         if ($disputeStatus !== DisputeStatus::None) {
             $tags[] = [

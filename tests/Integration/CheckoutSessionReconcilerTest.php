@@ -1245,9 +1245,9 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
     {
         return new HousekeepingRunner(
             kirby: $this->kirby,
-            orders: $this->orderPageStore,
+            orderPageStore: $this->orderPageStore,
             orderReferenceSelector: new OrderReferenceSelector($this->orderPageStore),
-            stateStore: new HousekeepingStateStore($this->kirby),
+            housekeepingStateStore: new HousekeepingStateStore($this->kirby),
             retentionPolicy: new RetentionPolicy((new ConfigurationResolver())->settings([])),
             checkoutSessionReconcilerFactory: static fn(): CheckoutSessionReconciler => $checkoutSessionReconciler,
             batchSize: 1,

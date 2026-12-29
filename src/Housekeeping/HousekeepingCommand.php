@@ -41,7 +41,7 @@ final class HousekeepingCommand extends Command
         try {
             /** @var App $kirby Kirby CLI throws before returning without an application. */
             $kirby = $cli->kirby();
-            $outcome = (new RuntimeFactory($kirby))->housekeepingRunner()->run();
+            $housekeepingRunOutcome = (new RuntimeFactory($kirby))->housekeepingRunner()->run();
         } catch (ConfigurationException $error) {
             self::writeFailure($cli, $error->errorCode());
 
@@ -64,9 +64,9 @@ final class HousekeepingCommand extends Command
         }
 
         // Write JSON directly so an interactive terminal cannot add ANSI escape sequences.
-        $cli->climate()->output->write($cli->json($outcome->toArray()));
+        $cli->climate()->output->write($cli->json($housekeepingRunOutcome->toArray()));
 
-        return match ($outcome->status()) {
+        return match ($housekeepingRunOutcome->status()) {
             HousekeepingRunStatus::Success => self::EXIT_SUCCESS,
             HousekeepingRunStatus::PartialFailure => self::EXIT_PARTIAL_FAILURE,
             HousekeepingRunStatus::Failed => self::EXIT_FAILED,

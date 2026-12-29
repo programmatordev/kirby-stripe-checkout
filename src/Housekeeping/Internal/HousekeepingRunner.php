@@ -26,9 +26,9 @@ final readonly class HousekeepingRunner
     /** @param Closure(): CheckoutSessionReconciler $checkoutSessionReconcilerFactory */
     public function __construct(
         private App $kirby,
-        private OrderPageStore $orders,
+        private OrderPageStore $orderPageStore,
         private OrderReferenceSelector $orderReferenceSelector,
-        private HousekeepingStateStore $stateStore,
+        private HousekeepingStateStore $housekeepingStateStore,
         private ?RetentionPolicy $retentionPolicy,
         private Closure $checkoutSessionReconcilerFactory,
         private int $batchSize,
@@ -46,31 +46,31 @@ final readonly class HousekeepingRunner
 
     private function runLocked(DateTimeImmutable $attemptedAt): HousekeepingRunOutcome
     {
-        $state = $this->stateStore->read();
+        $housekeepingState = $this->housekeepingStateStore->read();
 
         try {
-            $batch = $this->orderReferenceSelector->select(
-                afterPageUuid: $state->continueAfterPageUuid(),
+            $orderReferenceBatch = $this->orderReferenceSelector->select(
+                afterPageUuid: $housekeepingState->continueAfterPageUuid(),
                 limit: $this->batchSize,
             );
         } catch (OrderStorageException|OrderQueryException) {
-            return $this->finishFailedRun($state, $attemptedAt);
+            return $this->finishFailedRun($housekeepingState, $attemptedAt);
         }
 
-        $pageUuids = $batch->pageUuids();
+        $orderPageUuids = $orderReferenceBatch->pageUuids();
         $processedOrders = 0;
-        $prunedDeliveries = 0;
+        $prunedDeliveryPayloads = 0;
         $deletedOrders = 0;
         $recoveredOrders = 0;
         $failedOrders = 0;
 
-        foreach ($pageUuids as $pageUuid) {
+        foreach ($orderPageUuids as $orderPageUuid) {
             $processedOrders++;
             $orderFailed = false;
 
             // Each delivery already has a pruning deadline. Only Session recovery and Order deletion need the current retention policy.
             try {
-                $prunedDeliveries += $this->orders->pruneLifecycleDeliveryPayloads($pageUuid, $attemptedAt);
+                $prunedDeliveryPayloads += $this->orderPageStore->pruneLifecycleDeliveryPayloads($orderPageUuid, $attemptedAt);
             } catch (OrderStorageException $error) {
                 if ($error->errorCode() !== PersistenceErrorCode::ORDER_UNAVAILABLE) {
                     $orderFailed = true;
@@ -80,7 +80,7 @@ final readonly class HousekeepingRunner
             }
 
             try {
-                if ($this->recoverOrder($pageUuid, $attemptedAt)) {
+                if ($this->recoverOrder($orderPageUuid, $attemptedAt)) {
                     $recoveredOrders++;
                 }
             } catch (OrderStorageException $error) {
@@ -94,7 +94,7 @@ final readonly class HousekeepingRunner
             // A provider failure cannot erase already-confirmed terminal facts.
             // Deletion remains independent and rechecks those facts under the order lock.
             try {
-                if ($this->retentionPolicy !== null && $this->orders->deleteEligible($pageUuid, $this->retentionPolicy, $attemptedAt)) {
+                if ($this->retentionPolicy !== null && $this->orderPageStore->deleteEligible($orderPageUuid, $this->retentionPolicy, $attemptedAt)) {
                     $deletedOrders++;
                 }
             } catch (OrderStorageException $error) {
@@ -110,8 +110,8 @@ final readonly class HousekeepingRunner
             }
 
             // Persist after each selected order so a terminated process resumes after its last completed candidate.
-            $state = $state->withContinueAfterPageUuid($pageUuid);
-            $this->stateStore->write($state);
+            $housekeepingState = $housekeepingState->withContinueAfterPageUuid($orderPageUuid);
+            $this->housekeepingStateStore->write($housekeepingState);
         }
 
         // A missing retention policy affects the run, not the number of failed Orders.
@@ -120,33 +120,33 @@ final readonly class HousekeepingRunner
             $failedOrders > 0 => HousekeepingErrorCode::PARTIAL_FAILURE,
             default => null,
         };
-        $outcome = new HousekeepingRunOutcome(
+        $housekeepingRunOutcome = new HousekeepingRunOutcome(
             attemptedAt: $attemptedAt,
             completedAt: new DateTimeImmutable(),
             status: $errorCode === null ? HousekeepingRunStatus::Success : HousekeepingRunStatus::PartialFailure,
-            selectedOrders: count($pageUuids),
+            selectedOrders: count($orderPageUuids),
             processedOrders: $processedOrders,
-            prunedDeliveries: $prunedDeliveries,
+            prunedDeliveries: $prunedDeliveryPayloads,
             deletedOrders: $deletedOrders,
             recoveredOrders: $recoveredOrders,
             failedOrders: $failedOrders,
             errorCode: $errorCode,
         );
-        $state = $state
-            ->withContinueAfterPageUuid($batch->continueAfterPageUuid())
-            ->withOutcome($outcome);
-        $this->stateStore->write($state);
+        $housekeepingState = $housekeepingState
+            ->withContinueAfterPageUuid($orderReferenceBatch->continueAfterPageUuid())
+            ->withOutcome($housekeepingRunOutcome);
+        $this->housekeepingStateStore->write($housekeepingState);
 
-        return $outcome;
+        return $housekeepingRunOutcome;
     }
 
-    private function recoverOrder(string $pageUuid, DateTimeImmutable $checkedAt): bool
+    private function recoverOrder(string $orderPageUuid, DateTimeImmutable $checkedAt): bool
     {
         if ($this->retentionPolicy === null) {
             return false;
         }
 
-        $storedOrder = $this->orders->readOrder($pageUuid);
+        $storedOrder = $this->orderPageStore->readOrder($orderPageUuid);
 
         if ($storedOrder === null) {
             return false;
@@ -166,9 +166,9 @@ final readonly class HousekeepingRunner
         return $reconciliationResult->checkoutStatusChanged();
     }
 
-    private function finishFailedRun(HousekeepingState $state, DateTimeImmutable $attemptedAt): HousekeepingRunOutcome
+    private function finishFailedRun(HousekeepingState $housekeepingState, DateTimeImmutable $attemptedAt): HousekeepingRunOutcome
     {
-        $outcome = new HousekeepingRunOutcome(
+        $housekeepingRunOutcome = new HousekeepingRunOutcome(
             attemptedAt: $attemptedAt,
             completedAt: new DateTimeImmutable(),
             status: HousekeepingRunStatus::Failed,
@@ -180,8 +180,8 @@ final readonly class HousekeepingRunner
             failedOrders: 0,
             errorCode: HousekeepingErrorCode::RUN_FAILED,
         );
-        $this->stateStore->write($state->withOutcome($outcome));
+        $this->housekeepingStateStore->write($housekeepingState->withOutcome($housekeepingRunOutcome));
 
-        return $outcome;
+        return $housekeepingRunOutcome;
     }
 }
