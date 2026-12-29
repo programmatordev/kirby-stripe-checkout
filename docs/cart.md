@@ -112,7 +112,11 @@ Each available `ShippingOption` exposes `key()`, `label()`, exact `amount()`, op
 $checkout = $site->stripeCheckout();
 $cart = $checkout->cart();
 
-if ($cart !== null) {
+foreach ($cart?->errors() ?? [] as $error) {
+    echo esc($error->message());
+}
+
+if ($cart?->isAvailable()) {
     foreach ($cart->items() as $item) {
         echo esc($item->product()?->name() ?? 'Unavailable product');
         echo ' × ' . $item->quantity();
@@ -131,6 +135,7 @@ if ($cart !== null) {
 - `items()` returns an array of CartItem objects; `item($id)` returns one or `null`.
 - `count()` counts lines; `totalQuantity()` adds their quantities.
 - `isEmpty()` tells you whether any selections remain.
+- `isAvailable()` tells you whether Cart setup succeeded. An empty Cart can be available, as can a Cart with item or shipping errors.
 - `currency()` returns a Brick Money Currency, or `null` when setup is incomplete.
 - `$item->product()` returns the whole catalogue product. `$item->variant()` returns the selected variant for a configurable product. Both can be `null` when unavailable.
 - `$item->sku()` and `$item->requiresShipping()` describe the selected item. `$item->request()` retains its reference, quantity and option IDs.
@@ -167,7 +172,7 @@ foreach ($item->options() as $option) {
 }
 ```
 
-These are the item's chosen values, not every option available on the product. A simple product returns an empty array. An unavailable product also returns an empty array because its labels cannot be resolved; check `hasErrors()` to distinguish that case. The stored ID map remains available through `$item->request()->selectedOptions()`.
+These are the item's chosen values. A simple product and an unresolved item both return an empty array. Check `$item->product() === null` to identify an unresolved item. The stored ID map remains available through `$item->request()->selectedOptions()`.
 
 ### Resolution and errors
 
@@ -175,11 +180,13 @@ The cart saves product references, quantities and selected option IDs. Prices an
 
 For a cart badge, use `$cart->totalQuantity()`. It reads the saved selections without looking up products, fetching prices or calculating shipping. The same applies to `count()`, `isEmpty()`, `revision()` and `shippingCountry()`. Counts include unavailable items.
 
-On a fresh Cart, the first call to a method such as `items()`, `subtotal()` or `errors()` resolves the current products, prices and shipping quote together. Further reads reuse those results until a successful Cart change or a change of user or site language. Calling `cart()` again in the same request does not refresh the catalogue.
+On a fresh Cart, the first call to a method such as `isAvailable()`, `items()`, `subtotal()` or `errors()` resolves the current products, prices and shipping quote together. Further reads reuse those results until a successful Cart change or a change of user or site language. Calling `cart()` again in the same request does not refresh the catalogue.
 
 Checkout resolves the purchase again on a fresh submission. For Stripe-priced products, the plugin retrieves and validates the Stripe Price directly and reuses it within each operation.
 
-An item that becomes unavailable stays visible with `hasErrors()` and `errors()`, and can still be removed. Each CartError has a stable `code()`, translated `message()`, and optional `itemId()`. Cart-level `errors()` includes line errors too. Messages can be customized using [translation overrides](translations.md). `hasErrors()` does not guarantee whether a later Checkout attempt will succeed.
+If store configuration prevents Cart setup, `$cart->isAvailable()` returns `false` and `$cart->errors()` reports the problem once. The Cart skips product and shipping resolution. `items()` and `shippingCountryOptions()` are empty and `item()`, `subtotal()` and `shippingQuote()` return `null`. Counts, shipping country and revision still reflect the saved Cart. You can remove a known item or clear the Cart. Restoring settings makes the saved selections visible again.
+
+If a specific product becomes unavailable, both `$item->errors()` and `$cart->errors()` include the item error. Each CartError has a stable `code()`, translated `message()`, and optional `itemId()`. Messages can be customized using [translation overrides](translations.md). `hasErrors()` does not guarantee whether a later Checkout attempt will succeed.
 
 ## Revisions and rejected changes
 

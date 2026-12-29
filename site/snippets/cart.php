@@ -12,15 +12,14 @@ use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 $endpoint = $site->url() . '/stripe-checkout/cart';
 $error = isset($context) ? $context->error() : null;
 $stripeCheckout = $site->stripeCheckout();
-$settings = $stripeCheckout->settings();
+$cartAvailable = $cart?->isAvailable() ?? false;
+$uiMode = $cartAvailable ? $stripeCheckout->settings()->uiMode() : null;
 $checkoutBootstrap = null;
 $embeddedCheckoutPage = null;
-$shippingQuote = $cart?->shippingQuote();
-$shippingCountryOptions = $cart?->shippingCountryOptions() ?? [];
 
-if ($settings->uiMode() === UiMode::Embedded) {
+if ($uiMode === UiMode::Embedded) {
     $embeddedCheckoutPage = $site->find('checkout-embedded');
-} elseif ($cart !== null && (!$cart->isEmpty() || $site->kirby()->request()->url()->query()->isNotEmpty())) {
+} elseif ($uiMode === UiMode::Hosted && (!$cart->isEmpty() || $site->kirby()->request()->url()->query()->isNotEmpty())) {
     // A Hosted redirect can carry an error even after completion cleared the Cart.
     try {
         $checkoutBootstrap = $stripeCheckout->checkout(CheckoutSource::Cart);
@@ -37,19 +36,21 @@ if ($settings->uiMode() === UiMode::Embedded) {
 >
     <summary>
         <span class="cart-title">Your cart</span>
-        <span class="cart-count"><?= $cart?->totalQuantity() ?? '–' ?></span>
+        <?php if ($cartAvailable): ?>
+            <span class="cart-count"><?= $cart->totalQuantity() ?></span>
+        <?php endif ?>
         <span class="cart-chevron" aria-hidden="true">⌄</span>
     </summary>
     <div class="cart-content">
-        <?php if ($error !== null): ?>
+        <?php if ($cart === null): ?>
+            <p class="notice error" role="alert"><?= esc($error?->message() ?? 'The cart is unavailable. Reload the page or check the store configuration.') ?></p>
+        <?php elseif ($cartAvailable && $error !== null): ?>
             <p class="notice error" role="alert"><?= esc($error->message()) ?></p>
         <?php endif ?>
-        <?php if ($cart === null): ?>
-            <p class="notice">The cart is unavailable. Reload the page or check the store configuration.</p>
-        <?php else: ?>
-            <?php foreach ($cart->errors() as $cartError): ?>
-                <p class="notice error" role="alert"><?= esc($cartError->message()) ?></p>
-            <?php endforeach ?>
+        <?php foreach ($cart?->errors() ?? [] as $cartError): ?>
+            <p class="notice error" role="alert"><?= esc($cartError->message()) ?></p>
+        <?php endforeach ?>
+        <?php if ($cartAvailable): ?>
             <?php if ($cart->isEmpty()): ?>
                 <?php if ($checkoutError = $checkoutBootstrap?->error()): ?>
                     <p class="notice error" data-checkout-error role="alert"><?= esc($checkoutError->message()) ?></p>
@@ -101,25 +102,27 @@ if ($settings->uiMode() === UiMode::Embedded) {
                 <span>Subtotal</span>
                 <span><?= $cart->subtotal() === null ? 'Unavailable' : esc($stripeCheckout->formatMoney($cart->subtotal())) ?></span>
             </div>
-            <?php if ($shippingQuote !== null): ?>
+            <?php if ($shippingQuote = $cart->shippingQuote()): ?>
                 <section class="cart-shipping" aria-labelledby="cart-shipping-title">
                     <h3 id="cart-shipping-title">Shipping preview</h3>
-                    <form action="<?= esc($endpoint, 'attr') ?>" method="post" data-cart-method="PATCH" data-cart-success="Shipping country updated.">
-                        <fieldset>
-                            <input type="hidden" name="csrf" value="<?= esc(csrf(), 'attr') ?>">
-                            <input type="hidden" name="revision" value="<?= esc($cart->revision(), 'attr') ?>">
-                            <label>
-                                Shipping country
-                                <select name="shippingCountry">
-                                    <option value="">Choose a country</option>
-                                    <?php foreach ($shippingCountryOptions as $country => $name): ?>
-                                        <option value="<?= esc($country, 'attr') ?>"<?= $cart->shippingCountry() === $country ? ' selected' : '' ?>><?= esc($name) ?></option>
-                                    <?php endforeach ?>
-                                </select>
-                            </label>
-                            <button type="submit">Update shipping</button>
-                        </fieldset>
-                    </form>
+                    <?php if ($shippingCountryOptions = $cart->shippingCountryOptions()): ?>
+                        <form action="<?= esc($endpoint, 'attr') ?>" method="post" data-cart-method="PATCH" data-cart-success="Shipping country updated.">
+                            <fieldset>
+                                <input type="hidden" name="csrf" value="<?= esc(csrf(), 'attr') ?>">
+                                <input type="hidden" name="revision" value="<?= esc($cart->revision(), 'attr') ?>">
+                                <label>
+                                    Shipping country
+                                    <select name="shippingCountry">
+                                        <option value="">Choose a country</option>
+                                        <?php foreach ($shippingCountryOptions as $country => $name): ?>
+                                            <option value="<?= esc($country, 'attr') ?>"<?= $cart->shippingCountry() === $country ? ' selected' : '' ?>><?= esc($name) ?></option>
+                                        <?php endforeach ?>
+                                    </select>
+                                </label>
+                                <button type="submit">Update shipping</button>
+                            </fieldset>
+                        </form>
+                    <?php endif ?>
                     <?php if ($shippingQuote->status() === ProgrammatorDev\StripeCheckout\Shipping\ShippingQuoteStatus::CountryRequired): ?>
                         <p class="cart-note">Choose a shipping country to preview the available options.</p>
                     <?php elseif ($shippingQuote->status() === ProgrammatorDev\StripeCheckout\Shipping\ShippingQuoteStatus::Available): ?>
@@ -155,7 +158,7 @@ if ($settings->uiMode() === UiMode::Embedded) {
             <?php endif ?>
             <p class="cart-note">Tax is calculated later in Checkout when configured.</p>
             <?php if (!$cart->isEmpty()): ?>
-                <?php if ($settings->uiMode() === UiMode::Embedded): ?>
+                <?php if ($uiMode === UiMode::Embedded): ?>
                     <?php if ($embeddedCheckoutPage === null): ?>
                         <p class="notice error" role="alert">The Embedded Checkout fixture is unavailable.</p>
                     <?php else: ?>

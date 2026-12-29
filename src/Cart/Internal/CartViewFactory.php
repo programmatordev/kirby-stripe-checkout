@@ -56,8 +56,6 @@ final class CartViewFactory
     {
         $userId = $this->kirby->user()?->id();
         $languageCode = $this->kirby->languageCode();
-        $currency = null;
-        $subtotal = null;
         $shippingQuote = null;
         $shippingCountryOptions = [];
         $errors = [];
@@ -69,20 +67,32 @@ final class CartViewFactory
             $currency = Currency::of($checkoutResolver->currency());
             $subtotal = Money::zero($currency);
         } catch (Throwable $error) {
-            $errors[] = $this->error($error);
+            return new CartView(
+                userId: $userId,
+                languageCode: $languageCode,
+                available: false,
+                items: [],
+                currency: null,
+                subtotal: null,
+                shippingQuote: null,
+                shippingCountryOptions: [],
+                errors: [$this->error($error)],
+            );
         }
 
         foreach ($cartSnapshot->entries() as $entry) {
+            $itemErrors = [];
+
             try {
-                $checkoutResolver ??= $this->createCheckoutResolver();
                 $purchaseItem = $checkoutResolver->resolveCartPurchase($entry->request());
                 $lineItem = $checkoutResolver->checkoutLineItem($purchaseItem);
                 $checkoutItems[] = $lineItem;
-                $itemErrors = [];
             } catch (Throwable $error) {
                 $purchaseItem = null;
                 $lineItem = null;
-                $itemErrors = [$this->error($error, $entry->id())];
+                $cartError = $this->error($error, $entry->id());
+                $itemErrors[] = $cartError;
+                $errors[] = $cartError;
             }
 
             $items[] = new CartItem(
@@ -93,12 +103,11 @@ final class CartViewFactory
                 lineItem: $lineItem,
                 errors: $itemErrors,
             );
-            array_push($errors, ...$itemErrors);
         }
 
         $checkoutContext = null;
 
-        if ($cartSnapshot->entries() !== [] && $errors === [] && $checkoutResolver !== null) {
+        if ($cartSnapshot->entries() !== [] && $errors === []) {
             try {
                 $checkoutContext = $checkoutResolver->checkoutContext(
                     $checkoutItems,
@@ -113,32 +122,27 @@ final class CartViewFactory
         // Shipping availability does not change the resolved merchandise subtotal.
         $resolvedSubtotal = $errors === [] ? $subtotal : null;
 
-        if ($cartSnapshot->entries() !== []) {
-            if ($checkoutContext === null) {
-                // Without one complete valid Checkout context, neither the need for shipping nor its available options can be trusted.
-                $shippingQuote = ShippingQuote::unavailable();
-            } else {
-                if ($checkoutContext->shippableItems() !== []) {
-                    $shippingCountryOptions = $checkoutResolver->shippingCountryOptions();
-                }
+        if ($checkoutContext !== null) {
+            if ($checkoutContext->shippableItems() !== []) {
+                $shippingCountryOptions = $checkoutResolver->shippingCountryOptions();
+            }
 
-                try {
-                    $shippingQuote = $checkoutResolver->resolveShippingQuote(
-                        $checkoutContext,
-                        $checkoutResolver->shippingContext($cartSnapshot->shippingCountry()),
-                    );
+            try {
+                $shippingQuote = $checkoutResolver->resolveShippingQuote(
+                    $checkoutContext,
+                    $checkoutResolver->shippingContext($cartSnapshot->shippingCountry()),
+                );
 
-                    if ($shippingQuote?->status() === ShippingQuoteStatus::Unavailable) {
-                        $errors[] = $this->translatedError(ShippingErrorCode::UNAVAILABLE);
-                    }
-                } catch (Throwable $error) {
-                    $shippingQuote = ShippingQuote::unavailable(
-                        $error instanceof ShippingException
-                            ? $error->errorCode()
-                            : ShippingErrorCode::UNAVAILABLE,
-                    );
+                if ($shippingQuote?->status() === ShippingQuoteStatus::Unavailable) {
                     $errors[] = $this->translatedError(ShippingErrorCode::UNAVAILABLE);
                 }
+            } catch (Throwable $error) {
+                $shippingQuote = ShippingQuote::unavailable(
+                    $error instanceof ShippingException
+                        ? $error->errorCode()
+                        : ShippingErrorCode::UNAVAILABLE,
+                );
+                $errors[] = $this->translatedError(ShippingErrorCode::UNAVAILABLE);
             }
         }
 
@@ -146,6 +150,7 @@ final class CartViewFactory
         return new CartView(
             userId: $userId,
             languageCode: $languageCode,
+            available: true,
             items: $items,
             currency: $currency,
             subtotal: $resolvedSubtotal,
@@ -161,6 +166,7 @@ final class CartViewFactory
             $error instanceof ConfigurationException => CartErrorCode::CONFIGURATION_INVALID,
             $error instanceof MoneyException => CartErrorCode::AMOUNT_INVALID,
             $error instanceof ProductException => match ($error->errorCode()) {
+                ProductErrorCode::CURRENCY_MISSING => CartErrorCode::CONFIGURATION_INVALID,
                 ProductErrorCode::STRIPE_PRICE_UNAVAILABLE,
                 ProductErrorCode::PURCHASE_HOOK_FAILED => CartErrorCode::PROVIDER_UNAVAILABLE,
                 ProductErrorCode::REQUEST_INVALID => CartErrorCode::SELECTION_INVALID,

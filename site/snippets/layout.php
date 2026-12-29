@@ -1,6 +1,7 @@
 <?php
 
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 
 /** @var Kirby\Cms\App $kirby */
 /** @var Kirby\Cms\Page $page */
@@ -13,7 +14,12 @@ $documentTitle = isset($title) ? $title . ' — Test store' : 'Test store';
 $languageCode = $kirby->languageCode() ?? 'en';
 $cart = $site->stripeCheckout()->cart();
 $showCartSidebar = $cart !== null && ($showCartSidebar ?? true);
-$settings = $site->stripeCheckout()->settings();
+
+try {
+    $settings = $site->stripeCheckout()->settings();
+} catch (ConfigurationException) {
+    $settings = null;
+}
 ?>
 <!doctype html>
 <html lang="<?= esc($languageCode, 'attr') ?>">
@@ -54,7 +60,9 @@ $settings = $site->stripeCheckout()->settings();
     </header>
     <div class="store-context">
         <span><span class="status-dot" aria-hidden="true"></span> Development store (Stripe test mode)</span>
-        <span><?= esc(ucfirst($settings->priceSource()->value)) ?> prices in <?= esc($settings->currency() ?? 'Currency not set') ?></span>
+        <?php if ($settings !== null): ?>
+            <span><?= esc(ucfirst($settings->priceSource()->value)) ?> prices in <?= esc($settings->currency() ?? 'Currency not set') ?></span>
+        <?php endif ?>
     </div>
     <div class="store-layout <?= $showCartSidebar ? '' : 'without-cart' ?>">
         <?php snippet('checkout-form-script') ?>
@@ -68,12 +76,14 @@ $settings = $site->stripeCheckout()->settings();
             <?php snippet('cart-script') ?>
         <?php endif ?>
     </div>
-    <?php if ($settings->uiMode() === UiMode::Hosted): ?>
+    <?php if ($settings?->uiMode() === UiMode::Hosted): ?>
         <?php snippet('hosted-checkout-script') ?>
     <?php endif ?>
     <footer class="site-footer">
         <span>A small store for testing products, options and your cart.</span>
-        <span><?= $settings->uiMode() === UiMode::Hosted ? 'Hosted Checkout is available from the cart and product pages.' : 'Embedded Checkout is available from its test and product pages.' ?></span>
+        <?php if ($settings !== null): ?>
+            <span><?= $settings->uiMode() === UiMode::Hosted ? 'Hosted Checkout is available from the cart and product pages.' : 'Embedded Checkout is available from its test and product pages.' ?></span>
+        <?php endif ?>
     </footer>
     <?php if ($showCartSidebar): ?>
         <noscript><p class="notice">Cart controls need JavaScript in this development storefront.</p></noscript>

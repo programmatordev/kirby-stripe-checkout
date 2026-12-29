@@ -158,6 +158,12 @@ final class Cart
         return $this->count() === 0;
     }
 
+    /** An available Cart can still have individual item or shipping errors. */
+    public function isAvailable(): bool
+    {
+        return $this->cartView()->available;
+    }
+
     public function hasErrors(): bool
     {
         return $this->errors() !== [];

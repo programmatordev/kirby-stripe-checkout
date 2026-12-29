@@ -72,6 +72,7 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame(900, $session->duration());
         $this->assertSame(300, $session->timeout());
         $this->assertTrue($cart->isEmpty());
+        $this->assertTrue($cart->isAvailable());
         $this->assertFalse($cart->hasErrors());
         $this->assertSame('0.00', (string) $cart->subtotal()?->getAmount());
         $this->assertSame('EUR', $cart->currency()?->getCurrencyCode());
@@ -458,7 +459,7 @@ final class CartApiTest extends KirbyTestCase
         $this->assertSame('txcd_92010001', $receivedShipping->taxCode());
     }
 
-    public function testShippingResolverFailuresBecomeSafeUnavailableCartState(): void
+    public function testShippingResolverFailuresKeepTheCartAvailable(): void
     {
         $this->restart(['programmatordev.stripe-checkout' => [
             'settings' => ['defaultRequiresShipping' => true],
@@ -467,6 +468,7 @@ final class CartApiTest extends KirbyTestCase
         $cart = $this->cart()->add($this->product()->id());
         $quote = $cart->shippingQuote();
 
+        $this->assertTrue($cart->isAvailable());
         $this->assertNotNull($quote);
         $this->assertSame(ShippingQuoteStatus::Unavailable, $quote->status());
         $this->assertSame('shipping.resolver_failed', $quote->reasonCode());
@@ -807,6 +809,7 @@ final class CartApiTest extends KirbyTestCase
         $cart = $this->cart();
 
         $this->assertSame('cart.product_unavailable', $cart->errors()[0]->code());
+        $this->assertNull($cart->shippingQuote());
         $this->assertNull($cart->items()[0]->product());
         $this->assertSame($original->revision(), $cart->revision());
 
@@ -823,6 +826,7 @@ final class CartApiTest extends KirbyTestCase
     {
         $this->restart(['programmatordev.stripe-checkout' => ['settings' => ['currency' => null]]]);
         $cart = $this->cart();
+        $this->assertFalse($cart->isAvailable());
         $this->assertTrue($cart->hasErrors());
         $this->assertNull($cart->currency());
         $this->assertNull($cart->subtotal());
@@ -831,23 +835,48 @@ final class CartApiTest extends KirbyTestCase
         $this->assertTrue($cart->isEmpty());
     }
 
-    public function testBrokenStoreConfigurationDoesNotPreventRemovingStoredSelections(): void
+    /** @param array<string, string|null> $settings */
+    #[DataProvider('invalidCartSettings')]
+    public function testBrokenStoreConfigurationIsReportedOnceAndSavedItemsRemainRemovable(array $settings): void
     {
-        $this->restart(['programmatordev.stripe-checkout' => ['settings' => ['currency' => 'invalid']]]);
+        $this->restart(['programmatordev.stripe-checkout' => ['settings' => $settings]]);
         $store = new KirbySessionCartStore($this->kirby->session(), Uuid::generate(...));
         $store->mutate(static fn(CartSnapshot $current): CartSnapshot => new CartSnapshot(
             $current->id(),
             'saved-revision',
-            [new CartEntry('saved-item', new ProductRequest('old-product'))],
+            [
+                new CartEntry('saved-shirt', new ProductRequest('shirt', 2)),
+                new CartEntry('saved-bag', new ProductRequest('bag')),
+            ],
             $current->createdAt(),
             $current->updatedAt(),
         ));
         $cart = $this->cart();
-        $this->assertTrue($cart->hasErrors());
-        $this->assertSame(1, $cart->totalQuantity());
-        $cart->remove('saved-item');
+        $this->assertFalse($cart->isAvailable());
+        $this->assertCount(1, $cart->errors());
+        $this->assertSame('cart.configuration_invalid', $cart->errors()[0]->code());
+        $this->assertNull($cart->errors()[0]->itemId());
+        $this->assertNull($cart->subtotal());
+        $this->assertSame(3, $cart->totalQuantity());
+        $this->assertSame(2, $cart->count());
+        $this->assertSame([], $cart->items());
+        $this->assertNull($cart->item('saved-shirt'));
+        $this->assertNull($cart->shippingQuote());
+        $this->assertSame([], $cart->shippingCountryOptions());
+        $cart->remove('saved-shirt', 'saved-revision');
+        $this->assertSame(1, $cart->count());
+        $cart->clear();
+
         $this->assertTrue($cart->isEmpty());
         $this->assertNull($cart->subtotal());
+    }
+
+    /** @return iterable<string, array{array<string, string|null>}> */
+    public static function invalidCartSettings(): iterable
+    {
+        yield 'invalid Checkout mode' => [['uiMode' => 'invalid']];
+        yield 'missing currency' => [['currency' => null]];
+        yield 'Stripe pricing without a server key' => [['priceSource' => 'stripe']];
     }
 
     public function testSiteScopedApiDoesNotReadAnotherActiveAppsCart(): void

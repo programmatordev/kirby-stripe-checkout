@@ -166,13 +166,15 @@ A successful response contains the quote for the newly saved shipping country. R
 
 Successful reads and writes return `200` with `data.cart`. It contains:
 
-- `revision`, `items`, `count`, `totalQuantity`, `empty`, `hasErrors` and `errors`;
+- `revision`, `items`, `count`, `totalQuantity`, `empty`, `available`, `hasErrors` and `errors`;
 - `currency`, `subtotal`, nullable `shippingCountry`, localized `shippingCountryOptions` and nullable `shippingQuote`;
 - each item's `id`, canonical `request`, resolved `product`, `price`, `subtotal`, `hasErrors` and `errors`.
 
 Product details include `name`, `description`, `images` (URLs), `sku`, `requiresShipping` and the chosen `options`, with option/value IDs and names. PHP's native Kirby File is not serialized. Internal cart IDs, provider IDs, metadata and session data are not included.
 
-`shippingQuote` is `null` when no resolved line requires shipping. Otherwise it contains `status`, ordered `options`, and nullable `reasonCode`. Available options expose their stable `key`, translated `label`, exact `amount`, optional `deliveryEstimate`, `taxBehavior`, and nullable `taxCode`. The options are preview data; Stripe Checkout owns the final selection and initially preselects the first option.
+`shippingQuote` is `null` when pricing setup fails, an item cannot be resolved or no line requires shipping. Otherwise it contains `status`, ordered `options`, and nullable `reasonCode`. Available options expose their stable `key`, translated `label`, exact `amount`, optional `deliveryEstimate`, `taxBehavior`, and nullable `taxCode`. The options are preview data; Stripe Checkout owns the final selection and initially preselects the first option.
+
+When Cart setup fails, `available` is `false`. Show the message from `data.cart.errors` before deciding whether to display an empty Cart. The response has an empty `items` list and no calculated subtotal or quote. Counts, revision and shipping country still describe the saved Cart. Restoring settings makes the items visible again. Individual product or shipping errors leave `available` set to `true`.
 
 Amounts are decimal strings, for example `{"amount":"16.00","currency":"EUR"}`, never JSON numbers. An unresolved item has `null` product and amounts. Any unresolved line makes the cart subtotal `null`; valid lines remain readable. A successful GET can therefore have `hasErrors: true`.
 

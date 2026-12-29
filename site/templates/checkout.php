@@ -13,16 +13,16 @@ $cart = $stripeCheckout->cart();
 $checkoutBootstrap = null;
 $checkoutUnavailableMessage = null;
 
-if ($stripeCheckout->settings()->uiMode() !== UiMode::Embedded) {
-    $checkoutUnavailableMessage = 'Switch the store to Embedded Checkout mode to use this fixture.';
-} elseif ($cart === null || $cart->isEmpty()) {
-    $checkoutUnavailableMessage = 'Add a product to the cart before opening Embedded Checkout.';
-} else {
-    try {
+try {
+    if ($stripeCheckout->settings()->uiMode() !== UiMode::Embedded) {
+        $checkoutUnavailableMessage = 'Switch the store to Embedded Checkout mode to use this fixture.';
+    } elseif ($cart === null || $cart->isEmpty()) {
+        $checkoutUnavailableMessage = 'Add a product to the cart before opening Embedded Checkout.';
+    } else {
         $checkoutBootstrap = $stripeCheckout->checkout(CheckoutSource::Cart);
-    } catch (CheckoutInputException|ConfigurationException) {
-        $checkoutUnavailableMessage = 'Embedded Checkout is unavailable. Review the cart and store configuration.';
     }
+} catch (CheckoutInputException|ConfigurationException) {
+    $checkoutUnavailableMessage = 'Embedded Checkout is unavailable. Review the cart and store configuration.';
 }
 
 snippet('layout', [

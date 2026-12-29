@@ -10,6 +10,7 @@ use Kirby\Cms\Page;
 use Kirby\Http\Environment;
 use Kirby\Http\Request;
 use Kirby\Http\Response;
+use Kirby\Toolkit\Dom;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Cart;
 use ProgrammatorDev\StripeCheckout\Cart\CartOperation;
@@ -18,6 +19,7 @@ use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartResponseMapper;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
+use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
@@ -49,6 +51,7 @@ final class CartRoutesTest extends KirbyTestCase
         $this->assertSame(200, $read->code());
         $this->assertSame('no-store, private', $read->headers()['Cache-Control']);
         $this->assertSame('Accept', $read->headers()['Vary']);
+        $this->assertTrue($this->data($read, 'data.cart.available'));
         $this->assertSame('0.00', $this->data($read, 'data.cart.subtotal.amount'));
         $this->assertNull($this->data($read, 'data.cart.shippingQuote'));
         $added = $this->send('POST', '/items', ['reference' => $product->id()]);
@@ -672,6 +675,25 @@ final class CartRoutesTest extends KirbyTestCase
         $this->assertSame($renderedCart, $this->kirby->site()->stripeCheckout()->cart());
     }
 
+    public function testStorefrontShowsOneCartErrorWhenInvalidSettingsPreventAnAdd(): void
+    {
+        $this->restart([
+            'settings' => ['uiMode' => 'invalid'],
+            'cart' => ['renderer' => static fn(?Cart $cart, CartRenderContext $context) => snippet('cart', [
+                'cart' => $cart,
+                'context' => $context,
+                'site' => site(),
+            ], true)],
+        ]);
+        $this->kirby->extend(['snippets' => ['cart' => dirname(__DIR__, 2) . '/site/snippets/cart.php']]);
+
+        $response = $this->send('POST', '/items', ['reference' => 'shirt'], ['Accept' => 'text/html']);
+        $this->assertSame(422, $response->code());
+        $dom = new Dom($response->body());
+        $this->assertCount(1, $dom->query('//*[@data-cart-view]//*[@role="alert"]'));
+        $this->assertCount(0, $dom->query('//form'));
+    }
+
     public function testMissingRendererRejectsBeforeMutation(): void
     {
         $product = $this->product();
@@ -809,11 +831,64 @@ final class CartRoutesTest extends KirbyTestCase
         $state->available = false;
         $response = $this->send('GET');
         $this->assertSame(200, $response->code());
+        $this->assertTrue($this->data($response, 'data.cart.available'));
         $this->assertTrue($this->data($response, 'data.cart.hasErrors'));
         $this->assertNull($this->data($response, 'data.cart.subtotal'));
         $this->assertNull($this->data($response, 'data.cart.items.0.product'));
         $this->assertStringNotContainsString('PRIVATE', $response->body());
         $this->assertSame(200, $this->send('DELETE', body: ['revision' => $cart->revision()])->code());
+    }
+
+    public function testMissingCurrencyMakesTheCartUnavailableAndRejectsAddsAsConfigurationErrors(): void
+    {
+        $this->restart(['settings' => ['currency' => null]]);
+        $response = $this->send('POST', '/items', ['reference' => $this->product()->id()]);
+
+        $this->assertSame(422, $response->code());
+        $this->assertSame('configuration.not_ready', $this->data($response, 'error.code'));
+        $this->assertFalse($this->data($response, 'data.cart.available'));
+        $this->assertSame('cart.configuration_invalid', $this->data($response, 'data.cart.errors.0.code'));
+    }
+
+    public function testPricingOutageHidesCalculatedItemsAndPreservesSavedSelectionsAcrossRequests(): void
+    {
+        $productCalls = 0;
+        $this->restart([
+            'products' => ['resolver' => static function (string $reference) use (&$productCalls): Product {
+                ++$productCalls;
+
+                return new Product($reference, 'Shirt', false, new Price(Money::of('16', 'EUR')));
+            }],
+            'cart' => ['renderer' => static fn(?Cart $cart) => snippet('cart', ['cart' => $cart, 'site' => site()], true)],
+        ]);
+        $this->kirby->extend(['snippets' => ['cart' => dirname(__DIR__, 2) . '/site/snippets/cart.php']]);
+        $settingsPage = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $added = $this->send('POST', '/items', ['reference' => 'shirt']);
+        $revision = $this->data($added, 'data.cart.revision');
+        $itemId = $this->data($added, 'data.cart.items.0.id');
+        $this->assertIsString($itemId);
+
+        $callsAfterAdd = $productCalls;
+        $settingsPage = $settingsPage->update(['priceSource' => 'stripe']);
+        $read = $this->send('GET');
+        $this->assertFalse($this->data($read, 'data.cart.available'));
+        $this->assertFalse($this->data($read, 'data.cart.empty'));
+        $this->assertSame(1, $this->data($read, 'data.cart.count'));
+        $this->assertSame([], $this->data($read, 'data.cart.items'));
+        $fragment = $this->send('GET', headers: ['Accept' => 'text/html']);
+        $dom = new Dom($fragment->body());
+        $this->assertCount(1, $dom->query('//*[@role="alert"]'));
+        $this->assertCount(0, $dom->query('//form'));
+
+        $update = $this->send('PATCH', '/items/' . $itemId, ['quantity' => 2, 'revision' => $revision]);
+        $this->assertSame('configuration.not_ready', $this->data($update, 'error.code'));
+        $this->assertSame($callsAfterAdd, $productCalls);
+
+        $settingsPage->update(['priceSource' => 'kirby']);
+        $restored = $this->send('GET');
+        $this->assertSame($revision, $this->data($restored, 'data.cart.revision'));
+        $this->assertSame($itemId, $this->data($restored, 'data.cart.items.0.id'));
+        $this->assertSame('16.00', $this->data($restored, 'data.cart.subtotal.amount'));
     }
 
     public function testUnknownPriceMappingLeavesTheDefaultFieldInUse(): void

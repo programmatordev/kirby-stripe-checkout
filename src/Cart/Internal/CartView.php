@@ -21,6 +21,7 @@ final readonly class CartView
     public function __construct(
         public ?string $userId,
         public ?string $languageCode,
+        public bool $available,
         public array $items,
         public ?Currency $currency,
         public ?Money $subtotal,

@@ -66,6 +66,7 @@ final class CartResponseMapper
             'shippingCountryOptions' => (object) $cart->shippingCountryOptions(),
             'shippingQuote' => self::shippingQuote($cart->shippingQuote()),
             'empty' => $cart->isEmpty(),
+            'available' => $cart->isAvailable(),
             'hasErrors' => $cart->hasErrors(),
             'errors' => array_map(self::error(...), $cart->errors()),
         ];

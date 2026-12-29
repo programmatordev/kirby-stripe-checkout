@@ -110,6 +110,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingOption;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
+use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuoteStatus;
 
 return [
     'hooks' => [
@@ -118,6 +119,10 @@ return [
             CheckoutContext $checkout,
             ShippingContext $shipping,
         ): ShippingQuote {
+            if ($quote->status() !== ShippingQuoteStatus::Available) {
+                return $quote;
+            }
+
             if ($checkout->subtotal()->isLessThan(Money::of('75.00', $checkout->currency()))) {
                 return $quote;
             }

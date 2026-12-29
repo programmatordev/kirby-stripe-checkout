@@ -16,7 +16,7 @@ $cart = $stripeCheckout->cart();
 try {
     $product = $page->toProduct();
     $cover = $product->image();
-} catch (ProductException) {
+} catch (ProductException|ConfigurationException) {
     $product = null;
     $cover = null;
 }

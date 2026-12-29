@@ -1,5 +1,6 @@
 <?php
 
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductException;
 
 /** @var Kirby\Cms\Page $productPage */
@@ -8,7 +9,7 @@ use ProgrammatorDev\StripeCheckout\Product\Exception\ProductException;
 try {
     $product = $productPage->toProduct();
     $image = $product->image();
-} catch (ProductException) {
+} catch (ProductException|ConfigurationException) {
     // Keep an incomplete fixture accessible for editing without breaking the list.
     $product = null;
     $image = null;
