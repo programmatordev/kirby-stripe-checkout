@@ -58,6 +58,7 @@ final class RetentionSettingsTest extends KirbyTestCase
         $input = $fullPayload ? $this->viewVersions()['changes'] : [];
         Changes::publish($page, [...$input, 'cleanupincompleteorders' => false]);
         $settings = $store->settings();
+        $this->assertNotNull($settings);
         $this->assertFalse($settings->value('cleanupIncompleteOrders'));
         $this->assertSame($storedToggle ? true : null, $settings->value('cleanupUnpaidOrders'));
         $this->assertNull($settings->value('incompleteOrderRetentionDays'));
@@ -70,7 +71,9 @@ final class RetentionSettingsTest extends KirbyTestCase
             $this->kirby->setCurrentLanguage('pt');
             $page = $store->page();
             Changes::publish($page, ['cleanupunpaidorders' => true]);
-            $this->assertSame($storedToggle ? true : null, $store->settings()->value('cleanupUnpaidOrders'));
+            $settings = $store->settings();
+            $this->assertNotNull($settings);
+            $this->assertSame($storedToggle ? true : null, $settings->value('cleanupUnpaidOrders'));
             $this->assertArrayNotHasKey('cleanupunpaidorders', $store->page()->version('latest')->read('pt') ?? []);
         }
     }
@@ -113,8 +116,10 @@ final class RetentionSettingsTest extends KirbyTestCase
         $this->assertSame('true', $savedChanges['cleanupunpaidorders'] ?? null);
         $this->assertSame('45', $savedChanges['unpaidorderretentiondays'] ?? null);
         Changes::publish($page, []);
-        $this->assertTrue($store->settings()->value('cleanupUnpaidOrders'));
-        $this->assertSame(45, $store->settings()->value('unpaidOrderRetentionDays'));
+        $settings = $store->settings();
+        $this->assertNotNull($settings);
+        $this->assertTrue($settings->value('cleanupUnpaidOrders'));
+        $this->assertSame(45, $settings->value('unpaidOrderRetentionDays'));
     }
 
     #[DataProvider('languageModes')]
@@ -170,8 +175,10 @@ final class RetentionSettingsTest extends KirbyTestCase
             'currency' => 'EUR',
             'defaultrequiresshipping' => 'no',
         ]);
-        $this->assertSame(7, $store->settings()->value('incompleteOrderRetentionDays'));
-        $this->assertSame(30, $store->settings()->value('unpaidOrderRetentionDays'));
+        $pageSettings = $store->settings();
+        $this->assertNotNull($pageSettings);
+        $this->assertSame(7, $pageSettings->value('incompleteOrderRetentionDays'));
+        $this->assertSame(30, $pageSettings->value('unpaidOrderRetentionDays'));
 
         if ($multilang) {
             $this->assertArrayNotHasKey('unpaidorderretentiondays', $page->version('latest')->read('pt') ?? []);
@@ -246,10 +253,12 @@ final class RetentionSettingsTest extends KirbyTestCase
 
         $this->assertSame($before, $page->version('latest')->read('default'));
         Changes::publish($page, [...$versions['changes'], 'currency' => 'EUR']);
-        $this->assertFalse($store->settings()->value('cleanupIncompleteOrders'));
-        $this->assertTrue($store->settings()->value('cleanupUnpaidOrders'));
-        $this->assertTrue($store->settings()->defaultRequiresShipping());
-        $this->assertNull($store->settings()->value('incompleteOrderRetentionDays'));
+        $settings = $store->settings();
+        $this->assertNotNull($settings);
+        $this->assertFalse($settings->value('cleanupIncompleteOrders'));
+        $this->assertTrue($settings->value('cleanupUnpaidOrders'));
+        $this->assertTrue($settings->defaultRequiresShipping());
+        $this->assertNull($settings->value('incompleteOrderRetentionDays'));
     }
 
     /** @return array<string, array<string, mixed>> */
@@ -287,8 +296,10 @@ final class RetentionSettingsTest extends KirbyTestCase
     {
         $store = new StripeCheckoutPageStore($this->kirby);
         $page = $store->initialize();
-        $this->assertTrue($store->settings()->value('cleanupIncompleteOrders'));
-        $this->assertSame(7, $store->settings()->value('incompleteOrderRetentionDays'));
+        $pageSettings = $store->settings();
+        $this->assertNotNull($pageSettings);
+        $this->assertTrue($pageSettings->value('cleanupIncompleteOrders'));
+        $this->assertSame(7, $pageSettings->value('incompleteOrderRetentionDays'));
         Changes::publish($page, [
             'currency' => 'EUR',
             'defaultRequiresShipping' => 'no',
@@ -344,8 +355,10 @@ final class RetentionSettingsTest extends KirbyTestCase
             'cleanupUnpaidOrders' => false,
             'unpaidOrderRetentionDays' => 90,
         ], 'pt');
-        $this->assertFalse($store->settings()->value('cleanupUnpaidOrders'));
-        $this->assertSame(90, $store->settings()->value('unpaidOrderRetentionDays'));
+        $settings = $store->settings();
+        $this->assertNotNull($settings);
+        $this->assertFalse($settings->value('cleanupUnpaidOrders'));
+        $this->assertSame(90, $settings->value('unpaidOrderRetentionDays'));
         $this->assertArrayNotHasKey('unpaidorderretentiondays', $page->version('latest')->read('pt') ?? []);
     }
 

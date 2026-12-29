@@ -16,6 +16,7 @@ final class Configuration
      */
     public function __construct(
         private readonly Settings $settings,
+        private readonly bool $hasSettingsPage,
         private readonly StripeConfiguration $stripe,
         private readonly array $translations,
         private readonly ProductConfiguration $products,
@@ -27,6 +28,11 @@ final class Configuration
     public function settings(): Settings
     {
         return $this->settings;
+    }
+
+    public function hasSettingsPage(): bool
+    {
+        return $this->hasSettingsPage;
     }
 
     public function cartEnabled(): bool

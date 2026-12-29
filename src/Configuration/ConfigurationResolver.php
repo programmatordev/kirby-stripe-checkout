@@ -70,6 +70,7 @@ final class ConfigurationResolver
 
             return ConfigurationReport::valid(new Configuration(
                 settings: $settings,
+                hasSettingsPage: $pageSettings !== null,
                 stripe: $stripe,
                 translations: $translations,
                 products: $products,
@@ -756,12 +757,9 @@ final class ConfigurationResolver
         $secretKeyMode = $stripe->secretKeyMode();
         $publishableKeyMode = $stripe->publishableKeyMode();
 
-        // Reject only a mismatch that can be proven from recognized prefixes;
-        // Stripe remains authoritative for unknown or future key formats.
+        // Only known modes can conflict. Embedded Checkout separately requires a recognized publishable key.
         if (
-            $stripe->hasSecretKey()
-            && $stripe->hasPublishableKey()
-            && $secretKeyMode !== CredentialMode::Unknown
+            $secretKeyMode !== CredentialMode::Unknown
             && $publishableKeyMode !== CredentialMode::Unknown
             && $secretKeyMode !== $publishableKeyMode
         ) {

@@ -450,7 +450,9 @@ final class StripeCheckoutArea
 
         if ($response['status'] === 'partial_failure') {
             return [
-                'message' => self::translate('housekeeping.actions.runPartialFailure'),
+                'message' => self::translate(($response['error']['code'] ?? null) === HousekeepingErrorCode::SETTINGS_UNAVAILABLE
+                    ? 'housekeeping.actions.settingsUnavailable'
+                    : 'housekeeping.actions.runPartialFailure'),
             ];
         }
 

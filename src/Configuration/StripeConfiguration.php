@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Configuration;
 
 use LogicException;
+use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use SensitiveParameter;
 
 /**
@@ -28,8 +29,16 @@ final class StripeConfiguration
         return $this->secretKey;
     }
 
-    public function publishableKey(): ?string
+    public function requirePublishableKey(): string
     {
+        if ($this->publishableKey === null) {
+            throw new ConfigurationException(ConfigurationErrorCode::CREDENTIAL_MISSING, 'stripe.publishableKey');
+        }
+
+        if ($this->hasUnrecognizedPublishableKey()) {
+            throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, 'stripe.publishableKey');
+        }
+
         return $this->publishableKey;
     }
 
@@ -46,6 +55,18 @@ final class StripeConfiguration
     public function hasPublishableKey(): bool
     {
         return $this->publishableKey !== null;
+    }
+
+    public function hasUnrecognizedPublishableKey(): bool
+    {
+        if ($this->publishableKey === null) {
+            return false;
+        }
+
+        // A valid prefix alone would expose a second credential pasted alongside the publishable key.
+        // Only the publishable key may reach Stripe.js. See https://docs.stripe.com/keys
+        return $this->publishableKeyMode() === CredentialMode::Unknown
+            || preg_match('/\s/u', $this->publishableKey) !== 0;
     }
 
     public function hasWebhookSecret(): bool

@@ -19,7 +19,7 @@ return [
 ];
 ```
 
-Embedded Checkout will additionally require the publishable key:
+Embedded Checkout also requires your Stripe publishable key. Supply a single `pk_test_` or `pk_live_` key from the same environment as the server key, without spaces or line breaks.
 
 ```php
 'publishableKey' => getenv('KIRBY_STRIPE_CHECKOUT_PUBLISHABLE_KEY') ?: null,
@@ -303,6 +303,8 @@ php /path/to/kirby/vendor/bin/kirby stripe-checkout:housekeeping
 
 The command prints a JSON outcome with selected and processed Order counts, pruned lifecycle deliveries, deleted Orders, recovered Orders, failed Orders and a stable error code when applicable. One invocation processes its full selected batch of at most `batchSize` Orders. It saves continuation after each processed Order, so a later invocation resumes safely. Stripe recovery uses the same request and retry behavior as the plugin's other Stripe operations.
 
+If the Settings Page is missing, housekeeping can still prune expired lifecycle payloads. It skips Order recovery and automatic deletion, even when retention settings are supplied in PHP. The run reports `partial_failure` with `housekeeping.settings_unavailable`, so `failedOrders` can be zero. Restore the Settings Page and run housekeeping again. A readable Page with no retention overrides uses the normal defaults.
+
 Configure an external scheduler to invoke the command. A daily run is a reasonable default for a small store:
 
 ```cron
@@ -315,7 +317,7 @@ Run it more frequently when the store regularly creates more Orders than `batchS
 | --- | --- |
 | `0` | The batch completed without per-Order failures. |
 | `1` | The pass or its local state failed. |
-| `2` | The pass completed with one or more failed Orders. |
+| `2` | The pass completed with failed Orders or an unavailable retention policy. |
 | `3` | Another housekeeping invocation already holds the lock. |
 | `4` | Effective plugin configuration is invalid or incomplete. |
 

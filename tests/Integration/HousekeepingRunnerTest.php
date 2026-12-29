@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use DateTimeImmutable;
 use Kirby\Data\Yaml;
+use Kirby\Filesystem\Dir;
 use PHPUnit\Framework\MockObject\MockObject;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutSessionReconciler;
@@ -20,9 +21,11 @@ use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingStateStore;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\OrderReferenceSelector;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
+use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailure;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionFailureType;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionGatewayInterface;
@@ -64,6 +67,26 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         $this->assertSame(1, $secondOutcome['prunedDeliveries']);
         $this->assertNull((new HousekeepingStateStore($this->kirby))->read()->continueAfterPageUuid());
         $this->assertNotNull($this->delivery($store, $store->requirePage($second->id()))['payloadPrunedAt']);
+    }
+
+    public function testMissingSettingsPageDoesNotBlockPruningByStoredDeadline(): void
+    {
+        $this->kirby = $this->kirby->clone([
+            'options' => ['programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_housekeeping'],
+        ]);
+        $store = new OrderPageStore($this->kirby);
+        $order = $this->createOrder($store, 'order-alpha', new DateTimeImmutable('-8 days'));
+        $this->expireDeliveryPayload($store, $order, new DateTimeImmutable());
+        $settingsPage = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $this->assertTrue(Dir::remove($settingsPage->root()));
+
+        $outcome = (new RuntimeFactory($this->kirby))->housekeepingRunner()->run()->toArray();
+
+        $this->assertSame('partial_failure', $outcome['status']);
+        $this->assertSame(0, $outcome['failedOrders']);
+        $this->assertSame(0, $outcome['deletedOrders']);
+        $this->assertSame(1, $outcome['prunedDeliveries']);
+        $this->assertNotNull($this->delivery($store, $store->requirePage($order->id()))['payloadPrunedAt']);
     }
 
     public function testProviderFailureDoesNotBlockIndependentConfirmedDeletion(): void

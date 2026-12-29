@@ -122,8 +122,8 @@ final class CheckoutBootstrapTest extends KirbyTestCase
     }
 
     /** @param array<string, mixed> $options */
-    #[DataProvider('missingConfiguration')]
-    public function testMissingConfigurationDoesNotIssueBrowserState(array $options, string $errorCode): void
+    #[DataProvider('invalidConfiguration')]
+    public function testInvalidConfigurationDoesNotIssueBrowserState(array $options, string $errorCode): void
     {
         $this->restart($options);
 
@@ -137,12 +137,42 @@ final class CheckoutBootstrapTest extends KirbyTestCase
     }
 
     /** @return iterable<string, array{array<string, mixed>, string}> */
-    public static function missingConfiguration(): iterable
+    public static function invalidConfiguration(): iterable
     {
         yield 'currency' => [['settings' => ['currency' => null]], ConfigurationErrorCode::REQUIRED_MISSING];
         yield 'secret key' => [['stripe' => ['secretKey' => null]], ConfigurationErrorCode::CREDENTIAL_MISSING];
         yield 'webhook secret' => [['stripe' => ['webhookSecret' => null]], ConfigurationErrorCode::CREDENTIAL_MISSING];
         yield 'embedded publishable key' => [['settings' => ['uiMode' => 'embedded']], ConfigurationErrorCode::CREDENTIAL_MISSING];
+
+        $invalidKeys = [
+            'server key' => 'sk_test_server',
+            'restricted key' => 'rk_test_restricted',
+            'signing secret' => 'whsec_test_hook',
+            'unrecognized key' => 'unknown_key',
+            'keys pasted on separate lines' => "pk_test_browser\nsk_test_server",
+            'keys separated by a space' => 'pk_test_browser rk_test_restricted',
+        ];
+
+        foreach ($invalidKeys as $role => $publishableKey) {
+            yield 'embedded with ' . $role => [[
+                'settings' => ['uiMode' => 'embedded'],
+                'stripe' => ['publishableKey' => $publishableKey],
+            ], ConfigurationErrorCode::VALUE_INVALID];
+        }
+
+        yield 'embedded with mismatched modes' => [[
+            'settings' => ['uiMode' => 'embedded'],
+            'stripe' => ['publishableKey' => 'pk_live_browser'],
+        ], ConfigurationErrorCode::CREDENTIAL_MODE_MISMATCH];
+    }
+
+    public function testHostedCheckoutDoesNotExposeAnUnusedPrivateKey(): void
+    {
+        $this->restart(['stripe' => ['publishableKey' => 'rk_test_restricted']]);
+        $checkoutBootstrap = (new StripeCheckout($this->kirby))->checkout();
+
+        $this->assertNull($checkoutBootstrap->publishableKey());
+        $this->assertArrayNotHasKey('publishableKey', $checkoutBootstrap->toArray());
     }
 
     #[DataProvider('requestUrls')]

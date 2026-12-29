@@ -17,7 +17,7 @@ The default source is `CheckoutSource::Cart`. Cart bootstrap requires an enabled
 
 Within a request, `cart()` and `checkout()` use the same Cart identity and revision in either call order, even for an empty Cart. If another tab changes the Cart while the page renders, submission rejects the stale revision. After changing the Cart in your own code, call `checkout()` again to prepare a form for the updated selections.
 
-Configure the store currency, Stripe secret key and webhook signing secret before issuing a bootstrap. Embedded mode additionally requires a publishable key. If any of these settings are missing, `checkout()` throws `ConfigurationException` without issuing a Checkout attempt or creating an Order. Disabled Cart bootstrap throws `CheckoutInputException` with `CheckoutErrorCode::CART_DISABLED`.
+Configure the store currency, Stripe secret key and webhook signing secret before issuing a bootstrap. Embedded mode also requires a [publishable key](configuration.md) that matches the server key's mode. If a required setting is missing or Embedded Checkout cannot recognize the publishable key, `checkout()` throws `ConfigurationException` without issuing a Checkout attempt or creating an Order. Disabled Cart bootstrap throws `CheckoutInputException` with `CheckoutErrorCode::CART_DISABLED`.
 
 Set the [destinations for your Checkout mode](configuration.md#store-settings) before accepting purchases. The plugin checks them on submission when preparing a new Order. Retries and browser returns use the URLs saved on the original Order.
 

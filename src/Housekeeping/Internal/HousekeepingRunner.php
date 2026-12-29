@@ -26,7 +26,7 @@ final readonly class HousekeepingRunner
         private OrderPageStore $orders,
         private OrderReferenceSelector $orderReferenceSelector,
         private HousekeepingStateStore $stateStore,
-        private RetentionPolicy $retentionPolicy,
+        private ?RetentionPolicy $retentionPolicy,
         private CheckoutSessionReconciler $checkoutSessionReconciler,
         private int $batchSize,
     ) {}
@@ -65,6 +65,7 @@ final readonly class HousekeepingRunner
             $processedOrders++;
             $orderFailed = false;
 
+            // Each delivery already has a pruning deadline. Only Session recovery and Order deletion need the current retention policy.
             try {
                 $prunedDeliveries += $this->orders->pruneLifecycleDeliveryPayloads($pageUuid, $attemptedAt);
             } catch (OrderStorageException $error) {
@@ -90,7 +91,7 @@ final readonly class HousekeepingRunner
             // A provider failure cannot erase already-confirmed terminal facts.
             // Deletion remains independent and rechecks those facts under the order lock.
             try {
-                if ($this->orders->deleteEligible($pageUuid, $this->retentionPolicy, $attemptedAt)) {
+                if ($this->retentionPolicy !== null && $this->orders->deleteEligible($pageUuid, $this->retentionPolicy, $attemptedAt)) {
                     $deletedOrders++;
                 }
             } catch (OrderStorageException $error) {
@@ -110,20 +111,23 @@ final readonly class HousekeepingRunner
             $this->stateStore->write($state);
         }
 
-        $status = $failedOrders === 0
-            ? HousekeepingRunStatus::Success
-            : HousekeepingRunStatus::PartialFailure;
+        // A missing retention policy affects the run, not the number of failed Orders.
+        $errorCode = match (true) {
+            $this->retentionPolicy === null => HousekeepingErrorCode::SETTINGS_UNAVAILABLE,
+            $failedOrders > 0 => HousekeepingErrorCode::PARTIAL_FAILURE,
+            default => null,
+        };
         $outcome = new HousekeepingRunOutcome(
             attemptedAt: $attemptedAt,
             completedAt: new DateTimeImmutable(),
-            status: $status,
+            status: $errorCode === null ? HousekeepingRunStatus::Success : HousekeepingRunStatus::PartialFailure,
             selectedOrders: count($pageUuids),
             processedOrders: $processedOrders,
             prunedDeliveries: $prunedDeliveries,
             deletedOrders: $deletedOrders,
             recoveredOrders: $recoveredOrders,
             failedOrders: $failedOrders,
-            errorCode: $status === HousekeepingRunStatus::Success ? null : HousekeepingErrorCode::PARTIAL_FAILURE,
+            errorCode: $errorCode,
         );
         $state = $state
             ->withContinueAfterPageUuid($batch->continueAfterPageUuid())
@@ -135,6 +139,10 @@ final readonly class HousekeepingRunner
 
     private function recoverOrder(string $pageUuid, DateTimeImmutable $checkedAt): bool
     {
+        if ($this->retentionPolicy === null) {
+            return false;
+        }
+
         $data = $this->orders->orderData($pageUuid);
 
         if ($data === null) {

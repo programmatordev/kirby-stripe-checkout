@@ -41,6 +41,8 @@ final class CheckoutBootstrapFactory
         ?string $formId = null,
     ): CheckoutBootstrap {
         $this->requireReadyConfiguration();
+        $uiMode = $this->configuration->settings()->uiMode();
+        $publishableKey = $uiMode === UiMode::Embedded ? $this->configuration->stripe()->requirePublishableKey() : null;
 
         // Bind exactly the selections displayed by this request, even if another tab has since edited the Cart.
         $cartSnapshot = null;
@@ -49,7 +51,6 @@ final class CheckoutBootstrapFactory
             $cartSnapshot = ($this->currentCart)()?->snapshot() ?? throw new CheckoutInputException(CheckoutErrorCode::CART_DISABLED);
         }
 
-        $uiMode = $this->configuration->settings()->uiMode();
         $languageCode = $this->kirby->languageCode();
         // Only a GET URL is a safe browser return target; do not read body or Referer destinations.
         $request = $this->kirby->request();
@@ -122,7 +123,7 @@ final class CheckoutBootstrapFactory
             csrf: $csrf,
             attemptToken: $attemptToken,
             cartRevision: $cartSnapshot?->revision(),
-            publishableKey: $uiMode === UiMode::Embedded ? $this->configuration->stripe()->publishableKey() : null,
+            publishableKey: $publishableKey,
             error: $error,
             submissionInput: $checkoutSubmissionInput,
             canSubmit: $canSubmit,
@@ -143,10 +144,6 @@ final class CheckoutBootstrapFactory
 
         if ($stripe->hasWebhookSecret() === false) {
             throw new ConfigurationException(ConfigurationErrorCode::CREDENTIAL_MISSING, 'stripe.webhookSecret');
-        }
-
-        if ($this->configuration->settings()->uiMode() === UiMode::Embedded && $stripe->hasPublishableKey() === false) {
-            throw new ConfigurationException(ConfigurationErrorCode::CREDENTIAL_MISSING, 'stripe.publishableKey');
         }
     }
 }

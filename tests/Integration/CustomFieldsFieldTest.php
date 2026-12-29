@@ -25,7 +25,7 @@ final class CustomFieldsFieldTest extends KirbyTestCase
             'label' => 'Reference',
             'type' => 'text',
         ]]]);
-        $field = (new StripeCheckoutPageStore($this->kirby))->settings()->customFields()[0] ?? null;
+        $field = (new StripeCheckoutPageStore($this->kirby))->settings()?->customFields()[0] ?? null;
         $storedField = $page->content()->get('customFields');
 
         $this->assertIsArray($field);
@@ -140,7 +140,7 @@ final class CustomFieldsFieldTest extends KirbyTestCase
         $this->assertArrayNotHasKey('key', $storedFirst);
         $this->assertArrayNotHasKey('type', $storedFirst);
         $this->kirby->setCurrentLanguage('pt');
-        $fields = (new StripeCheckoutPageStore($this->kirby))->settings()->customFields();
+        $fields = (new StripeCheckoutPageStore($this->kirby))->settings()?->customFields();
 
         $this->assertIsArray($fields);
         $firstField = $fields[0] ?? null;

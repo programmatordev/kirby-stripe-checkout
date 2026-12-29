@@ -77,15 +77,14 @@ final class StripeCheckoutPageStore
         return $this->validate($created);
     }
 
-    public function settings(): PageSettings
+    public function settings(): ?PageSettings
     {
-        $page = $this->find();
+        $page = $this->page();
 
         if ($page === null) {
-            return new PageSettings();
+            return null;
         }
 
-        $page = $this->validate($page);
         return new PageSettings(
             priceSource: $this->fieldValue($page, 'priceSource'),
             currency: $this->fieldValue($page, 'currency'),

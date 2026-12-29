@@ -2,6 +2,10 @@
 
 Use this guide when changing how the plugin works with Stripe. It distinguishes Stripe's requirements and recommendations from choices the plugin makes for Kirby stores. For setup, start with [Checkout](../docs/checkout.md) and [Stripe webhooks](../docs/webhooks.md).
 
+## Browser credentials
+
+[Stripe reserves secret and restricted keys for server-side use](https://docs.stripe.com/keys). Embedded Checkout passes a key to Stripe.js, so the plugin accepts only a recognized test or live publishable key and rejects a known mode mismatch before issuing an attempt. It rejects whitespace within the value to prevent a second credential pasted alongside the key from reaching the browser. Diagnostics reports the problem without displaying the key. Hosted Checkout never sends a key to the browser.
+
 ## Starting and resuming Checkout
 
 Stripe [recommends a new Checkout Session for each payment attempt](https://docs.stripe.com/api/checkout/sessions). The plugin decides which submissions belong to the same purchase. For example, a double-click can send two HTTP requests for one purchase.

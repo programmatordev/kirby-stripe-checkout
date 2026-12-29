@@ -518,7 +518,8 @@ final class RuntimeFactory
             orders: $orders,
             orderReferenceSelector: new OrderReferenceSelector($orders),
             stateStore: new HousekeepingStateStore($this->kirby),
-            retentionPolicy: new RetentionPolicy($configuration->settings()),
+            // Defaults are valid on a readable Settings Page. A missing Page cannot authorize retention work.
+            retentionPolicy: $configuration->hasSettingsPage() ? new RetentionPolicy($configuration->settings()) : null,
             checkoutSessionReconciler: $checkoutSessionReconciler,
             batchSize: $configuration->housekeeping()->batchSize(),
         );

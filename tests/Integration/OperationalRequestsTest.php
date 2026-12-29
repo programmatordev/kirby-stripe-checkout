@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use DateTimeImmutable;
+use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
 use Kirby\Exception\Exception as KirbyException;
 use Kirby\Panel\Panel;
@@ -21,6 +22,7 @@ use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\PluginPermissions;
+use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPage;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\LifecycleNotification;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleErrorCode;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
@@ -1140,6 +1142,31 @@ final class OperationalRequestsTest extends KirbyTestCase
                 'retryable' => false,
             ],
         ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    public function testHousekeepingPreservesOrdersWhenSettingsInitializationFailsEvenWithPhpRetention(): void
+    {
+        $this->restartRequest(
+            permissions: [
+                'diagnostics.read' => true,
+                'housekeeping.run' => true,
+            ],
+            pluginOptions: ['settings' => [
+                'cleanupIncompleteOrders' => true,
+                'incompleteOrderRetentionDays' => 1,
+            ]],
+            hooks: ['page.create:before' => function (Page $page): void {
+                if ($page instanceof StripeCheckoutPage) {
+                    throw new RuntimeException('Settings storage unavailable.');
+                }
+            }],
+        );
+        $order = $this->createOrder(new DateTimeImmutable('-8 days'));
+
+        $response = StripeCheckoutArea::submitHousekeepingDialog($this->kirby);
+
+        $this->assertTrue($order->exists());
+        $this->assertSame('Order recovery and automatic deletion were skipped because the Settings page was unavailable.', $response['message']);
     }
 
     public function testHousekeepingReturnsPartialFailuresAsCompletedBatchOutcomes(): void

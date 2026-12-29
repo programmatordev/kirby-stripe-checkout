@@ -72,7 +72,7 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         $store = new StripeCheckoutPageStore($this->kirby);
 
         $this->assertNotNull($store->page());
-        $this->assertSame(PriceSource::Kirby->value, $store->settings()->priceSource());
+        $this->assertSame(PriceSource::Kirby->value, $store->settings()?->priceSource());
         $this->assertNotNull($store->page());
         $this->assertCount(1, $this->kirby->site()->childrenAndDrafts());
     }
@@ -201,7 +201,7 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
             $this->languageFieldValue($page, 'successDestination', 'pt'),
         );
         $this->assertTrue($page->translation('pt')->exists());
-        $this->assertSame('/pt/obrigado', (new StripeCheckoutPageStore($this->kirby))->settings()->successDestination());
+        $this->assertSame('/pt/obrigado', (new StripeCheckoutPageStore($this->kirby))->settings()?->successDestination());
 
         $this->kirby->setCurrentLanguage('en');
 
@@ -288,6 +288,7 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
 
         $this->kirby->setCurrentLanguage('en');
         $settings = $store->settings();
+        $this->assertNotNull($settings);
         $this->assertSame('Reference', $settings->customFields()[0]['label'] ?? null);
         $this->assertSame('Worldwide', $settings->shippingZones()[0]['name'] ?? null);
 
@@ -297,6 +298,7 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         ], 'current');
 
         $settings = $store->settings();
+        $this->assertNotNull($settings);
         $this->assertSame('Gift message', $settings->customFields()[0]['label'] ?? null);
         $this->assertSame('International', $settings->shippingZones()[0]['name'] ?? null);
     }

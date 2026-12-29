@@ -513,6 +513,7 @@ final class DiagnosticsSection
         return match (true) {
             $check->code() === 'currency',
             in_array($check->messageKey(), ['destination.missing', 'destination.invalid', 'destination.fallback'], true) => self::settingsButton($kirby),
+            $check->messageKey() === 'credential.invalidPublishableKey',
             in_array($check->code(), ['publishableKey', 'secretKey'], true)
                 && $check->messageKey() === 'credential.missing' => self::stripeApiKeysButton(),
             $check->code() === 'webhookSecret'

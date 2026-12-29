@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use DateTimeImmutable;
 use Kirby\CLI\CLI;
+use Kirby\Filesystem\Dir;
 use Kirby\Filesystem\F;
 use League\CLImate\Util\Writer\Buffer;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
@@ -14,7 +15,9 @@ use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingCommand;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingRunLock;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingState;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingStateStore;
+use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -99,27 +102,42 @@ final class HousekeepingCommandTest extends KirbyTestCase
         ], $result);
     }
 
+    public function testDeletionRequiresAReadableSettingsPageEvenWhenDefaultsWouldApply(): void
+    {
+        $this->withSecretKey();
+        $order = $this->createIncompleteOrder();
+        $settingsPage = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $this->assertTrue(Dir::remove($settingsPage->root()));
+        [$cli, $output] = $this->cli();
+
+        $exitCode = HousekeepingCommand::execute($cli);
+        $result = json_decode($output->get(), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertTrue($order->exists());
+        $this->assertSame(2, $exitCode);
+        $this->assertIsArray($result);
+        $this->assertSame('housekeeping.settings_unavailable', $result['errorCode']);
+    }
+
+    public function testReadableSettingsPageAllowsDeletionWithDefaults(): void
+    {
+        $this->withSecretKey();
+        $order = $this->createIncompleteOrder();
+        [$cli, $output] = $this->cli();
+
+        $exitCode = HousekeepingCommand::execute($cli);
+        $result = json_decode($output->get(), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame(0, $exitCode);
+        $this->assertIsArray($result);
+        $this->assertSame(1, $result['deletedOrders']);
+        $this->assertFalse($order->exists());
+    }
+
     public function testReportsPartialRunWithItsOwnExitCode(): void
     {
         $this->withSecretKey();
-        $store = new OrderPageStore($this->kirby);
-        $createdAt = new DateTimeImmutable('2026-09-01T00:00:00Z');
-        $context = new OrderCreationContext(
-            uuid: 'order-corrupt',
-            orderNumber: 'ORDER-CORRUPT',
-            checkoutSource: CheckoutSource::Direct,
-            cartRevision: null,
-            userUuid: null,
-            languageCode: 'en',
-            uiMode: UiMode::Hosted,
-            currency: 'EUR',
-            lineItems: [OrderFixture::lineItem()],
-        );
-        $order = $store->create(
-            context: $context,
-            checkoutAttempt: CheckoutAttemptFactory::create(order: $context, createdAt: $createdAt),
-            createdAt: $createdAt,
-        );
+        $order = $this->createIncompleteOrder();
         $order->version('latest')->update(['subtotal' => 'invalid'], 'default');
         [$cli, $output] = $this->cli();
 
@@ -131,6 +149,28 @@ final class HousekeepingCommandTest extends KirbyTestCase
         $this->assertSame('partial_failure', $result['status']);
         $this->assertSame(1, $result['failedOrders']);
         $this->assertSame('housekeeping.partial_failure', $result['errorCode']);
+    }
+
+    private function createIncompleteOrder(): OrderPage
+    {
+        $createdAt = new DateTimeImmutable('-8 days');
+        $context = new OrderCreationContext(
+            uuid: 'order-incomplete',
+            orderNumber: 'ORDER-INCOMPLETE',
+            checkoutSource: CheckoutSource::Direct,
+            cartRevision: null,
+            userUuid: null,
+            languageCode: 'en',
+            uiMode: UiMode::Hosted,
+            currency: 'EUR',
+            lineItems: [OrderFixture::lineItem()],
+        );
+
+        return (new OrderPageStore($this->kirby))->create(
+            context: $context,
+            checkoutAttempt: CheckoutAttemptFactory::create(order: $context, createdAt: $createdAt),
+            createdAt: $createdAt,
+        );
     }
 
     private function withSecretKey(): void

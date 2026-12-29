@@ -96,14 +96,22 @@ final class LocalDiagnostics
                 mode: $stripe->secretKeyMode(),
                 affectedOperations: ['checkout', 'webhook', 'order_sync', 'housekeeping', 'remote_diagnostics'],
             );
-            $checks[] = $settings->uiMode() === UiMode::Embedded || $stripe->hasPublishableKey()
-                ? $this->credential(
+            $isEmbedded = $settings->uiMode() === UiMode::Embedded;
+            $checks[] = match (true) {
+                $stripe->hasUnrecognizedPublishableKey() => $this->check(
+                    code: 'publishableKey',
+                    status: $isEmbedded ? DiagnosticStatus::Fail : DiagnosticStatus::Warning,
+                    messageKey: 'credential.invalidPublishableKey',
+                    affectedOperations: $isEmbedded ? ['checkout'] : [],
+                ),
+                $isEmbedded || $stripe->hasPublishableKey() => $this->credential(
                     code: 'publishableKey',
                     configured: $stripe->hasPublishableKey(),
                     mode: $stripe->publishableKeyMode(),
                     affectedOperations: ['checkout'],
-                )
-                : $this->check('publishableKey', DiagnosticStatus::Pass, 'credential.notRequired');
+                ),
+                default => $this->check('publishableKey', DiagnosticStatus::Pass, 'credential.notRequired'),
+            };
             $checks[] = $stripe->hasWebhookSecret()
                 ? $this->check('webhookSecret', DiagnosticStatus::Pass, 'webhookSecret.configured')
                 : $this->check(
@@ -306,9 +314,11 @@ final class LocalDiagnostics
                 : gmdate('Y-m-d H:i \U\T\C', $lastSuccess->completedAt()->getTimestamp()),
         ];
 
-        return $lastAttempt->status() === HousekeepingRunStatus::Success
-            ? $this->check('housekeepingRun', DiagnosticStatus::Pass, 'housekeepingRun.ready', $context)
-            : $this->check('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.issue', $context);
+        return match ($lastAttempt->status()) {
+            HousekeepingRunStatus::Success => $this->check('housekeepingRun', DiagnosticStatus::Pass, 'housekeepingRun.ready', $context),
+            HousekeepingRunStatus::PartialFailure => $this->check('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.partial', $context),
+            HousekeepingRunStatus::Failed => $this->check('housekeepingRun', DiagnosticStatus::Warning, 'housekeepingRun.issue', $context),
+        };
     }
 
     private function dependency(string $code, ?string $version): DiagnosticCheck

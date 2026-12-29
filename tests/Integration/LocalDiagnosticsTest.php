@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use DateTimeImmutable;
 use Kirby\Cms\App;
 use Kirby\Uuid\Uuid;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
@@ -14,6 +15,7 @@ use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticCheck;
 use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticReport;
 use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticStatus;
 use ProgrammatorDev\StripeCheckout\Diagnostics\LocalDiagnostics;
+use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingErrorCode;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingRunOutcome;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingRunStatus;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingState;
@@ -249,23 +251,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
     public function testPresentsTheLatestSuccessfulRunsConsistently(): void
     {
-        $attemptedAt = new DateTimeImmutable('2026-11-15T12:55:00Z');
-        $completedAt = $attemptedAt->modify('+1 minute');
-        $outcome = new HousekeepingRunOutcome(
-            attemptedAt: $attemptedAt,
-            completedAt: $completedAt,
-            status: HousekeepingRunStatus::Success,
-            selectedOrders: 0,
-            processedOrders: 0,
-            prunedDeliveries: 0,
-            deletedOrders: 0,
-            recoveredOrders: 0,
-            failedOrders: 0,
-            errorCode: null,
-        );
-        (new HousekeepingStateStore($this->kirby))->write(
-            (new HousekeepingState())->withOutcome($outcome),
-        );
+        $this->recordHousekeepingRun(HousekeepingRunStatus::Success);
 
         $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
         $operations = $sections['operations']['items'];
@@ -275,6 +261,19 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame('2026-11-15 12:56 UTC', $operations[0]['info']);
         $this->assertSame('clock', $operations[0]['image']['icon']);
         $this->assertSame('info', $operations[0]['theme']);
+    }
+
+    public function testExplainsPartialHousekeepingWhenSettingsWereUnavailable(): void
+    {
+        $this->recordHousekeepingRun(HousekeepingRunStatus::PartialFailure, HousekeepingErrorCode::SETTINGS_UNAVAILABLE);
+
+        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $attention = array_column($sections['attention']['items'], null, 'id');
+
+        $this->assertSame(
+            'Partially completed at 2026-11-15 12:56 UTC. The Settings page was unavailable. Last success —',
+            $attention['housekeepingRun']['info'],
+        );
     }
 
     public function testPreservesAStableRemoteFailureCodeWithoutATranslation(): void
@@ -394,6 +393,38 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $checks = $this->checks((new LocalDiagnostics($this->kirby))->report());
 
         $this->assertSame(DiagnosticStatus::Warning, $checks['publishableKey']->status());
+    }
+
+    /** @return iterable<string, array{string, string, DiagnosticStatus, list<string>}> */
+    public static function privateKeyInPublishableKeySetting(): iterable
+    {
+        yield 'required for Embedded' => ['embedded', 'rk_test_private', DiagnosticStatus::Fail, ['checkout']];
+        yield 'pasted together with a publishable key' => ['embedded', "pk_test_browser\nrk_test_private", DiagnosticStatus::Fail, ['checkout']];
+        yield 'unused for Hosted' => ['hosted', 'rk_test_private', DiagnosticStatus::Warning, []];
+    }
+
+    /** @param list<string> $affectedOperations */
+    #[DataProvider('privateKeyInPublishableKeySetting')]
+    public function testReportsAPrivateKeyInThePublishableKeySettingWithoutDisclosingIt(
+        string $uiMode,
+        string $publishableKey,
+        DiagnosticStatus $status,
+        array $affectedOperations,
+    ): void {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(options: [
+            'programmatordev.stripe-checkout.settings.uiMode' => $uiMode,
+            'programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_server',
+            'programmatordev.stripe-checkout.stripe.publishableKey' => $publishableKey,
+        ]);
+        $this->kirby = $this->environment->app();
+        $report = (new LocalDiagnostics($this->kirby))->report();
+        $checks = $this->checks($report);
+
+        $this->assertSame(DiagnosticStatus::Pass, $checks['secretKey']->status());
+        $this->assertSame($status, $checks['publishableKey']->status());
+        $this->assertSame($affectedOperations, $checks['publishableKey']->affectedOperations());
+        $this->assertStringNotContainsString('rk_test_private', json_encode($report->toArray(), JSON_THROW_ON_ERROR));
     }
 
     public function testReportsCredentialPresenceAndModeWithoutTheirValues(): void
@@ -813,6 +844,26 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
         $this->assertSame(DiagnosticStatus::Fail, $checks['orders']->status());
         $this->assertSame('1', $checks['orders']->context()['count']);
+    }
+
+    private function recordHousekeepingRun(HousekeepingRunStatus $status, ?string $errorCode = null): void
+    {
+        $attemptedAt = new DateTimeImmutable('2026-11-15T12:55:00Z');
+        $housekeepingRunOutcome = new HousekeepingRunOutcome(
+            attemptedAt: $attemptedAt,
+            completedAt: $attemptedAt->modify('+1 minute'),
+            status: $status,
+            selectedOrders: 0,
+            processedOrders: 0,
+            prunedDeliveries: 0,
+            deletedOrders: 0,
+            recoveredOrders: 0,
+            failedOrders: 0,
+            errorCode: $errorCode,
+        );
+        (new HousekeepingStateStore($this->kirby))->write(
+            (new HousekeepingState())->withOutcome($housekeepingRunOutcome),
+        );
     }
 
     private function configureRemoteDiagnostics(): void
