@@ -54,7 +54,7 @@ final class HookDeliveryLedger
     }
 
     /** @return array<string, mixed> */
-    public static function pending(LifecycleEvent $event, int $lifecycleDeliveryPayloadRetentionDays, ?DateTimeImmutable $now = null): array
+    public static function pending(LifecycleEvent $lifecycleEvent, int $lifecycleDeliveryPayloadRetentionDays, ?DateTimeImmutable $now = null): array
     {
         // Calculate in UTC so daylight-saving changes cannot lengthen or shorten the retained replay window.
         $createdAt = OrderData::date(OrderData::timestamp($now ?? new DateTimeImmutable()));
@@ -63,8 +63,8 @@ final class HookDeliveryLedger
         // Retries and subsequent configuration changes never extend this original deadline.
         // Expiry ends replay eligibility; it does not expire the delivery identity or its sanitized outcome.
         return [
-            'event' => $event->toArray(),
-            'actionFingerprint' => self::actionFingerprint($event->payment()?->nextAction()),
+            'event' => $lifecycleEvent->toArray(),
+            'actionFingerprint' => self::actionFingerprint($lifecycleEvent->payment()?->nextAction()),
             'createdAt' => OrderData::timestamp($createdAt),
             'expiresAt' => OrderData::timestamp($createdAt->add(new DateInterval('P' . $lifecycleDeliveryPayloadRetentionDays . 'D'))),
             'payloadPrunedAt' => null,
@@ -158,7 +158,7 @@ final class HookDeliveryLedger
     }
 
     /** @return list<array<string, mixed>> */
-    public static function normalize(mixed $value, string $uuid): array
+    public static function normalize(mixed $value, string $orderUuid): array
     {
         // Expired entries remain valid stored evidence until cleanup; expiry controls dispatch, not order readability.
         $entries = [];
@@ -172,17 +172,17 @@ final class HookDeliveryLedger
             OrderData::validateRequiredKeys($entry, $keys);
             // Entries written before pruning support still carry their complete payload.
             $entry['payloadPrunedAt'] ??= null;
-            $eventData = OrderData::map($entry['event']);
+            $lifecycleEventData = OrderData::map($entry['event']);
 
             if ($entry['payloadPrunedAt'] === null) {
-                $event = self::restoreEvent($eventData);
-                $eventData = $event->toArray();
+                $lifecycleEvent = self::restoreEvent($lifecycleEventData);
+                $lifecycleEventData = $lifecycleEvent->toArray();
 
-                if ($entry['actionFingerprint'] !== self::actionFingerprint($event->payment()?->nextAction())) {
+                if ($entry['actionFingerprint'] !== self::actionFingerprint($lifecycleEvent->payment()?->nextAction())) {
                     throw new OrderDataException();
                 }
             } else {
-                self::validatePrunedEvent($eventData);
+                self::validatePrunedEvent($lifecycleEventData);
                 $prunedAt = OrderData::date($entry['payloadPrunedAt']);
 
                 if (
@@ -194,7 +194,7 @@ final class HookDeliveryLedger
 
                 // The removed action cannot be hashed again; validate the retained fingerprint's shape here.
                 // Transition validation preserves its original value across cleanup.
-                if ($eventData['type'] === LifecycleEventType::PaymentRequiresAction->value) {
+                if ($lifecycleEventData['type'] === LifecycleEventType::PaymentRequiresAction->value) {
                     if (is_string($entry['actionFingerprint']) === false || preg_match('/\A[a-f0-9]{64}\z/', $entry['actionFingerprint']) !== 1) {
                         throw new OrderDataException();
                     }
@@ -203,10 +203,10 @@ final class HookDeliveryLedger
                 }
             }
 
-            $deliveryId = OrderData::string($eventData['deliveryId']);
-            $eventRevision = OrderData::integer($eventData['revision']);
+            $deliveryId = OrderData::string($lifecycleEventData['deliveryId']);
+            $eventRevision = OrderData::integer($lifecycleEventData['revision']);
 
-            if ($eventData['pageUuid'] !== OrderData::pageUuid($uuid) || isset($ids[$deliveryId])) {
+            if ($lifecycleEventData['pageUuid'] !== OrderData::pageUuid($orderUuid) || isset($ids[$deliveryId])) {
                 throw new OrderDataException();
             }
 
@@ -215,7 +215,7 @@ final class HookDeliveryLedger
             }
 
             // Deletion is a one-shot notification; this ledger must not retain a deleted order's snapshot.
-            if ($eventData['type'] === LifecycleEventType::OrderDeleted->value) {
+            if ($lifecycleEventData['type'] === LifecycleEventType::OrderDeleted->value) {
                 throw new OrderDataException();
             }
 
@@ -223,10 +223,10 @@ final class HookDeliveryLedger
                 throw new OrderDataException();
             }
 
-            self::validateDeliveryOutcome($entry, OrderData::string($eventData['occurredAt']));
+            self::validateDeliveryOutcome($entry, OrderData::string($lifecycleEventData['occurredAt']));
             $ids[$deliveryId] = true;
             $revision = $eventRevision;
-            $entry['event'] = $eventData;
+            $entry['event'] = $lifecycleEventData;
             $entries[] = $entry;
         }
 
@@ -271,36 +271,36 @@ final class HookDeliveryLedger
         return $last === null ? 1 : OrderData::integer(OrderData::map($last['event'])['revision']) + 1;
     }
 
-    /** @param array<string, mixed> $event */
-    private static function validatePrunedEvent(array $event): void
+    /** @param array<string, mixed> $lifecycleEventData */
+    private static function validatePrunedEvent(array $lifecycleEventData): void
     {
-        OrderData::validateAllowedKeys($event, self::EVENT_METADATA_KEYS);
-        OrderData::validateRequiredKeys($event, self::EVENT_METADATA_KEYS);
-        OrderData::text($event['deliveryId'], 255);
-        LifecycleEventType::from(OrderData::text($event['type']));
-        OrderData::uuid(OrderData::text($event['pageUuid']));
-        OrderData::date($event['occurredAt']);
+        OrderData::validateAllowedKeys($lifecycleEventData, self::EVENT_METADATA_KEYS);
+        OrderData::validateRequiredKeys($lifecycleEventData, self::EVENT_METADATA_KEYS);
+        OrderData::text($lifecycleEventData['deliveryId'], 255);
+        LifecycleEventType::from(OrderData::text($lifecycleEventData['type']));
+        OrderData::uuid(OrderData::text($lifecycleEventData['pageUuid']));
+        OrderData::date($lifecycleEventData['occurredAt']);
 
-        if (OrderData::integer($event['revision']) < 1 || ($event['triggerType'] === null) !== ($event['triggerId'] === null)) {
+        if (OrderData::integer($lifecycleEventData['revision']) < 1 || ($lifecycleEventData['triggerType'] === null) !== ($lifecycleEventData['triggerId'] === null)) {
             throw new OrderDataException();
         }
 
         $triggerKeys = ['triggerType', 'triggerId'];
 
         foreach ($triggerKeys as $key) {
-            if ($event[$key] !== null && OrderData::string($event[$key]) === '') {
+            if ($lifecycleEventData[$key] !== null && OrderData::string($lifecycleEventData[$key]) === '') {
                 throw new OrderDataException();
             }
         }
     }
 
     /**
-     * @param array<string, mixed> $event
+     * @param array<string, mixed> $lifecycleEventData
      * @return array<string, mixed> Sanitized persistence metadata, not a replayable lifecycle envelope.
      */
-    private static function eventMetadata(array $event): array
+    private static function eventMetadata(array $lifecycleEventData): array
     {
-        return array_intersect_key($event, array_flip(self::EVENT_METADATA_KEYS));
+        return array_intersect_key($lifecycleEventData, array_flip(self::EVENT_METADATA_KEYS));
     }
 
     private static function actionFingerprint(?PaymentAction $nextAction): ?string

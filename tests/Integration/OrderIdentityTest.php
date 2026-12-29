@@ -13,7 +13,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderNumberFormatter;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSerializer;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
@@ -61,7 +61,7 @@ final class OrderIdentityTest extends TestCase
             $number = (new OrderNumberFormatter())->format($id);
             $price = Money::of('16', 'EUR');
             $product = new Product('product', 'Product', false, new Price($price));
-            $context = new OrderCreationContext(
+            $orderCreationContext = new OrderCreationContext(
                 uuid: $id,
                 orderNumber: $number,
                 checkoutSource: CheckoutSource::Direct,
@@ -70,13 +70,13 @@ final class OrderIdentityTest extends TestCase
                 languageCode: null,
                 uiMode: UiMode::Hosted,
                 currency: 'EUR',
-                lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product))],
+                lineItems: [InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product))],
             );
             $createdAt = new DateTimeImmutable();
             $content = OrderSerializer::creation(
-                context: $context,
+                orderCreationContext: $orderCreationContext,
                 checkoutAttempt: CheckoutAttemptFactory::create(
-                    orderCreationContext: $context,
+                    orderCreationContext: $orderCreationContext,
                     createdAt: $createdAt,
                     guestReference: 'guest',
                 ),
@@ -84,9 +84,9 @@ final class OrderIdentityTest extends TestCase
             );
 
             $this->assertSame($id, $content['uuid']);
-            $this->assertSame($id, $context->uuid());
-            $this->assertSame($reference, $context->pageUuid());
-            $this->assertSame('ORD-' . strtoupper($id), $context->orderNumber());
+            $this->assertSame($id, $orderCreationContext->uuid());
+            $this->assertSame($reference, $orderCreationContext->pageUuid());
+            $this->assertSame('ORD-' . strtoupper($id), $orderCreationContext->orderNumber());
             $customNumber = new OrderNumberFormatter(function (string $pageUuid) use ($reference): string {
                 $this->assertSame($reference, $pageUuid);
 
@@ -97,8 +97,8 @@ final class OrderIdentityTest extends TestCase
             // A core UUID object is mutable.
             // No such handle escapes into the immutable context, even when the source Page supplied its identity.
             $nativeUuid->uri->host('changed');
-            $this->assertSame($id, $context->uuid());
-            $this->assertSame($reference, $context->pageUuid());
+            $this->assertSame($id, $orderCreationContext->uuid());
+            $this->assertSame($reference, $orderCreationContext->pageUuid());
         } finally {
             Uuid::$generator = $previousGenerator;
             $environment->close();

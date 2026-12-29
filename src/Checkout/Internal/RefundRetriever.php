@@ -20,28 +20,28 @@ use Stripe\Refund;
 /** @internal Establishes parent ownership and normalizes complete current refund facts; never writes orders. */
 final class RefundRetriever
 {
-    public function __construct(private readonly RefundGatewayInterface $gateway) {}
+    public function __construct(private readonly RefundGatewayInterface $refundGateway) {}
 
-    public function correlate(Event $event, CredentialMode $mode): ?RefundCorrelation
+    public function correlate(Event $stripeEvent, CredentialMode $credentialMode): ?RefundCorrelation
     {
-        $trigger = ReconciliationEvent::refundEnvelope($event, $mode);
-        $data = $this->gateway->retrieve($trigger->resourceId);
+        $eventEnvelope = ReconciliationEvent::refundEnvelope($stripeEvent, $credentialMode);
+        $data = $this->refundGateway->retrieve($eventEnvelope->resourceId);
 
-        if (($data['object'] ?? null) !== Refund::OBJECT_NAME || ($data['id'] ?? null) !== $trigger->resourceId) {
+        if (($data['object'] ?? null) !== Refund::OBJECT_NAME || ($data['id'] ?? null) !== $eventEnvelope->resourceId) {
             throw new OrderDataException();
         }
 
         $chargeId = $data['charge'] ?? null;
         $paymentIntentId = $data['payment_intent'] ?? null;
         // Stripe resolves lookup IDs. Validate the returned identities and parent backlinks before trusting their facts.
-        $charge = $chargeId === null ? null : $this->gateway->retrieveCharge(OrderData::string($chargeId));
+        $charge = $chargeId === null ? null : $this->refundGateway->retrieveCharge(OrderData::string($chargeId));
 
         if ($paymentIntentId === null) {
             $paymentIntentId = $charge['payment_intent'] ?? null;
         }
 
         $paymentIntentId = OrderData::string($paymentIntentId);
-        $paymentIntent = $this->gateway->retrievePaymentIntent($paymentIntentId);
+        $paymentIntent = $this->refundGateway->retrievePaymentIntent($paymentIntentId);
 
         if (($paymentIntent['object'] ?? null) !== PaymentIntent::OBJECT_NAME || ($paymentIntent['id'] ?? null) !== $paymentIntentId) {
             throw new OrderDataException();
@@ -55,11 +55,11 @@ final class RefundRetriever
             return null;
         }
 
-        $pageUuid = OrderData::uuid(OrderData::text($metadata[PluginMetadata::ORDER_KEY] ?? null));
+        $orderPageUuid = OrderData::uuid(OrderData::text($metadata[PluginMetadata::ORDER_KEY] ?? null));
         $currency = strtoupper(OrderData::string($paymentIntent['currency'] ?? null));
         $liveMode = OrderData::boolean($paymentIntent['livemode'] ?? null);
 
-        if ($liveMode !== ($mode === CredentialMode::Live)) {
+        if ($liveMode !== ($credentialMode === CredentialMode::Live)) {
             throw new OrderDataException();
         }
 
@@ -73,45 +73,45 @@ final class RefundRetriever
             );
         }
 
-        $refund = RefundSnapshot::fromStripe($data, $paymentIntentId);
+        $refundSnapshot = RefundSnapshot::fromStripe($data, $paymentIntentId);
 
-        if ($refund->amount()->getCurrency()->getCurrencyCode() !== $currency) {
+        if ($refundSnapshot->amount()->getCurrency()->getCurrencyCode() !== $currency) {
             throw new OrderDataException();
         }
 
         return new RefundCorrelation(
-            pageUuid: $pageUuid,
-            refund: $refund,
-            trigger: ReconciliationEvent::fromRefund($event, $refund, $mode),
+            orderPageUuid: $orderPageUuid,
+            refundSnapshot: $refundSnapshot,
+            reconciliationEvent: ReconciliationEvent::fromRefund($stripeEvent, $refundSnapshot, $credentialMode),
         );
     }
 
     /** Null correlation reads current facts without requiring a triggering Refund. */
-    public function retrieve(?RefundCorrelation $correlation, CheckoutSessionObservation $observation): RefundCollection
+    public function retrieve(?RefundCorrelation $refundCorrelation, CheckoutSessionObservation $checkoutSessionObservation): RefundCollection
     {
-        $paymentIntentId = $observation->payment()->stripePaymentIntentId() ?? throw new OrderDataException();
+        $paymentIntentId = $checkoutSessionObservation->payment()->stripePaymentIntentId() ?? throw new OrderDataException();
 
-        if ($correlation !== null && $correlation->refund->stripePaymentIntentId() !== $paymentIntentId) {
+        if ($refundCorrelation !== null && $refundCorrelation->refundSnapshot->stripePaymentIntentId() !== $paymentIntentId) {
             throw new OrderDataException();
         }
 
-        $paymentAmount = $observation->payment()->amount() ?? throw new OrderDataException();
+        $paymentAmount = $checkoutSessionObservation->payment()->amount() ?? throw new OrderDataException();
         $currency = $paymentAmount->getCurrency()->getCurrencyCode();
         $validatedChargeIds = [];
         $refunds = [];
         $found = false;
 
-        if ($observation->payment()->stripeChargeId() !== null) {
+        if ($checkoutSessionObservation->payment()->stripeChargeId() !== null) {
             // The complete Checkout read already proved the latest Charge's parent, currency and mode.
-            $validatedChargeIds[$observation->payment()->stripeChargeId()] = true;
+            $validatedChargeIds[$checkoutSessionObservation->payment()->stripeChargeId()] = true;
         }
 
-        if ($correlation?->refund->stripeChargeId() !== null) {
+        if ($refundCorrelation?->refundSnapshot->stripeChargeId() !== null) {
             // Initial correlation already proved this Charge's parent; sibling refunds can reuse that proof within this operation.
-            $validatedChargeIds[$correlation->refund->stripeChargeId()] = true;
+            $validatedChargeIds[$refundCorrelation->refundSnapshot->stripeChargeId()] = true;
         }
 
-        foreach ($this->gateway->allForPaymentIntent($paymentIntentId) as $data) {
+        foreach ($this->refundGateway->allForPaymentIntent($paymentIntentId) as $data) {
             $chargeId = $data['charge'] ?? null;
             $refundPaymentIntentId = $data['payment_intent'] ?? null;
 
@@ -120,11 +120,11 @@ final class RefundRetriever
 
                 if (isset($validatedChargeIds[$chargeId]) === false) {
                     $this->validateCharge(
-                        charge: $this->gateway->retrieveCharge($chargeId),
+                        charge: $this->refundGateway->retrieveCharge($chargeId),
                         chargeId: $chargeId,
                         paymentIntentId: $paymentIntentId,
                         currency: $currency,
-                        liveMode: $observation->liveMode(),
+                        liveMode: $checkoutSessionObservation->liveMode(),
                     );
                     $validatedChargeIds[$chargeId] = true;
                 }
@@ -136,21 +136,24 @@ final class RefundRetriever
                 throw new OrderDataException();
             }
 
-            $refund = RefundSnapshot::fromStripe($data, $paymentIntentId);
+            $refundSnapshot = RefundSnapshot::fromStripe($data, $paymentIntentId);
 
-            if ($correlation !== null && $refund->stripeRefundId() === $correlation->refund->stripeRefundId()) {
+            if ($refundCorrelation !== null && $refundSnapshot->stripeRefundId() === $refundCorrelation->refundSnapshot->stripeRefundId()) {
                 // Status/reason can change between reads; immutable purchase identities cannot.
-                if ($refund->stripeChargeId() !== $correlation->refund->stripeChargeId() || $refund->amount()->isEqualTo($correlation->refund->amount()) === false) {
+                if (
+                    $refundSnapshot->stripeChargeId() !== $refundCorrelation->refundSnapshot->stripeChargeId()
+                    || $refundSnapshot->amount()->isEqualTo($refundCorrelation->refundSnapshot->amount()) === false
+                ) {
                     throw new OrderDataException();
                 }
 
                 $found = true;
             }
 
-            $refunds[] = $refund;
+            $refunds[] = $refundSnapshot;
         }
 
-        if ($correlation !== null && $found === false) {
+        if ($refundCorrelation !== null && $found === false) {
             throw new OrderDataException();
         }
 

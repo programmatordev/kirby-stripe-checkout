@@ -13,8 +13,8 @@ use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
 use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutSessionAssociation;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Plugin\PluginMetadata;
 use ProgrammatorDev\StripeCheckout\Stripe\Checkout\CheckoutSessionObservation;
@@ -45,8 +45,8 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $line['price'] = $price;
         $this->responses([$this->session(), $this->page([$line, $this->line(1)])]);
 
-        $observation = $this->read();
-        $lineItem = $observation->lineItems()[0];
+        $checkoutSessionObservation = $this->read();
+        $lineItem = $checkoutSessionObservation->lineItems()[0];
         $this->assertSame($lineItemId, $lineItem->stripeLineItemId());
         $this->assertSame($priceId, $lineItem->toArray()['stripePriceId']);
         $this->assertSame($productId, $lineItem->toArray()['stripeProductId']);
@@ -81,19 +81,19 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
             $this->page([$this->line(0)], false),
         ]);
 
-        $observation = $this->read();
+        $checkoutSessionObservation = $this->read();
 
-        $this->assertSame('complete', $observation->status());
-        $this->assertSame('unpaid', $observation->paymentStatus());
-        $this->assertSame('64.00', (string) $observation->subtotal()->getAmount());
-        $this->assertSame('64.00', (string) $observation->total()->getAmount());
-        $this->assertSame(['li_0', 'li_1'], array_map(static fn($line): string => $line->stripeLineItemId(), $observation->lineItems()));
-        $this->assertSame([0, 1], array_map(static fn($line): int => $line->initiatingIndex(), $observation->lineItems()));
-        $this->assertSame('16.00', (string) $observation->lineItems()[0]->price()->getAmount());
-        $this->assertSame('buyer@example.test', $observation->snapshot()->customer()?->toArray()['email']);
-        $this->assertSame('Leave by the door', $observation->snapshot()->customFields()[0]->toArray()['value']);
-        $this->assertSame('multibanco', $observation->payment()->methodType());
-        $this->assertNull($observation->payment()->stripeChargeId());
+        $this->assertSame('complete', $checkoutSessionObservation->status());
+        $this->assertSame('unpaid', $checkoutSessionObservation->paymentStatus());
+        $this->assertSame('64.00', (string) $checkoutSessionObservation->subtotal()->getAmount());
+        $this->assertSame('64.00', (string) $checkoutSessionObservation->total()->getAmount());
+        $this->assertSame(['li_0', 'li_1'], array_map(static fn($line): string => $line->stripeLineItemId(), $checkoutSessionObservation->lineItems()));
+        $this->assertSame([0, 1], array_map(static fn($line): int => $line->initiatingIndex(), $checkoutSessionObservation->lineItems()));
+        $this->assertSame('16.00', (string) $checkoutSessionObservation->lineItems()[0]->price()->getAmount());
+        $this->assertSame('buyer@example.test', $checkoutSessionObservation->snapshot()->customer()?->toArray()['email']);
+        $this->assertSame('Leave by the door', $checkoutSessionObservation->snapshot()->customFields()[0]->toArray()['value']);
+        $this->assertSame('multibanco', $checkoutSessionObservation->payment()->methodType());
+        $this->assertNull($checkoutSessionObservation->payment()->stripeChargeId());
         $this->assertCount(3, $this->requests);
         $this->assertSame('li_1', $this->requests[2]['starting_after']);
         $this->assertSame(100, $this->requests[1]['limit']);
@@ -321,10 +321,10 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
             $line['priceSource'] = 'stripe';
             $line['stripePriceId'] = 'price_' . $index;
             $line['stripeProductId'] = 'prod_archived';
-            $lines[] = OrderLineItemSnapshot::fromArray($line);
+            $lines[] = InitiatingLineItemSnapshot::fromArray($line);
         }
 
-        $order = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: 'Abc123def456GHI7',
             orderNumber: 'ORD-ABC123DEF456GHI7',
             checkoutSource: $this->order()->checkoutSource(),
@@ -353,18 +353,18 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $sessionRequest = new SessionRequest($parameters);
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
 
-        $observation = $this->read(order: $order, sessionRequest: $sessionRequest);
+        $checkoutSessionObservation = $this->read(orderCreationContext: $orderCreationContext, sessionRequest: $sessionRequest);
 
-        $this->assertSame('price_0', $observation->lineItems()[0]->stripePriceId());
-        $this->assertSame('prod_archived', $observation->lineItems()[0]->stripeProductId());
-        $this->assertSame('16.00', (string) $observation->lineItems()[0]->price()->getAmount());
+        $this->assertSame('price_0', $checkoutSessionObservation->lineItems()[0]->stripePriceId());
+        $this->assertSame('prod_archived', $checkoutSessionObservation->lineItems()[0]->stripeProductId());
+        $this->assertSame('16.00', (string) $checkoutSessionObservation->lineItems()[0]->price()->getAmount());
 
         $wrongLine = $this->line(0);
         $wrongLine['price'] = array_replace(OrderData::map($wrongLine['price']), ['id' => 'price_unrelated']);
         $this->responses([$session, $this->page([$wrongLine, $this->line(1)])]);
         $this->expectException(CheckoutSessionException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::SESSION_INCOMPATIBLE);
-        $this->read(order: $order, sessionRequest: $sessionRequest);
+        $this->read(orderCreationContext: $orderCreationContext, sessionRequest: $sessionRequest);
     }
 
     public function testUsesReturnedDiscountAndTaxAllocationsWithoutChangingTheFrozenPrice(): void
@@ -404,17 +404,17 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         ];
         $this->responses([$session, $this->page([$line, $this->line(1)])]);
 
-        $observation = $this->read();
-        $lineItem = $observation->lineItems()[0];
+        $checkoutSessionObservation = $this->read();
+        $lineItem = $checkoutSessionObservation->lineItems()[0];
 
         $this->assertSame('16.00', (string) $lineItem->price()->getAmount());
         $this->assertSame('31.00', (string) $lineItem->total()->getAmount());
         $this->assertSame('2.00', (string) $lineItem->discount()->getAmount());
         $this->assertSame('1.00', (string) $lineItem->tax()->getAmount());
         $this->assertSame('di_sale', $lineItem->discounts()[0]->toArray()['discountId']);
-        $this->assertSame('2.00', $observation->snapshot()->discountTotal());
-        $this->assertSame('1.00', $observation->snapshot()->taxTotal());
-        $this->assertSame('63.00', (string) $observation->total()->getAmount());
+        $this->assertSame('2.00', $checkoutSessionObservation->snapshot()->discountTotal());
+        $this->assertSame('1.00', $checkoutSessionObservation->snapshot()->taxTotal());
+        $this->assertSame('63.00', (string) $checkoutSessionObservation->total()->getAmount());
     }
 
     public function testCorrelatesSelectedShippingAgainstSavedRateAndQuoteEvidence(): void
@@ -433,7 +433,7 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         ]]];
         $parameters['shipping_address_collection'] = ['allowed_countries' => ['PT']];
         $sessionRequest = new SessionRequest($parameters);
-        $association = new CheckoutSessionAssociation('cs_current', ['shr_standard'], $sessionRequest);
+        $savedAssociation = new CheckoutSessionAssociation('cs_current', ['shr_standard'], $sessionRequest);
         $session = $this->session();
         $session['amount_total'] = 7015;
         $session['payment_intent'] = array_replace($this->payment(), ['amount' => 7015]);
@@ -493,15 +493,15 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         ];
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
 
-        $observation = $this->read(association: $association, sessionRequest: $sessionRequest);
+        $checkoutSessionObservation = $this->read(savedAssociation: $savedAssociation, sessionRequest: $sessionRequest);
 
-        $this->assertSame('shr_standard', $observation->snapshot()->stripeShippingRateId());
-        $this->assertSame('6.15', $observation->snapshot()->shippingTotal());
-        $this->assertSame('70.15', (string) $observation->total()->getAmount());
+        $this->assertSame('shr_standard', $checkoutSessionObservation->snapshot()->stripeShippingRateId());
+        $this->assertSame('6.15', $checkoutSessionObservation->snapshot()->shippingTotal());
+        $this->assertSame('70.15', (string) $checkoutSessionObservation->total()->getAmount());
         $expansions = $this->requests[0]['expand'];
         $this->assertIsArray($expansions);
         $this->assertContains('shipping_cost.taxes', $expansions);
-        $taxBreakdown = $observation->snapshot()->tax()?->toArray()['breakdown'];
+        $taxBreakdown = $checkoutSessionObservation->snapshot()->tax()?->toArray()['breakdown'];
         $this->assertIsArray($taxBreakdown);
         $this->assertSame(['order', 'shipping'], array_column($taxBreakdown, 'target'));
         $shippingAllocation = $taxBreakdown[1];
@@ -514,7 +514,7 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
         $this->expectException(CheckoutSessionException::class);
         $this->expectExceptionMessage(CheckoutErrorCode::SESSION_INCOMPATIBLE);
-        $this->read(association: $association, sessionRequest: $sessionRequest);
+        $this->read(savedAssociation: $savedAssociation, sessionRequest: $sessionRequest);
     }
 
     public function testRejectsACompletedShippingCheckoutWithoutTheSelectedRate(): void
@@ -550,8 +550,8 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $session['payment_intent'] = $payment;
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
 
-        $observation = $this->read();
-        $paymentAction = $observation->payment()->nextAction();
+        $checkoutSessionObservation = $this->read();
+        $paymentAction = $checkoutSessionObservation->payment()->nextAction();
         $this->assertNotNull($paymentAction);
         $firstProjection = $paymentAction->toPaymentIntent();
         $firstProjection['next_action'] = null;
@@ -559,14 +559,14 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $details['mutated'] = true;
 
         $this->assertSame($actionType, $paymentAction->type());
-        $this->assertSame($actionType, $observation->payment()->nextActionType());
+        $this->assertSame($actionType, $checkoutSessionObservation->payment()->nextActionType());
         $this->assertEquals($action, $paymentAction->toArray());
         $this->assertEquals($action, $paymentAction->toPaymentIntent()->next_action?->toArray());
         $this->assertEquals($action[$actionType], $paymentAction->details()->toArray());
         $this->assertNull($paymentAction->toPaymentIntent()->id ?? null);
         $this->assertStringNotContainsString('EXCLUDED', json_encode($paymentAction->toArray(), JSON_THROW_ON_ERROR));
-        $this->assertArrayNotHasKey('next_action', $observation->snapshot()->toArray());
-        $this->assertStringNotContainsString($paymentAction->type(), json_encode($observation->snapshot()->toArray(), JSON_THROW_ON_ERROR));
+        $this->assertArrayNotHasKey('next_action', $checkoutSessionObservation->snapshot()->toArray());
+        $this->assertStringNotContainsString($paymentAction->type(), json_encode($checkoutSessionObservation->snapshot()->toArray(), JSON_THROW_ON_ERROR));
     }
 
     public function testExposesTransientAuthenticationActionWithoutAddingItToTheCanonicalSnapshot(): void
@@ -582,14 +582,14 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $session['payment_intent'] = $payment;
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
 
-        $observation = $this->read();
-        $paymentSnapshot = $observation->payment();
+        $checkoutSessionObservation = $this->read();
+        $paymentSnapshot = $checkoutSessionObservation->payment();
 
         $this->assertSame('future_method', $paymentSnapshot->methodType());
         $this->assertSame($actionType, $paymentSnapshot->nextActionType());
         $this->assertSame('EXCLUDED_SECRET', $paymentSnapshot->nextAction()?->details()['client_secret']);
-        $this->assertStringNotContainsString('EXCLUDED_SECRET', json_encode($observation->snapshot()->toArray(), JSON_THROW_ON_ERROR));
-        $this->assertArrayNotHasKey('next_action', $observation->snapshot()->toArray());
+        $this->assertStringNotContainsString('EXCLUDED_SECRET', json_encode($checkoutSessionObservation->snapshot()->toArray(), JSON_THROW_ON_ERROR));
+        $this->assertArrayNotHasKey('next_action', $checkoutSessionObservation->snapshot()->toArray());
     }
 
     public function testReadsNoCostAndExpiredSessionsWithoutInventingPaymentObjects(): void
@@ -617,23 +617,23 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
             'subtotal' => 0,
         ];
         $freeLine['requiresShipping'] = false;
-        $order = OrderFixture::context([OrderLineItemSnapshot::fromArray($freeLine), OrderLineItemSnapshot::fromArray($freeLine)]);
-        $observation = $this->read(order: $order);
+        $orderCreationContext = OrderFixture::context([InitiatingLineItemSnapshot::fromArray($freeLine), InitiatingLineItemSnapshot::fromArray($freeLine)]);
+        $checkoutSessionObservation = $this->read(orderCreationContext: $orderCreationContext);
 
-        $this->assertTrue($observation->total()->isZero());
-        $this->assertNull($observation->payment()->stripePaymentIntentId());
-        $this->assertNull($observation->payment()->amount());
-        $this->assertNull($observation->payment()->methodType());
+        $this->assertTrue($checkoutSessionObservation->total()->isZero());
+        $this->assertNull($checkoutSessionObservation->payment()->stripePaymentIntentId());
+        $this->assertNull($checkoutSessionObservation->payment()->amount());
+        $this->assertNull($checkoutSessionObservation->payment()->methodType());
 
         $session = $this->session();
         $session['status'] = 'expired';
         $session['payment_intent'] = null;
         $this->responses([$session, $this->page([$this->line(0), $this->line(1)])]);
 
-        $observation = $this->read();
+        $checkoutSessionObservation = $this->read();
 
-        $this->assertSame('expired', $observation->status());
-        $this->assertNull($observation->payment()->amount());
+        $this->assertSame('expired', $checkoutSessionObservation->status());
+        $this->assertNull($checkoutSessionObservation->payment()->amount());
     }
 
     #[DataProvider('contradictions')]
@@ -716,18 +716,18 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
     }
 
     private function read(
-        ?OrderCreationContext $order = null,
-        ?CheckoutSessionAssociation $association = null,
+        ?OrderCreationContext $orderCreationContext = null,
+        ?CheckoutSessionAssociation $savedAssociation = null,
         ?SessionRequest $sessionRequest = null,
     ): CheckoutSessionObservation {
         $gateway = new StripeApiCheckoutSessionGateway((new StripeApiClientFactory())->create(new StripeConfiguration('sk_test_retrieval', null, null)));
 
         return (new CheckoutSessionRetriever($gateway))->retrieve(
             sessionId: 'cs_current',
-            order: $order ?? $this->order(),
+            orderCreationContext: $orderCreationContext ?? $this->order(),
             sessionRequest: $sessionRequest ?? $this->sessionRequest(),
             credentialMode: CredentialMode::Test,
-            association: $association,
+            savedAssociation: $savedAssociation,
         );
     }
 
@@ -736,7 +736,7 @@ final class CheckoutSessionRetrieverTest extends KirbyTestCase
         $line = OrderFixture::lineItemData();
         $line['requiresShipping'] = false;
 
-        return OrderFixture::context([OrderLineItemSnapshot::fromArray($line), OrderLineItemSnapshot::fromArray($line)]);
+        return OrderFixture::context([InitiatingLineItemSnapshot::fromArray($line), InitiatingLineItemSnapshot::fromArray($line)]);
     }
 
     private function sessionRequest(): SessionRequest

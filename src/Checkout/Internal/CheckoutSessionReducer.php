@@ -10,8 +10,8 @@ use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\LifecycleNotification;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
-use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeCollection;
+use ProgrammatorDev\StripeCheckout\Order\Internal\FinalLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RefundCollection;
 use ProgrammatorDev\StripeCheckout\Order\Payment;
@@ -30,41 +30,44 @@ final class CheckoutSessionReducer
      * @param array<string, mixed> $data Fresh locked order content.
      * @return array<string, mixed> Canonical persistence projection, committed by the existing store.
      */
-    public function reduce(array $data, CheckoutSessionObservation $observation, DateTimeImmutable $now): array
+    public function reduce(array $data, CheckoutSessionObservation $checkoutSessionObservation, DateTimeImmutable $now): array
     {
-        $checkoutStatus = CheckoutStatus::fromStripe($observation->status()) ?? throw new OrderDataException();
-        $paymentStatus = $this->paymentStatus($observation, $checkoutStatus);
-        $previousStatus = PaymentStatus::from(OrderData::string($data['paymentStatus']));
-        $previousCheckout = CheckoutStatus::from(OrderData::string($data['checkoutStatus']));
+        $checkoutStatus = CheckoutStatus::fromStripe($checkoutSessionObservation->status()) ?? throw new OrderDataException();
+        $paymentStatus = $this->paymentStatus($checkoutSessionObservation, $checkoutStatus);
+        $previousPaymentStatus = PaymentStatus::from(OrderData::string($data['paymentStatus']));
+        $previousCheckoutStatus = CheckoutStatus::from(OrderData::string($data['checkoutStatus']));
 
         if (
-            $previousCheckout === CheckoutStatus::Complete && $checkoutStatus !== CheckoutStatus::Complete
-            || in_array($previousStatus, [PaymentStatus::Paid, PaymentStatus::NoPaymentRequired], true) && $paymentStatus !== $previousStatus
-            || $previousStatus === PaymentStatus::Failed && $paymentStatus === PaymentStatus::Pending
+            $previousCheckoutStatus === CheckoutStatus::Complete && $checkoutStatus !== CheckoutStatus::Complete
+            || in_array($previousPaymentStatus, [PaymentStatus::Paid, PaymentStatus::NoPaymentRequired], true) && $paymentStatus !== $previousPaymentStatus
+            || $previousPaymentStatus === PaymentStatus::Failed && $paymentStatus === PaymentStatus::Pending
         ) {
             // A stale/out-of-order trigger cannot erase a committed terminal observation or replace its capability snapshots.
             return $data;
         }
 
-        if ($previousCheckout === CheckoutStatus::Expired && $checkoutStatus !== CheckoutStatus::Expired) {
+        if ($previousCheckoutStatus === CheckoutStatus::Expired && $checkoutStatus !== CheckoutStatus::Expired) {
             throw new OrderDataException();
         }
 
         $payment = Payment::fromSnapshot(
-            snapshot: $observation->payment(),
+            snapshot: $checkoutSessionObservation->payment(),
             status: $paymentStatus,
             currency: OrderData::string($data['currency']),
         );
         $after = [
             ...$data,
-            ...$observation->association()->toOrderData(),
+            ...$checkoutSessionObservation->association()->toOrderData(),
             'checkoutStatus' => $checkoutStatus->value,
             'paymentStatus' => $paymentStatus->value,
             'stripePaymentIntentId' => $payment->stripePaymentIntentId(),
             'stripeChargeId' => $payment->stripeChargeId(),
-            'stripeInvoiceId' => $observation->stripeInvoiceId(),
+            'stripeInvoiceId' => $checkoutSessionObservation->stripeInvoiceId(),
             'payment' => $payment->toArray(),
-            'lineItems' => array_map(static fn(CheckoutLineItemSnapshot $line): array => $line->toArray(), $observation->lineItems()),
+            'lineItems' => array_map(
+                static fn(FinalLineItemSnapshot $finalLineItemSnapshot): array => $finalLineItemSnapshot->toArray(),
+                $checkoutSessionObservation->lineItems(),
+            ),
         ];
         $timestamp = OrderData::timestamp($now);
         $stateTimestamp = match ($checkoutStatus) {
@@ -78,9 +81,9 @@ final class CheckoutSessionReducer
             // Replace all capability fields in one projection, including authoritative absences.
             $after = [
                 ...$after,
-                ...$observation->snapshot()->toArray(),
-                'subtotal' => (string) $observation->subtotal()->getAmount(),
-                'total' => (string) $observation->total()->getAmount(),
+                ...$checkoutSessionObservation->snapshot()->toArray(),
+                'subtotal' => (string) $checkoutSessionObservation->subtotal()->getAmount(),
+                'total' => (string) $checkoutSessionObservation->total()->getAmount(),
             ];
 
             if (in_array($paymentStatus, [PaymentStatus::Paid, PaymentStatus::NoPaymentRequired], true)) {
@@ -100,22 +103,22 @@ final class CheckoutSessionReducer
      */
     public function notifications(array $before, array $after, ?PaymentAction $nextAction = null): array
     {
-        $notifications = [];
+        $lifecycleNotifications = [];
 
         if (isset($before['stripeCheckoutSessionId']) === false && isset($after['stripeCheckoutSessionId'])) {
-            $notifications[] = new LifecycleNotification(LifecycleEventType::SessionCreated);
+            $lifecycleNotifications[] = new LifecycleNotification(LifecycleEventType::SessionCreated);
         }
 
         if ($before['paymentStatus'] !== $after['paymentStatus']) {
-            $type = match (PaymentStatus::from(OrderData::string($after['paymentStatus']))) {
+            $lifecycleEventType = match (PaymentStatus::from(OrderData::string($after['paymentStatus']))) {
                 PaymentStatus::Pending => LifecycleEventType::PaymentPending,
                 PaymentStatus::Paid, PaymentStatus::NoPaymentRequired => LifecycleEventType::PaymentSucceeded,
                 PaymentStatus::Failed => LifecycleEventType::PaymentFailed,
                 PaymentStatus::Unpaid => null,
             };
 
-            if ($type !== null) {
-                $notifications[] = new LifecycleNotification($type);
+            if ($lifecycleEventType !== null) {
+                $lifecycleNotifications[] = new LifecycleNotification($lifecycleEventType);
             }
         }
 
@@ -131,20 +134,20 @@ final class CheckoutSessionReducer
             && $after['checkoutStatus'] !== CheckoutStatus::Expired->value
             && HookDeliveryLedger::hasAction($deliveries, $nextAction) === false
         ) {
-            $notifications[] = new LifecycleNotification(LifecycleEventType::PaymentRequiresAction, $nextAction);
+            $lifecycleNotifications[] = new LifecycleNotification(LifecycleEventType::PaymentRequiresAction, $nextAction);
         }
 
         if ($before['checkoutStatus'] !== $after['checkoutStatus'] && $after['checkoutStatus'] === CheckoutStatus::Expired->value) {
-            $notifications[] = new LifecycleNotification(LifecycleEventType::CheckoutExpired);
+            $lifecycleNotifications[] = new LifecycleNotification(LifecycleEventType::CheckoutExpired);
         }
 
-        return $notifications;
+        return $lifecycleNotifications;
     }
 
     /** @param array<string, mixed> $data
      * @return array<string, mixed>
      */
-    public function reduceRefunds(array $data, RefundCollection $refunds, DateTimeImmutable $now): array
+    public function reduceRefunds(array $data, RefundCollection $refundCollection, DateTimeImmutable $now): array
     {
         $payment = Payment::fromArray(OrderData::map($data['payment'] ?? null));
         $previous = isset($data['refunds']) ? RefundCollection::fromArray(
@@ -152,23 +155,23 @@ final class CheckoutSessionReducer
             $payment->stripePaymentIntentId() ?? throw new OrderDataException(),
             $payment->amount() ?? throw new OrderDataException(),
         ) : null;
-        $refunds = $refunds->observed($previous, OrderData::date(max(OrderData::timestamp($now), $data['updatedAt'])));
-        $items = $refunds->toArray();
+        $refundCollection = $refundCollection->observed($previous, OrderData::date(max(OrderData::timestamp($now), $data['updatedAt'])));
+        $items = $refundCollection->toArray();
 
         if ($items === ($data['refunds'] ?? [])) {
             return $data;
         }
 
-        $total = $refunds->refundedTotal();
+        $total = $refundCollection->refundedTotal();
 
         $after = [
             ...$data,
             'refunds' => $items,
-            'refundStatus' => $refunds->refundStatus()->value,
+            'refundStatus' => $refundCollection->refundStatus()->value,
             'refundedTotal' => $total->isZero() ? '0' : (string) $total->getAmount(),
-            'refundHasActive' => $refunds->refundHasActive(),
-            'refundRequiresAction' => $refunds->refundRequiresAction(),
-            'refundHasFailed' => $refunds->refundHasFailed(),
+            'refundHasActive' => $refundCollection->refundHasActive(),
+            'refundRequiresAction' => $refundCollection->refundRequiresAction(),
+            'refundHasFailed' => $refundCollection->refundHasFailed(),
             'refundUpdatedAt' => max(OrderData::timestamp($now), $data['updatedAt']),
         ];
 
@@ -183,7 +186,7 @@ final class CheckoutSessionReducer
     /** @param array<string, mixed> $data
      * @return array<string, mixed>
      */
-    public function reduceDisputes(array $data, DisputeCollection $disputes, DateTimeImmutable $now): array
+    public function reduceDisputes(array $data, DisputeCollection $disputeCollection, DateTimeImmutable $now): array
     {
         $payment = Payment::fromArray(OrderData::map($data['payment'] ?? null));
         $previous = isset($data['disputes']) ? DisputeCollection::fromArray(
@@ -191,8 +194,8 @@ final class CheckoutSessionReducer
             $payment->stripePaymentIntentId() ?? throw new OrderDataException(),
             $payment->amount() ?? throw new OrderDataException(),
         ) : null;
-        $disputes = $disputes->observed($previous, OrderData::date(max(OrderData::timestamp($now), $data['updatedAt'])));
-        $items = $disputes->toArray();
+        $disputeCollection = $disputeCollection->observed($previous, OrderData::date(max(OrderData::timestamp($now), $data['updatedAt'])));
+        $items = $disputeCollection->toArray();
 
         if ($items === ($data['disputes'] ?? [])) {
             return $data;
@@ -201,9 +204,9 @@ final class CheckoutSessionReducer
         $after = [
             ...$data,
             'disputes' => $items,
-            'disputeStatus' => $disputes->disputeStatus()->value,
-            'disputeRequiresResponse' => $disputes->disputeRequiresResponse(),
-            'disputeHasLost' => $disputes->disputeHasLost(),
+            'disputeStatus' => $disputeCollection->disputeStatus()->value,
+            'disputeRequiresResponse' => $disputeCollection->disputeRequiresResponse(),
+            'disputeHasLost' => $disputeCollection->disputeHasLost(),
             'disputeUpdatedAt' => max(OrderData::timestamp($now), $data['updatedAt']),
         ];
 
@@ -214,7 +217,7 @@ final class CheckoutSessionReducer
         return $after;
     }
 
-    private function paymentStatus(CheckoutSessionObservation $observation, CheckoutStatus $checkoutStatus): PaymentStatus
+    private function paymentStatus(CheckoutSessionObservation $checkoutSessionObservation, CheckoutStatus $checkoutStatus): PaymentStatus
     {
         if ($checkoutStatus !== CheckoutStatus::Complete) {
             return PaymentStatus::Unpaid;
@@ -222,10 +225,14 @@ final class CheckoutSessionReducer
 
         // The Session is authoritative for paid/no-cost outcomes; a Charge may belong to an earlier failed attempt.
         // https://docs.stripe.com/payments/checkout/fulfill-orders
-        return match ($observation->paymentStatus()) {
+        return match ($checkoutSessionObservation->paymentStatus()) {
             Session::PAYMENT_STATUS_PAID => PaymentStatus::Paid,
             Session::PAYMENT_STATUS_NO_PAYMENT_REQUIRED => PaymentStatus::NoPaymentRequired,
-            Session::PAYMENT_STATUS_UNPAID => in_array($observation->payment()->paymentIntentStatus(), [PaymentIntent::STATUS_CANCELED, PaymentIntent::STATUS_REQUIRES_PAYMENT_METHOD], true)
+            Session::PAYMENT_STATUS_UNPAID => in_array(
+                $checkoutSessionObservation->payment()->paymentIntentStatus(),
+                [PaymentIntent::STATUS_CANCELED, PaymentIntent::STATUS_REQUIRES_PAYMENT_METHOD],
+                true,
+            )
                 ? PaymentStatus::Failed : PaymentStatus::Pending,
             default => throw new OrderDataException(),
         };

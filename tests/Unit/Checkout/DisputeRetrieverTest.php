@@ -32,18 +32,18 @@ final class DisputeRetrieverTest extends TestCase
     public function testCorrelatesSupportedEventsThroughAuthoritativePaymentIntentOwnership(string $eventType): void
     {
         $dispute = $this->dispute();
-        $correlation = (new DisputeRetriever($this->gateway($dispute)))->correlate(
+        $disputeCorrelation = (new DisputeRetriever($this->gateway($dispute)))->correlate(
             $this->event($dispute, $eventType),
             CredentialMode::Test,
         );
 
-        $this->assertNotNull($correlation);
-        $this->assertSame('page://Abc123def456GHI7', $correlation->pageUuid);
-        $this->assertSame('du_test', $correlation->dispute->stripeDisputeId());
-        $this->assertSame('pi_test', $correlation->dispute->stripePaymentIntentId());
-        $this->assertSame('ch_test', $correlation->dispute->stripeChargeId());
-        $this->assertSame($eventType, $correlation->trigger->type);
-        $this->assertSame('evt_dispute', $correlation->trigger->id);
+        $this->assertNotNull($disputeCorrelation);
+        $this->assertSame('page://Abc123def456GHI7', $disputeCorrelation->orderPageUuid);
+        $this->assertSame('du_test', $disputeCorrelation->disputeSnapshot->stripeDisputeId());
+        $this->assertSame('pi_test', $disputeCorrelation->disputeSnapshot->stripePaymentIntentId());
+        $this->assertSame('ch_test', $disputeCorrelation->disputeSnapshot->stripeChargeId());
+        $this->assertSame($eventType, $disputeCorrelation->reconciliationEvent->type);
+        $this->assertSame('evt_dispute', $disputeCorrelation->reconciliationEvent->id);
     }
 
     /** @return iterable<string, array{string}> */
@@ -60,15 +60,15 @@ final class DisputeRetrieverTest extends TestCase
     {
         $dispute = $this->dispute(paymentIntentId: null, chargeId: 'ch_older');
         $charge = $this->charge(id: 'ch_older');
-        $correlation = (new DisputeRetriever($this->gateway($dispute, charge: $charge)))->correlate(
+        $disputeCorrelation = (new DisputeRetriever($this->gateway($dispute, charge: $charge)))->correlate(
             $this->event($dispute),
             CredentialMode::Test,
         );
 
-        $this->assertNotNull($correlation);
-        $this->assertSame('pi_test', $correlation->dispute->stripePaymentIntentId());
-        $this->assertSame('ch_older', $correlation->dispute->stripeChargeId());
-        $this->assertSame('ch_older', $correlation->trigger->stripeChargeId);
+        $this->assertNotNull($disputeCorrelation);
+        $this->assertSame('pi_test', $disputeCorrelation->disputeSnapshot->stripePaymentIntentId());
+        $this->assertSame('ch_older', $disputeCorrelation->disputeSnapshot->stripeChargeId());
+        $this->assertSame('ch_older', $disputeCorrelation->reconciliationEvent->stripeChargeId);
     }
 
     public function testIgnoresDisputeMetadataWhenTheCurrentPaymentIntentIsNotOwned(): void
@@ -126,11 +126,11 @@ final class DisputeRetrieverTest extends TestCase
     {
         $historical = $this->dispute(status: Dispute::STATUS_NEEDS_RESPONSE, amount: 1600);
         $current = $this->dispute(status: Dispute::STATUS_PREVENTED, amount: 5000);
-        $retriever = new DisputeRetriever($this->gateway($historical, disputes: [$current]));
-        $correlation = $retriever->correlate($this->event($historical), CredentialMode::Test);
-        $this->assertNotNull($correlation);
+        $disputeRetriever = new DisputeRetriever($this->gateway($historical, disputes: [$current]));
+        $disputeCorrelation = $disputeRetriever->correlate($this->event($historical), CredentialMode::Test);
+        $this->assertNotNull($disputeCorrelation);
 
-        $collection = $retriever->retrieve($correlation, $this->observation());
+        $collection = $disputeRetriever->retrieve($disputeCorrelation, $this->observation());
         $this->assertSame('resolved_favorable', $collection->disputeStatus()->value);
         $this->assertSame('50.00', $collection->toArray()[0]['amount']);
         $this->assertSame(Dispute::STATUS_PREVENTED, $collection->toArray()[0]['status']);
@@ -139,15 +139,15 @@ final class DisputeRetrieverTest extends TestCase
     public function testRejectsACollectionWithoutTheTriggeringDispute(): void
     {
         $historical = $this->dispute();
-        $retriever = new DisputeRetriever($this->gateway(
+        $disputeRetriever = new DisputeRetriever($this->gateway(
             dispute: $historical,
             disputes: [$this->dispute(id: 'du_other')],
         ));
-        $correlation = $retriever->correlate($this->event($historical), CredentialMode::Test);
-        $this->assertNotNull($correlation);
+        $disputeCorrelation = $disputeRetriever->correlate($this->event($historical), CredentialMode::Test);
+        $this->assertNotNull($disputeCorrelation);
 
         $this->expectException(OrderDataException::class);
-        $retriever->retrieve($correlation, $this->observation());
+        $disputeRetriever->retrieve($disputeCorrelation, $this->observation());
     }
 
     #[DataProvider('contradictorySiblings')]
@@ -156,15 +156,15 @@ final class DisputeRetrieverTest extends TestCase
         $historical = $this->dispute();
         $sibling = $this->dispute(id: 'du_sibling');
         $sibling[$field] = $value;
-        $retriever = new DisputeRetriever($this->gateway(
+        $disputeRetriever = new DisputeRetriever($this->gateway(
             dispute: $historical,
             disputes: [$historical, $sibling],
         ));
-        $correlation = $retriever->correlate($this->event($historical), CredentialMode::Test);
-        $this->assertNotNull($correlation);
+        $disputeCorrelation = $disputeRetriever->correlate($this->event($historical), CredentialMode::Test);
+        $this->assertNotNull($disputeCorrelation);
 
         $this->expectException(OrderDataException::class);
-        $retriever->retrieve($correlation, $this->observation());
+        $disputeRetriever->retrieve($disputeCorrelation, $this->observation());
     }
 
     /** @return iterable<string, array{string, mixed}> */
@@ -285,7 +285,7 @@ final class DisputeRetrieverTest extends TestCase
             association: new CheckoutSessionAssociation(
                 sessionId: 'cs_test',
                 shippingRateIds: [],
-                request: new SessionRequest(['mode' => 'payment']),
+                sessionRequest: new SessionRequest(['mode' => 'payment']),
             ),
             status: 'complete',
             paymentStatus: 'paid',

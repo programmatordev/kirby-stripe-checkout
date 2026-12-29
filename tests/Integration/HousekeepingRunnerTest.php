@@ -193,8 +193,8 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         ]);
         $retentionPolicy = new RetentionPolicy($resolvedSettings);
         $checkoutSessionReconciler = new CheckoutSessionReconciler(
-            orders: $store,
-            retriever: new CheckoutSessionRetriever($gateway),
+            orderPageStore: $store,
+            checkoutSessionRetriever: new CheckoutSessionRetriever($gateway),
             credentialMode: CredentialMode::Test,
         );
 
@@ -211,7 +211,7 @@ final class HousekeepingRunnerTest extends KirbyTestCase
 
     private function createOrder(OrderPageStore $store, string $uuid, DateTimeImmutable $createdAt): OrderPage
     {
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: $uuid,
             orderNumber: strtoupper($uuid),
             checkoutSource: CheckoutSource::Direct,
@@ -224,9 +224,9 @@ final class HousekeepingRunnerTest extends KirbyTestCase
         );
 
         return $store->create(
-            context: $context,
+            orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                orderCreationContext: $context,
+                orderCreationContext: $orderCreationContext,
                 createdAt: $createdAt,
                 guestReference: 'guest-' . $uuid,
             ),

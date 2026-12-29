@@ -16,23 +16,23 @@ final class OrderNumberFormatter
     /** @param (Closure(string): string)|null $formatter */
     public function __construct(private readonly ?Closure $formatter = null) {}
 
-    public function format(string $uuid): string
+    public function format(string $orderUuid): string
     {
-        $pageUuid = OrderData::pageUuid($uuid);
+        $orderPageUuid = OrderData::pageUuid($orderUuid);
 
         try {
-            $number = $this->formatter === null
-                ? 'ORD-' . strtoupper($uuid)
-                : ($this->formatter)($pageUuid);
+            $orderNumber = $this->formatter === null
+                ? 'ORD-' . strtoupper($orderUuid)
+                : ($this->formatter)($orderPageUuid);
 
             // Check controls before trimming so a trailing newline isn't accepted.
-            $number = OrderData::string($number);
+            $orderNumber = OrderData::string($orderNumber);
 
-            if (TextValidator::isSingleLine($number) === false) {
+            if (TextValidator::isSingleLine($orderNumber) === false) {
                 throw new OrderDataException();
             }
 
-            return OrderData::text(trim($number), 80);
+            return OrderData::text(trim($orderNumber), 80);
         } catch (Throwable) {
             throw new OrderDataException(OrderErrorCode::NUMBER_INVALID);
         }

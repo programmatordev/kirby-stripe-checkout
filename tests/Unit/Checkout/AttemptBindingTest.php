@@ -18,7 +18,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptBinding;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\AttemptToken;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
@@ -271,7 +271,7 @@ final class AttemptBindingTest extends TestCase
             languageCode: $checkout->languageCode(),
             uiMode: $checkout->uiMode(),
             currency: $checkout->currency()->getCurrencyCode(),
-            lineItems: array_map(OrderLineItemSnapshot::fromCheckoutLineItem(...), $checkout->items()),
+            lineItems: array_map(InitiatingLineItemSnapshot::fromCheckoutLineItem(...), $checkout->items()),
         );
     }
 

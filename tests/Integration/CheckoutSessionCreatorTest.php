@@ -40,8 +40,8 @@ use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderNumberFormatter;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
@@ -1577,7 +1577,7 @@ final class CheckoutSessionCreatorTest extends KirbyTestCase
         return new OrderCreationContext(
             uuid: $uuid,
             orderNumber: (new OrderNumberFormatter())->format($uuid),
-            lineItems: array_map(OrderLineItemSnapshot::fromCheckoutLineItem(...), $checkoutContext->items()),
+            lineItems: array_map(InitiatingLineItemSnapshot::fromCheckoutLineItem(...), $checkoutContext->items()),
             currency: 'EUR',
             checkoutSource: $checkoutContext->checkoutSource(),
             cartRevision: $checkoutContext->checkoutSource() === CheckoutSource::Cart ? 'revision' : null,

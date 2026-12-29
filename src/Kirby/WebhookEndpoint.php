@@ -36,11 +36,11 @@ final class WebhookEndpoint
     private const HTTP_INTERNAL_SERVER_ERROR = 500;
     private const HTTP_SERVICE_UNAVAILABLE = 503;
 
-    private readonly OrderPageStore $orders;
+    private readonly OrderPageStore $orderPageStore;
 
     public function __construct(private readonly App $kirby)
     {
-        $this->orders = new OrderPageStore($kirby);
+        $this->orderPageStore = new OrderPageStore($kirby);
     }
 
     public function respond(): Response
@@ -76,7 +76,7 @@ final class WebhookEndpoint
         try {
             // Keep Stripe's five-minute replay tolerance and support for overlapping v1 signatures.
             // https://docs.stripe.com/webhooks#preventing-replay-attacks
-            $event = Webhook::constructEvent($body, $signature, $webhookSecret);
+            $stripeEvent = Webhook::constructEvent($body, $signature, $webhookSecret);
         } catch (Throwable) {
             return $this->response(self::HTTP_BAD_REQUEST, WebhookErrorCode::SIGNATURE_INVALID);
         } finally {
@@ -84,7 +84,7 @@ final class WebhookEndpoint
         }
 
         try {
-            $httpStatus = $this->process($event);
+            $httpStatus = $this->process($stripeEvent);
         } catch (Throwable) {
             return $this->response(self::HTTP_INTERNAL_SERVER_ERROR, WebhookErrorCode::PROCESSING_UNAVAILABLE);
         }
@@ -92,41 +92,41 @@ final class WebhookEndpoint
         return $this->response($httpStatus, $httpStatus === self::HTTP_BAD_REQUEST ? WebhookErrorCode::PAYLOAD_INVALID : null);
     }
 
-    private function process(Event $event): int
+    private function process(Event $stripeEvent): int
     {
-        $data = $event->toArray();
-        $id = $data['id'] ?? null;
-        $type = $data['type'] ?? null;
-        $eventData = $data['data'] ?? null;
+        $stripeEventData = $stripeEvent->toArray();
+        $stripeEventId = $stripeEventData['id'] ?? null;
+        $stripeEventType = $stripeEventData['type'] ?? null;
+        $payload = $stripeEventData['data'] ?? null;
 
-        if (($data['object'] ?? null) !== Event::OBJECT_NAME) {
+        if (($stripeEventData['object'] ?? null) !== Event::OBJECT_NAME) {
             return self::HTTP_BAD_REQUEST;
         }
 
-        if (is_string($id) === false || $id === '') {
+        if (is_string($stripeEventId) === false || $stripeEventId === '') {
             return self::HTTP_BAD_REQUEST;
         }
 
-        if (is_string($type) === false || $type === '') {
+        if (is_string($stripeEventType) === false || $stripeEventType === '') {
             return self::HTTP_BAD_REQUEST;
         }
 
-        if (in_array($type, ReconciliationEvent::TYPES, true) === false) {
+        if (in_array($stripeEventType, ReconciliationEvent::TYPES, true) === false) {
             return self::HTTP_NO_CONTENT;
         }
 
-        if (is_array($eventData) === false) {
+        if (is_array($payload) === false) {
             return self::HTTP_BAD_REQUEST;
         }
 
-        $object = $eventData['object'] ?? null;
+        $object = $payload['object'] ?? null;
 
         if (is_array($object) === false) {
             return self::HTTP_BAD_REQUEST;
         }
 
-        if (in_array($type, ReconciliationEvent::FINANCIAL_TYPES, true)) {
-            return $this->processFinancialEvent($event);
+        if (in_array($stripeEventType, ReconciliationEvent::FINANCIAL_TYPES, true)) {
+            return $this->processFinancialEvent($stripeEvent);
         }
 
         $metadata = $object['metadata'] ?? [];
@@ -139,72 +139,72 @@ final class WebhookEndpoint
             return self::HTTP_NO_CONTENT;
         }
 
-        $pageUuid = $metadata[PluginMetadata::ORDER_KEY] ?? null;
-        $pageUuid = is_string($pageUuid) ? $pageUuid : null;
+        $orderPageUuid = $metadata[PluginMetadata::ORDER_KEY] ?? null;
+        $orderPageUuid = is_string($orderPageUuid) ? $orderPageUuid : null;
 
         try {
-            $storedOrder = $pageUuid === null ? null : $this->orders->readOrder($pageUuid);
+            $storedOrder = $orderPageUuid === null ? null : $this->orderPageStore->readOrder($orderPageUuid);
 
             if ($storedOrder === null) {
-                return $this->failure($event, $pageUuid, self::HTTP_INTERNAL_SERVER_ERROR);
+                return $this->failure($stripeEvent, $orderPageUuid, self::HTTP_INTERNAL_SERVER_ERROR);
             }
 
-            if ($type === Event::PAYMENT_INTENT_REQUIRES_ACTION) {
-                $data = $storedOrder->data;
-                $sessionId = $data['stripeCheckoutSessionId'] ?? null;
+            if ($stripeEventType === Event::PAYMENT_INTENT_REQUIRES_ACTION) {
+                $orderData = $storedOrder->data;
+                $sessionId = $orderData['stripeCheckoutSessionId'] ?? null;
 
                 // An early action needs the saved Session backlink, not completion or a pending-payment transition.
                 if ($sessionId === null) {
-                    $attempt = OrderData::map($data['checkoutAttempt']);
+                    $checkoutAttemptData = OrderData::map($orderData['checkoutAttempt']);
                     // Missing association is temporary only if the selected Event facts fit the saved purchase.
                     // The action envelope does not need a Session ID; its eventual backlink remains the reconciler's rule.
                     ReconciliationEvent::fromStripe(
-                        event: $event,
-                        order: OrderSerializer::context($data),
+                        stripeEvent: $stripeEvent,
+                        orderCreationContext: OrderSerializer::orderCreationContext($orderData),
                         sessionId: null,
-                        mode: CredentialMode::from(OrderData::string($attempt['credentialMode'])),
+                        credentialMode: CredentialMode::from(OrderData::string($checkoutAttemptData['credentialMode'])),
                     );
 
-                    return $this->failure($event, $pageUuid, self::HTTP_SERVICE_UNAVAILABLE);
+                    return $this->failure($stripeEvent, $orderPageUuid, self::HTTP_SERVICE_UNAVAILABLE);
                 }
             } else {
                 $sessionId = $object['id'] ?? null;
             }
 
             if (is_string($sessionId) === false || $sessionId === '') {
-                return $this->failure($event, $pageUuid, self::HTTP_INTERNAL_SERVER_ERROR);
+                return $this->failure($stripeEvent, $orderPageUuid, self::HTTP_INTERNAL_SERVER_ERROR);
             }
 
-            (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcileResult($storedOrder, $sessionId, $event);
+            (new RuntimeFactory($this->kirby))->checkoutSessionReconciler()->reconcileResult($storedOrder, $sessionId, $stripeEvent);
 
             return self::HTTP_NO_CONTENT;
         } catch (Throwable $error) {
-            return $this->processingFailure($event, $pageUuid, $error);
+            return $this->processingFailure($stripeEvent, $orderPageUuid, $error);
         }
     }
 
-    private function processFinancialEvent(Event $event): int
+    private function processFinancialEvent(Event $stripeEvent): int
     {
-        $pageUuid = null;
+        $orderPageUuid = null;
 
         try {
-            $reconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
-            $correlation = $reconciler->financialCorrelation($event);
+            $checkoutSessionReconciler = (new RuntimeFactory($this->kirby))->checkoutSessionReconciler();
+            $financialCorrelation = $checkoutSessionReconciler->financialCorrelation($stripeEvent);
 
-            if ($correlation === null) {
+            if ($financialCorrelation === null) {
                 return self::HTTP_NO_CONTENT;
             }
 
-            $pageUuid = $correlation->pageUuid;
-            $reconciler->reconcileFinancialEvent($correlation);
+            $orderPageUuid = $financialCorrelation->orderPageUuid;
+            $checkoutSessionReconciler->reconcileFinancialEvent($financialCorrelation);
 
             return self::HTTP_NO_CONTENT;
         } catch (Throwable $error) {
-            return $this->processingFailure($event, $pageUuid, $error);
+            return $this->processingFailure($stripeEvent, $orderPageUuid, $error);
         }
     }
 
-    private function processingFailure(Event $event, ?string $pageUuid, Throwable $error): int
+    private function processingFailure(Event $stripeEvent, ?string $orderPageUuid, Throwable $error): int
     {
         if ($error instanceof ConfigurationException) {
             // Invalid payload retention can block the Order write after event correlation succeeds.
@@ -212,21 +212,21 @@ final class WebhookEndpoint
             $httpStatus = $error->errorCode() === ConfigurationErrorCode::CREDENTIAL_MISSING
                 ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_INTERNAL_SERVER_ERROR;
 
-            return $this->failure($event, $pageUuid, $httpStatus, $error->errorCode());
+            return $this->failure($stripeEvent, $orderPageUuid, $httpStatus, $error->errorCode());
         }
 
         $retryable = ($error instanceof CheckoutSessionException || $error instanceof OrderStorageException)
             && $error->isRetryable();
 
-        return $this->failure($event, $pageUuid, $retryable ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_INTERNAL_SERVER_ERROR);
+        return $this->failure($stripeEvent, $orderPageUuid, $retryable ? self::HTTP_SERVICE_UNAVAILABLE : self::HTTP_INTERNAL_SERVER_ERROR);
     }
 
-    private function failure(Event $event, ?string $pageUuid, int $httpStatus, ?string $errorCode = null): int
+    private function failure(Event $stripeEvent, ?string $orderPageUuid, int $httpStatus, ?string $errorCode = null): int
     {
         // A concurrent processor may have committed before this processor failed or lost its response.
         // Acknowledge that durable outcome; Stripe retries every non-2xx response, including 400/500.
         // https://docs.stripe.com/webhooks#automatic-retries
-        if ($this->isEventProcessed($event, $pageUuid)) {
+        if ($this->isStripeEventProcessed($stripeEvent, $orderPageUuid)) {
             return self::HTTP_NO_CONTENT;
         }
 
@@ -240,59 +240,59 @@ final class WebhookEndpoint
      * Exceptional-path check; the reconciler owns normal duplicate handling.
      * Reload current order evidence through the shared store because another processor may have committed since the initial lookup.
      */
-    private function isEventProcessed(Event $event, ?string $pageUuid): bool
+    private function isStripeEventProcessed(Event $stripeEvent, ?string $orderPageUuid): bool
     {
         try {
-            $data = $pageUuid === null ? null : $this->orders->orderData($pageUuid);
+            $orderData = $orderPageUuid === null ? null : $this->orderPageStore->orderData($orderPageUuid);
 
-            if ($data === null) {
+            if ($orderData === null) {
                 return false;
             }
 
-            $attempt = OrderData::map($data['checkoutAttempt']);
-            $mode = CredentialMode::from(OrderData::string($attempt['credentialMode']));
-            $type = $event->toArray()['type'] ?? null;
+            $checkoutAttemptData = OrderData::map($orderData['checkoutAttempt']);
+            $credentialMode = CredentialMode::from(OrderData::string($checkoutAttemptData['credentialMode']));
+            $stripeEventType = $stripeEvent->toArray()['type'] ?? null;
 
-            if (in_array($type, ReconciliationEvent::REFUND_TYPES, true)) {
-                $envelope = ReconciliationEvent::refundEnvelope($event, $mode);
+            if (in_array($stripeEventType, ReconciliationEvent::REFUND_TYPES, true)) {
+                $eventEnvelope = ReconciliationEvent::refundEnvelope($stripeEvent, $credentialMode);
 
-                foreach (OrderData::list($data['refunds'] ?? []) as $item) {
-                    $refund = RefundSnapshot::fromArray(OrderData::map($item));
+                foreach (OrderData::list($orderData['refunds'] ?? []) as $item) {
+                    $refundSnapshot = RefundSnapshot::fromArray(OrderData::map($item));
 
-                    if ($refund->stripeRefundId() === $envelope->resourceId) {
-                        $trigger = ReconciliationEvent::fromRefund($event, $refund, $mode);
-                        /** @var list<array<string, mixed>> $entries */
-                        $entries = $data['events'] ?? [];
+                    if ($refundSnapshot->stripeRefundId() === $eventEnvelope->resourceId) {
+                        $reconciliationEvent = ReconciliationEvent::fromRefund($stripeEvent, $refundSnapshot, $credentialMode);
+                        /** @var list<array<string, mixed>> $stripeEvents */
+                        $stripeEvents = $orderData['events'] ?? [];
 
-                        return StripeEventLedger::isComplete($entries, $trigger);
+                        return StripeEventLedger::isComplete($stripeEvents, $reconciliationEvent);
                     }
                 }
 
                 return false;
             }
 
-            if (in_array($type, ReconciliationEvent::DISPUTE_TYPES, true)) {
-                $envelope = ReconciliationEvent::disputeEnvelope($event, $mode);
+            if (in_array($stripeEventType, ReconciliationEvent::DISPUTE_TYPES, true)) {
+                $eventEnvelope = ReconciliationEvent::disputeEnvelope($stripeEvent, $credentialMode);
 
-                foreach (OrderData::list($data['disputes'] ?? []) as $item) {
-                    $dispute = DisputeSnapshot::fromArray(OrderData::map($item));
+                foreach (OrderData::list($orderData['disputes'] ?? []) as $item) {
+                    $disputeSnapshot = DisputeSnapshot::fromArray(OrderData::map($item));
 
-                    if ($dispute->stripeDisputeId() === $envelope->resourceId) {
-                        $trigger = ReconciliationEvent::fromDispute($event, $dispute, $mode);
-                        /** @var list<array<string, mixed>> $entries */
-                        $entries = $data['events'] ?? [];
+                    if ($disputeSnapshot->stripeDisputeId() === $eventEnvelope->resourceId) {
+                        $reconciliationEvent = ReconciliationEvent::fromDispute($stripeEvent, $disputeSnapshot, $credentialMode);
+                        /** @var list<array<string, mixed>> $stripeEvents */
+                        $stripeEvents = $orderData['events'] ?? [];
 
-                        return StripeEventLedger::isComplete($entries, $trigger);
+                        return StripeEventLedger::isComplete($stripeEvents, $reconciliationEvent);
                     }
                 }
 
                 return false;
             }
 
-            $eventData = $event->toArray()['data'] ?? null;
-            $object = is_array($eventData) ? $eventData['object'] ?? null : null;
+            $payload = $stripeEvent->toArray()['data'] ?? null;
+            $object = is_array($payload) ? $payload['object'] ?? null : null;
             $resourceId = is_array($object) ? $object['id'] ?? null : null;
-            $sessionId = $data['stripeCheckoutSessionId'] ?? $resourceId;
+            $sessionId = $orderData['stripeCheckoutSessionId'] ?? $resourceId;
 
             if (is_string($sessionId) === false) {
                 return false;
@@ -300,16 +300,16 @@ final class WebhookEndpoint
 
             // Reuse the owning boundary before acknowledging exceptional-path evidence.
             // Matching only an Event ID would hide contradictions in a reused ID's time, mode or purchase identity.
-            $trigger = ReconciliationEvent::fromStripe($event, OrderSerializer::context($data), $sessionId, $mode);
+            $reconciliationEvent = ReconciliationEvent::fromStripe($stripeEvent, OrderSerializer::orderCreationContext($orderData), $sessionId, $credentialMode);
 
-            if ($trigger->type === Event::PAYMENT_INTENT_REQUIRES_ACTION && $trigger->resourceId !== ($data['stripePaymentIntentId'] ?? null)) {
+            if ($reconciliationEvent->type === Event::PAYMENT_INTENT_REQUIRES_ACTION && $reconciliationEvent->resourceId !== ($orderData['stripePaymentIntentId'] ?? null)) {
                 return false;
             }
 
-            /** @var list<array<string, mixed>> $entries Validated by the persistence boundary. */
-            $entries = $data['events'] ?? [];
+            /** @var list<array<string, mixed>> $stripeEvents Validated by the persistence boundary. */
+            $stripeEvents = $orderData['events'] ?? [];
 
-            return StripeEventLedger::isComplete($entries, $trigger);
+            return StripeEventLedger::isComplete($stripeEvents, $reconciliationEvent);
         } catch (Throwable) {
             // Without validated durable evidence, preserve the processing failure for Stripe's retry.
         }

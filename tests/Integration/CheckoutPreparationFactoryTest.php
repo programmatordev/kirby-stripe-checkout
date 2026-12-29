@@ -74,7 +74,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
 
                 return ShippingQuote::available([new ShippingOption('standard', 'Standard', Money::of('5', 'EUR'))]);
             }],
-            'orders' => ['numberFormatter' => static fn(string $uuid): string => 'WEB-' . (new \Kirby\Uuid\Uri($uuid))->host()],
+            'orders' => ['numberFormatter' => static fn(string $orderPageUuid): string => 'WEB-' . (new \Kirby\Uuid\Uri($orderPageUuid))->host()],
         ]);
         $user = $this->kirby->users()->create(['email' => 'buyer@example.test', 'role' => 'admin', 'password' => 'test-password-123']);
         $this->kirby->impersonate($user->id());
@@ -86,14 +86,14 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
             new ProductRequest('shirt', 2, selectedOptions: ['size' => 'large']),
             new ProductRequest('digital'),
         ]));
-        $uuid = Uuid::generate();
+        $orderUuid = Uuid::generate();
         $checkoutPreparationFactory = $runtime->checkoutPreparationFactory();
         $initiatingShippingSnapshot = $checkoutPreparationFactory->initiatingShippingSnapshot(
             $checkoutContext,
             $checkoutResolver->shippingContext('PT'),
         );
-        $order = $checkoutPreparationFactory->orderCreationContext(
-            uuid: $uuid,
+        $orderCreationContext = $checkoutPreparationFactory->orderCreationContext(
+            orderUuid: $orderUuid,
             checkoutContext: $checkoutContext,
         );
 
@@ -101,15 +101,15 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
         $this->assertSame(1, $quoteCalls);
         $this->assertSame($checkoutContext, $quotedCheckoutContext);
         $this->assertCount(1, $checkoutContext->shippableItems());
-        $this->assertSame($uuid, $order->uuid());
-        $this->assertSame('WEB-' . $uuid, $order->orderNumber());
-        $this->assertSame('pt', $order->languageCode());
-        $this->assertSame(self::uuidString($user), $order->userUuid());
-        $this->assertSame('64.00', (string) $order->subtotal()->getAmount());
-        $this->assertTrue($order->requiresShipping());
-        $this->assertTrue($initiatingShippingSnapshot?->matches($order));
+        $this->assertSame($orderUuid, $orderCreationContext->uuid());
+        $this->assertSame('WEB-' . $orderUuid, $orderCreationContext->orderNumber());
+        $this->assertSame('pt', $orderCreationContext->languageCode());
+        $this->assertSame(self::uuidString($user), $orderCreationContext->userUuid());
+        $this->assertSame('64.00', (string) $orderCreationContext->subtotal()->getAmount());
+        $this->assertTrue($orderCreationContext->requiresShipping());
+        $this->assertTrue($initiatingShippingSnapshot?->matches($orderCreationContext));
         $this->assertSame(['PT'], $initiatingShippingSnapshot->allowedCountries());
-        $line = $order->lineItems()[0];
+        $line = $orderCreationContext->lineItems()[0];
         $this->assertSame('Camisola', $line->name());
         $this->assertSame('Local description', $line->description());
         $this->assertSame(['https://example.test/local.jpg'], $line->imageUrls());
@@ -142,14 +142,14 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
             $checkoutContext,
             $checkoutResolver->shippingContext('PT'),
         );
-        $order = $checkoutPreparationFactory->orderCreationContext(
-            uuid: Uuid::generate(),
+        $orderCreationContext = $checkoutPreparationFactory->orderCreationContext(
+            orderUuid: Uuid::generate(),
             checkoutContext: $checkoutContext,
         );
 
-        $this->assertSame('8.00', (string) $order->lineItems()[0]->price()->getAmount());
-        $this->assertSame('40.00', (string) $order->subtotal()->getAmount());
-        $this->assertTrue($initiatingShippingSnapshot?->matches($order));
+        $this->assertSame('8.00', (string) $orderCreationContext->lineItems()[0]->price()->getAmount());
+        $this->assertSame('40.00', (string) $orderCreationContext->subtotal()->getAmount());
+        $this->assertTrue($initiatingShippingSnapshot?->matches($orderCreationContext));
     }
 
     public function testStripeLineIsRetrievedOnceThenReusedWithoutReplacingLocalDescriptions(): void
@@ -223,11 +223,11 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
                 $checkoutContext,
                 $checkoutResolver->shippingContext('PT'),
             );
-            $order = $checkoutPreparationFactory->orderCreationContext(
-                uuid: Uuid::generate(),
+            $orderCreationContext = $checkoutPreparationFactory->orderCreationContext(
+                orderUuid: Uuid::generate(),
                 checkoutContext: $checkoutContext,
             );
-            $line = $order->lineItems()[0];
+            $line = $orderCreationContext->lineItems()[0];
             $this->assertSame('price_preparation', $line->stripePriceId());
             $this->assertSame('prod_preparation', $line->stripeProductId());
             $this->assertSame(PriceSource::Stripe, $line->priceSource());
@@ -237,7 +237,7 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
             $this->assertSame('Local description', $line->description());
             $this->assertSame(['https://example.test/local.jpg'], $line->imageUrls());
             $this->assertNull($line->taxCode());
-            $this->assertTrue($initiatingShippingSnapshot?->matches($order));
+            $this->assertTrue($initiatingShippingSnapshot?->matches($orderCreationContext));
         }
     }
 
@@ -256,16 +256,16 @@ final class CheckoutPreparationFactoryTest extends KirbyTestCase
             $checkoutContext,
             $checkoutResolver->shippingContext(null),
         );
-        $order = $checkoutPreparationFactory->orderCreationContext(
-            uuid: Uuid::generate(),
+        $orderCreationContext = $checkoutPreparationFactory->orderCreationContext(
+            orderUuid: Uuid::generate(),
             checkoutContext: $checkoutContext,
             cartRevision: 'revision',
         );
 
-        $this->assertFalse($order->requiresShipping());
-        $this->assertSame(CheckoutSource::Cart, $order->checkoutSource());
-        $this->assertSame('revision', $order->cartRevision());
-        $this->assertSame(UiMode::Embedded, $order->uiMode());
+        $this->assertFalse($orderCreationContext->requiresShipping());
+        $this->assertSame(CheckoutSource::Cart, $orderCreationContext->checkoutSource());
+        $this->assertSame('revision', $orderCreationContext->cartRevision());
+        $this->assertSame(UiMode::Embedded, $orderCreationContext->uiMode());
         $this->assertNull($initiatingShippingSnapshot);
     }
 

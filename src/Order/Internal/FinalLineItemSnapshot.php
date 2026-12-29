@@ -8,8 +8,8 @@ use Brick\Money\Money;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
 
-/** @internal One returned Checkout line, correlated to its frozen initiating position. */
-final readonly class CheckoutLineItemSnapshot
+/** @internal A line returned by Stripe, matched to its original position in the initiating Order. */
+final readonly class FinalLineItemSnapshot
 {
     public function __construct(
         private string $stripeLineItemId,

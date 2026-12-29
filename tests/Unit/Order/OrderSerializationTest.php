@@ -13,8 +13,8 @@ use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSerializer;
 use ProgrammatorDev\StripeCheckout\Order\Internal\PaymentSnapshot;
@@ -68,12 +68,12 @@ final class OrderSerializationTest extends TestCase
             ),
         );
         $lineItem = ProductFixture::lineItem($product, selectedOptions: ['size' => 'large']);
-        $context = OrderFixture::context(lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem($lineItem)]);
+        $orderCreationContext = OrderFixture::context(lineItems: [InitiatingLineItemSnapshot::fromCheckoutLineItem($lineItem)]);
         $createdAt = new DateTimeImmutable();
         $data = OrderSerializer::creation(
-            context: $context,
+            orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                orderCreationContext: $context,
+                orderCreationContext: $orderCreationContext,
                 createdAt: $createdAt,
                 guestReference: 'guest',
             ),
@@ -203,12 +203,12 @@ final class OrderSerializationTest extends TestCase
 
     public function testDirectAndSingleLanguageFactsRemainExplicit(): void
     {
-        $context = OrderFixture::context(checkoutSource: CheckoutSource::Direct, revision: null, language: null, user: 'user://customer');
+        $orderCreationContext = OrderFixture::context(checkoutSource: CheckoutSource::Direct, revision: null, language: null, user: 'user://customer');
         $createdAt = new DateTimeImmutable();
         $data = OrderSerializer::creation(
-            context: $context,
+            orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                orderCreationContext: $context,
+                orderCreationContext: $orderCreationContext,
                 createdAt: $createdAt,
                 guestReference: null,
             ),
@@ -669,13 +669,13 @@ final class OrderSerializationTest extends TestCase
     /** @return array<string, mixed> */
     private function data(): array
     {
-        $context = OrderFixture::context();
+        $orderCreationContext = OrderFixture::context();
         $createdAt = new DateTimeImmutable('2026-09-05T11:20:30+01:00');
 
         return OrderSerializer::creation(
-            context: $context,
+            orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                orderCreationContext: $context,
+                orderCreationContext: $orderCreationContext,
                 createdAt: $createdAt,
                 guestReference: 'guest',
             ),

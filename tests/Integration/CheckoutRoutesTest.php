@@ -1574,7 +1574,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $pageUuid = OrderData::pageUuid((new AttemptToken($body['attemptToken']))->orderUuid());
         $store = new OrderPageStore($this->kirby);
         $this->assertFalse($store->deleteManually(
-            uuid: $pageUuid,
+            orderPageUuid: $pageUuid,
             checkedAt: OrderData::date($orderData['createdAt'])->modify('+23 hours 59 minutes 59 seconds'),
         ));
         $this->assertNotNull($store->order($pageUuid));

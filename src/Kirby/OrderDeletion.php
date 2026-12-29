@@ -10,17 +10,17 @@ use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEvent;
 final readonly class OrderDeletion
 {
     public function __construct(
-        private OrderPage $order,
-        private LifecycleEvent $event,
+        private OrderPage $orderPage,
+        private LifecycleEvent $lifecycleEvent,
     ) {}
 
     public function order(): OrderPage
     {
-        return $this->order;
+        return $this->orderPage;
     }
 
     public function event(): LifecycleEvent
     {
-        return $this->event;
+        return $this->lifecycleEvent;
     }
 }

@@ -94,6 +94,7 @@ final class StripeCheckout
         return (new OrderPageStore($this->kirby))->orders();
     }
 
+    /** @param string $uuid Full Order Page reference, e.g. page://abc123 */
     public function order(string $uuid): ?Page
     {
         return (new OrderPageStore($this->kirby))->order($uuid);
@@ -105,6 +106,7 @@ final class StripeCheckout
         return (new OrderPageStore($this->kirby))->ordersFor($user);
     }
 
+    /** @param string $uuid Full Order Page reference, e.g. page://abc123 */
     public function orderFor(User $user, string $uuid): ?Page
     {
         return (new OrderPageStore($this->kirby))->orderFor($user, $uuid);

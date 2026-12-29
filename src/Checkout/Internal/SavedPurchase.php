@@ -51,7 +51,7 @@ final readonly class SavedPurchase
         $parameters = $checkoutAttempt['sessionRequest'];
         $this->sessionRequest = new SessionRequest($parameters);
         $this->sessionRequestContext = new SessionRequestContext(
-            order: OrderSerializer::context($data),
+            order: OrderSerializer::orderCreationContext($data),
             locale: OrderData::text($parameters['locale'] ?? null, 80),
             expiresAt: OrderData::date($data['checkoutExpiresAt']),
             initiatingUrl: OrderData::text($checkoutAttempt['initiatingUrl'], 2048),

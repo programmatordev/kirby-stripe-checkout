@@ -171,7 +171,7 @@ final class HousekeepingCommandTest extends KirbyTestCase
     private function createIncompleteOrder(): OrderPage
     {
         $createdAt = new DateTimeImmutable('-8 days');
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: 'order-incomplete',
             orderNumber: 'ORDER-INCOMPLETE',
             checkoutSource: CheckoutSource::Direct,
@@ -184,8 +184,8 @@ final class HousekeepingCommandTest extends KirbyTestCase
         );
 
         return (new OrderPageStore($this->kirby))->create(
-            context: $context,
-            checkoutAttempt: CheckoutAttemptFactory::create(orderCreationContext: $context, createdAt: $createdAt),
+            orderCreationContext: $orderCreationContext,
+            checkoutAttempt: CheckoutAttemptFactory::create(orderCreationContext: $orderCreationContext, createdAt: $createdAt),
             createdAt: $createdAt,
         );
     }

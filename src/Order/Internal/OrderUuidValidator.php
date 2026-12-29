@@ -21,21 +21,21 @@ use Throwable;
  */
 final class OrderUuidValidator
 {
-    public static function validate(string $uuid): void
+    public static function validate(string $orderUuid): void
     {
         if (Uuids::enabled() === false) {
             throw new OrderDataException(OrderErrorCode::UUID_UNAVAILABLE);
         }
 
-        OrderData::pageUuid($uuid);
+        OrderData::pageUuid($orderUuid);
 
         try {
-            $slug = Url::slug($uuid);
+            $slug = Url::slug($orderUuid);
         } catch (Throwable) {
             throw new OrderDataException(OrderErrorCode::UUID_SLUG_INCOMPATIBLE);
         }
 
-        if ($slug !== $uuid) {
+        if ($slug !== $orderUuid) {
             throw new OrderDataException(OrderErrorCode::UUID_SLUG_INCOMPATIBLE);
         }
     }

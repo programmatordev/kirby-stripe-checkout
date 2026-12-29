@@ -138,7 +138,7 @@ final class CheckoutSessionCreator
 
             $checkoutPreparationFactory = ($this->checkoutPreparationFactory)();
             $orderCreationContext = $checkoutPreparationFactory->orderCreationContext(
-                uuid: $browserAttempt->token()->orderUuid(),
+                orderUuid: $browserAttempt->token()->orderUuid(),
                 checkoutContext: $purchase->checkoutContext,
                 cartRevision: $purchase->attemptBinding->cartRevision(),
             );
@@ -502,7 +502,7 @@ final class CheckoutSessionCreator
             ? [new LifecycleNotification(LifecycleEventType::SessionCreated)] : [];
 
         return $this->orderPageStore->update(
-            uuid: $orderPageUuid,
+            orderPageUuid: $orderPageUuid,
             reduce: $reduceOrder,
             notifications: $selectNotifications,
             triggerType: 'checkout.session',
@@ -545,7 +545,7 @@ final class CheckoutSessionCreator
         };
 
         return $this->orderPageStore->update(
-            uuid: $orderPageUuid,
+            orderPageUuid: $orderPageUuid,
             reduce: $reduceOrder,
         );
     }

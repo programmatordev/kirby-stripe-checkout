@@ -29,9 +29,9 @@ final class OrderHookDispatcher
      * Attempts pending/failed deliveries after canonical commits; observer failures remain isolated.
      * An explicit attempt time supports deterministic checks; otherwise it is resolved after the locked reload.
      */
-    public function dispatch(string $uuid, string $deliveryId, ?DateTimeImmutable $attemptedAt = null): void
+    public function dispatch(string $orderPageUuid, string $deliveryId, ?DateTimeImmutable $attemptedAt = null): void
     {
-        $this->attempt(uuid: $uuid, deliveryId: $deliveryId, attemptedAt: $attemptedAt, failedOnly: false);
+        $this->attempt(orderPageUuid: $orderPageUuid, deliveryId: $deliveryId, attemptedAt: $attemptedAt, failedOnly: false);
     }
 
     /**
@@ -40,14 +40,14 @@ final class OrderHookDispatcher
      * Later order transitions do not invalidate a retained historical event.
      * Retrying can invoke listeners that succeeded before another listener failed.
      */
-    public function retryFailed(string $uuid, string $deliveryId, ?DateTimeImmutable $attemptedAt = null): DeliveryResult
+    public function retryFailed(string $orderPageUuid, string $deliveryId, ?DateTimeImmutable $attemptedAt = null): DeliveryResult
     {
-        return $this->attempt(uuid: $uuid, deliveryId: $deliveryId, attemptedAt: $attemptedAt, failedOnly: true);
+        return $this->attempt(orderPageUuid: $orderPageUuid, deliveryId: $deliveryId, attemptedAt: $attemptedAt, failedOnly: true);
     }
 
-    private function attempt(string $uuid, string $deliveryId, ?DateTimeImmutable $attemptedAt, bool $failedOnly): DeliveryResult
+    private function attempt(string $orderPageUuid, string $deliveryId, ?DateTimeImmutable $attemptedAt, bool $failedOnly): DeliveryResult
     {
-        $key = $uuid . ':' . $deliveryId;
+        $key = $orderPageUuid . ':' . $deliveryId;
 
         if (isset(self::$active[$key])) {
             return DeliveryResult::failed(LifecycleErrorCode::DELIVERY_NOT_RETRYABLE);
@@ -56,17 +56,17 @@ final class OrderHookDispatcher
         self::$active[$key] = true;
 
         try {
-            $store = new OrderPageStore($this->kirby);
-            $event = null;
+            $orderPageStore = new OrderPageStore($this->kirby);
+            $lifecycleEvent = null;
             $errorCode = LifecycleErrorCode::DELIVERY_NOT_FOUND;
-            $page = $store->update($uuid, static function (array $data) use ($deliveryId, $attemptedAt, $failedOnly, &$event, &$errorCode): array {
-                /** @var list<array<string, mixed>> $entries */
-                $entries = $data['lifecycleDeliveries'] ?? [];
+            $orderPage = $orderPageStore->update($orderPageUuid, static function (array $data) use ($deliveryId, $attemptedAt, $failedOnly, &$lifecycleEvent, &$errorCode): array {
+                /** @var list<array<string, mixed>> $lifecycleDeliveries */
+                $lifecycleDeliveries = $data['lifecycleDeliveries'] ?? [];
 
-                foreach ($entries as &$entry) {
-                    $eventData = OrderData::map($entry['event']);
+                foreach ($lifecycleDeliveries as &$delivery) {
+                    $lifecycleEventData = OrderData::map($delivery['event']);
 
-                    if ($eventData['deliveryId'] !== $deliveryId) {
+                    if ($lifecycleEventData['deliveryId'] !== $deliveryId) {
                         continue;
                     }
 
@@ -76,61 +76,61 @@ final class OrderHookDispatcher
                     $attemptedAt ??= new DateTimeImmutable();
 
                     $eligible = $failedOnly
-                        ? HookDeliveryLedger::isFailedRetryEligible($entry, $attemptedAt)
-                        : HookDeliveryLedger::isDispatchEligible($entry, $attemptedAt);
+                        ? HookDeliveryLedger::isFailedRetryEligible($delivery, $attemptedAt)
+                        : HookDeliveryLedger::isDispatchEligible($delivery, $attemptedAt);
 
                     if ($eligible === false) {
                         break;
                     }
 
-                    $event = HookDeliveryLedger::restoreEvent($eventData);
+                    $lifecycleEvent = HookDeliveryLedger::restoreEvent($lifecycleEventData);
                     // Persist admission before invoking listeners. Retries never renew the payload deadline.
-                    $entry['attempts'] = OrderData::integer($entry['attempts']) + 1;
+                    $delivery['attempts'] = OrderData::integer($delivery['attempts']) + 1;
                     // Keep history monotonic when the clock moves backward; eligibility uses the actual attempt time.
-                    $entry['lastAttemptAt'] = max(
-                        $entry['lastAttemptAt'],
+                    $delivery['lastAttemptAt'] = max(
+                        $delivery['lastAttemptAt'],
                         OrderData::timestamp($attemptedAt),
-                        OrderData::timestamp($event->occurredAt()),
+                        OrderData::timestamp($lifecycleEvent->occurredAt()),
                     );
 
                     break;
                 }
 
-                if ($event !== null) {
-                    $data['lifecycleDeliveries'] = $entries;
+                if ($lifecycleEvent !== null) {
+                    $data['lifecycleDeliveries'] = $lifecycleDeliveries;
                 }
 
                 return $data;
             });
 
-            if ($event === null) {
+            if ($lifecycleEvent === null) {
                 return DeliveryResult::failed($errorCode);
             }
 
             // The write lock and virtual Kirby identity have both ended.
-            $delivered = $this->invoke($page, $event);
-            $store->update($uuid, static function (array $data) use ($deliveryId, &$delivered): array {
-                /** @var list<array<string, mixed>> $entries */
-                $entries = $data['lifecycleDeliveries'] ?? [];
+            $delivered = $this->invoke($orderPage, $lifecycleEvent);
+            $orderPageStore->update($orderPageUuid, static function (array $data) use ($deliveryId, &$delivered): array {
+                /** @var list<array<string, mixed>> $lifecycleDeliveries */
+                $lifecycleDeliveries = $data['lifecycleDeliveries'] ?? [];
 
-                foreach ($entries as &$entry) {
-                    $eventData = OrderData::map($entry['event']);
+                foreach ($lifecycleDeliveries as &$delivery) {
+                    $lifecycleEventData = OrderData::map($delivery['event']);
 
-                    if ($eventData['deliveryId'] === $deliveryId) {
+                    if ($lifecycleEventData['deliveryId'] === $deliveryId) {
                         // A successful concurrent attempt wins over a later failure, including in the returned outcome.
                         // Native hook consumers still deduplicate effects.
-                        if ($entry['status'] === 'delivered') {
+                        if ($delivery['status'] === 'delivered') {
                             $delivered = true;
                         } else {
-                            $entry['status'] = $delivered ? 'delivered' : 'failed';
-                            $entry['errorCode'] = $delivered ? null : LifecycleErrorCode::LISTENER_FAILED;
+                            $delivery['status'] = $delivered ? 'delivered' : 'failed';
+                            $delivery['errorCode'] = $delivered ? null : LifecycleErrorCode::LISTENER_FAILED;
                         }
 
                         break;
                     }
                 }
 
-                $data['lifecycleDeliveries'] = $entries;
+                $data['lifecycleDeliveries'] = $lifecycleDeliveries;
 
                 return $data;
             });
@@ -154,16 +154,16 @@ final class OrderHookDispatcher
         }
     }
 
-    public function dispatchDeletion(OrderDeletion $deletion): void
+    public function dispatchDeletion(OrderDeletion $orderDeletion): void
     {
-        $event = $deletion->event();
-        $delivered = $this->invoke($deletion->order(), $event);
+        $lifecycleEvent = $orderDeletion->event();
+        $delivered = $this->invoke($orderDeletion->order(), $lifecycleEvent);
 
         try {
             // Keep only the last sanitized outcome, not a deleted customer's snapshot or a second durable order archive merely for hook retries.
             $written = Data::write($this->deletionOutcomePath(), [
-                'deliveryId' => $event->deliveryId(),
-                'occurredAt' => OrderData::timestamp($event->occurredAt()),
+                'deliveryId' => $lifecycleEvent->deliveryId(),
+                'occurredAt' => OrderData::timestamp($lifecycleEvent->occurredAt()),
                 'status' => $delivered ? 'delivered' : 'failed',
                 'errorCode' => $delivered ? null : LifecycleErrorCode::LISTENER_FAILED,
             ], 'json');
@@ -193,19 +193,19 @@ final class OrderHookDispatcher
         }
     }
 
-    private function invoke(Page $order, LifecycleEvent $event): bool
+    private function invoke(Page $orderPage, LifecycleEvent $lifecycleEvent): bool
     {
         $languageCode = $this->kirby->languageCode();
 
         try {
             // The initiating content language, not the Panel/webhook request's, determines localized project work.
             // A removed language falls back natively.
-            $this->kirby->setCurrentLanguage($event->languageCode());
-            // Kirby's shared Events instance retains processed listeners when one throws.
-            // An independent native dispatcher keeps later deliveries callable without replacing registration, wildcards or named arguments.
-            (new Events($this->kirby))->trigger('programmatordev.stripe-checkout.' . $event->type()->value, [
-                'order' => $order,
-                'lifecycleEvent' => $event,
+            $this->kirby->setCurrentLanguage($lifecycleEvent->languageCode());
+            // A separate dispatcher lets a nested delivery invoke the same listener for another Order.
+            // Kirby binds listener parameters by name, so the Page must be passed as $order.
+            (new Events($this->kirby))->trigger('programmatordev.stripe-checkout.' . $lifecycleEvent->type()->value, [
+                'order' => $orderPage,
+                'lifecycleEvent' => $lifecycleEvent,
             ]);
 
             // Success means the hook returned without throwing, not that an email arrived or another external effect completed exactly once.

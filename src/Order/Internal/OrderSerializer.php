@@ -40,35 +40,38 @@ final class OrderSerializer
      * @return array<string, mixed>
      */
     public static function creation(
-        OrderCreationContext $context,
+        OrderCreationContext $orderCreationContext,
         CheckoutAttempt $checkoutAttempt,
         DateTimeImmutable $createdAt,
     ): array {
         return self::normalize([
-            'title' => $context->orderNumber(),
-            'uuid' => $context->uuid(),
+            'title' => $orderCreationContext->orderNumber(),
+            'uuid' => $orderCreationContext->uuid(),
             'stripeCheckout' => [
                 'owner' => OrderSchema::OWNER,
                 'schemaVersion' => OrderSchema::VERSION,
             ],
-            'orderNumber' => $context->orderNumber(),
+            'orderNumber' => $orderCreationContext->orderNumber(),
             'checkoutAttempt' => $checkoutAttempt->toArray(),
-            'userUuid' => $context->userUuid(),
-            'languageCode' => $context->languageCode(),
+            'userUuid' => $orderCreationContext->userUuid(),
+            'languageCode' => $orderCreationContext->languageCode(),
             'checkoutStatus' => CheckoutStatus::Creating->value,
             'paymentStatus' => PaymentStatus::Unpaid->value,
             'refundStatus' => RefundStatus::None->value,
             'disputeStatus' => DisputeStatus::None->value,
             ...array_fill_keys(OrderSchema::FLAGS, false),
-            'currency' => $context->currency(),
-            'subtotal' => (string) $context->subtotal()->getAmount(),
+            'currency' => $orderCreationContext->currency(),
+            'subtotal' => (string) $orderCreationContext->subtotal()->getAmount(),
             'refundedTotal' => '0',
             'createdAt' => OrderData::timestamp($createdAt),
             'updatedAt' => OrderData::timestamp($createdAt),
             'checkoutExpiresAt' => OrderData::timestamp($checkoutAttempt->expiresAt()),
             // Keep provider-neutral product/variant facts independently from the exact Stripe request,
             // whose Price lines may contain only an ID and quantity.
-            'initiatingLineItems' => array_map(static fn(OrderLineItemSnapshot $lineItem): array => $lineItem->toArray(), $context->lineItems()),
+            'initiatingLineItems' => array_map(
+                static fn(InitiatingLineItemSnapshot $initiatingLineItemSnapshot): array => $initiatingLineItemSnapshot->toArray(),
+                $orderCreationContext->lineItems(),
+            ),
         ]);
     }
 
@@ -142,7 +145,7 @@ final class OrderSerializer
     }
 
     /** @param array<string, mixed> $data Order data with a Checkout attempt already validated by normalize(). */
-    public static function context(array $data): OrderCreationContext
+    public static function orderCreationContext(array $data): OrderCreationContext
     {
         /** @var array<string, mixed> $checkoutAttempt */
         $checkoutAttempt = $data['checkoutAttempt'];
@@ -157,7 +160,7 @@ final class OrderSerializer
             uiMode: UiMode::from(OrderData::text($checkoutAttempt['uiMode'])),
             currency: OrderData::text($data['currency']),
             lineItems: array_map(
-                static fn(mixed $lineItem): OrderLineItemSnapshot => OrderLineItemSnapshot::fromArray(OrderData::map($lineItem)),
+                static fn(mixed $lineItemData): InitiatingLineItemSnapshot => InitiatingLineItemSnapshot::fromArray(OrderData::map($lineItemData)),
                 OrderData::list($data['initiatingLineItems']),
             ),
         );
@@ -189,7 +192,7 @@ final class OrderSerializer
                 throw new OrderDataException();
             }
 
-            $uuid = OrderData::text($data['uuid']);
+            $orderUuid = OrderData::text($data['uuid']);
             $orderNumber = OrderData::text($data['orderNumber'], 80);
 
             if ($data['title'] !== $data['orderNumber']) {
@@ -225,21 +228,24 @@ final class OrderSerializer
                 }
             }
 
-            $request = self::validateCheckoutAttempt($data);
+            $sessionRequest = self::validateCheckoutAttempt($data);
             self::validateCheckoutSessionAssociation(
                 data: $data,
-                request: $request,
+                sessionRequest: $sessionRequest,
                 checkoutStatus: $checkoutStatus,
             );
 
-            $context = self::context($data);
-            $data['initiatingLineItems'] = array_map(static fn(OrderLineItemSnapshot $lineItem): array => $lineItem->toArray(), $context->lineItems());
+            $orderCreationContext = self::orderCreationContext($data);
+            $data['initiatingLineItems'] = array_map(
+                static fn(InitiatingLineItemSnapshot $initiatingLineItemSnapshot): array => $initiatingLineItemSnapshot->toArray(),
+                $orderCreationContext->lineItems(),
+            );
 
             $subtotal = $registry->toMoney($registry->fromDecimal(OrderData::text($data['subtotal']), $currency));
 
             // Before completion, subtotal describes the initiating lines.
             // Completed provider totals are separate facts, not a locally reconstructed tax equation.
-            if ($checkoutStatus !== CheckoutStatus::Complete && $subtotal->isEqualTo($context->subtotal()) === false) {
+            if ($checkoutStatus !== CheckoutStatus::Complete && $subtotal->isEqualTo($orderCreationContext->subtotal()) === false) {
                 throw new OrderDataException();
             }
 
@@ -284,11 +290,11 @@ final class OrderSerializer
             self::validateDisputes($data, $payment);
 
             if (isset($data['lineItems'])) {
-                $data['lineItems'] = self::normalizeLineItems($data, $context);
+                $data['lineItems'] = self::normalizeFinalLineItems($data, $orderCreationContext);
             }
 
             if (isset($data['lifecycleDeliveries'])) {
-                $data['lifecycleDeliveries'] = HookDeliveryLedger::normalize($data['lifecycleDeliveries'], $uuid);
+                $data['lifecycleDeliveries'] = HookDeliveryLedger::normalize($data['lifecycleDeliveries'], $orderUuid);
             }
 
             // Page content is an untrusted persistence boundary.
@@ -410,87 +416,87 @@ final class OrderSerializer
      * @param array<string, mixed> $data
      * @return list<array<string, mixed>>
      */
-    private static function normalizeLineItems(array $data, OrderCreationContext $context): array
+    private static function normalizeFinalLineItems(array $data, OrderCreationContext $orderCreationContext): array
     {
-        $lines = [];
+        $finalLineItems = [];
         $ids = [];
-        $initiatingLineItems = $context->lineItems();
-        $subtotal = Money::zero($context->currency());
-        $total = Money::zero($context->currency());
+        $initiatingLineItems = $orderCreationContext->lineItems();
+        $subtotal = Money::zero($orderCreationContext->currency());
+        $total = Money::zero($orderCreationContext->currency());
 
         foreach (OrderData::list($data['lineItems']) as $index => $value) {
-            $line = CheckoutLineItemSnapshot::fromArray(OrderData::map($value));
+            $finalLineItemSnapshot = FinalLineItemSnapshot::fromArray(OrderData::map($value));
 
             // Retrieval restores initiating order before persistence, even when provider pages arrive in a different order.
             if (
-                $line->initiatingIndex() !== $index || isset($ids[$line->stripeLineItemId()])
+                $finalLineItemSnapshot->initiatingIndex() !== $index || isset($ids[$finalLineItemSnapshot->stripeLineItemId()])
                 || isset($initiatingLineItems[$index]) === false
             ) {
                 throw new OrderDataException();
             }
 
             // Snapshot construction validates the line itself; these checks bind it to the order's frozen purchase.
-            $initiatingLineItem = $initiatingLineItems[$index];
+            $initiatingLineItemSnapshot = $initiatingLineItems[$index];
 
-            if ($line->quantity() !== $initiatingLineItem->quantity()) {
+            if ($finalLineItemSnapshot->quantity() !== $initiatingLineItemSnapshot->quantity()) {
                 throw new OrderDataException();
             }
 
-            if ($line->price()->getCurrency()->getCurrencyCode() !== $context->currency()) {
+            if ($finalLineItemSnapshot->price()->getCurrency()->getCurrencyCode() !== $orderCreationContext->currency()) {
                 throw new OrderDataException();
             }
 
-            if ($line->price()->isEqualTo($initiatingLineItem->price()) === false) {
+            if ($finalLineItemSnapshot->price()->isEqualTo($initiatingLineItemSnapshot->price()) === false) {
                 throw new OrderDataException();
             }
 
-            if ($line->subtotal()->isEqualTo($line->price()->multipliedBy($line->quantity())) === false) {
+            if ($finalLineItemSnapshot->subtotal()->isEqualTo($finalLineItemSnapshot->price()->multipliedBy($finalLineItemSnapshot->quantity())) === false) {
                 throw new OrderDataException();
             }
 
-            if ($initiatingLineItem->stripePriceId() !== null && $line->stripePriceId() !== $initiatingLineItem->stripePriceId()) {
+            if ($initiatingLineItemSnapshot->stripePriceId() !== null && $finalLineItemSnapshot->stripePriceId() !== $initiatingLineItemSnapshot->stripePriceId()) {
                 throw new OrderDataException();
             }
 
-            if ($initiatingLineItem->stripeProductId() !== null && $line->stripeProductId() !== $initiatingLineItem->stripeProductId()) {
+            if ($initiatingLineItemSnapshot->stripeProductId() !== null && $finalLineItemSnapshot->stripeProductId() !== $initiatingLineItemSnapshot->stripeProductId()) {
                 throw new OrderDataException();
             }
 
-            $ids[$line->stripeLineItemId()] = true;
-            $subtotal = $subtotal->plus($line->subtotal());
-            $total = $total->plus($line->total());
-            $discountTotal = Money::zero($context->currency());
+            $ids[$finalLineItemSnapshot->stripeLineItemId()] = true;
+            $subtotal = $subtotal->plus($finalLineItemSnapshot->subtotal());
+            $total = $total->plus($finalLineItemSnapshot->total());
+            $discountTotal = Money::zero($orderCreationContext->currency());
 
-            foreach ($line->discounts() as $discount) {
+            foreach ($finalLineItemSnapshot->discounts() as $discount) {
                 $snapshot = $discount->toArray();
 
-                if ($snapshot['currency'] !== $context->currency()) {
+                if ($snapshot['currency'] !== $orderCreationContext->currency()) {
                     throw new OrderDataException();
                 }
 
-                $discountTotal = $discountTotal->plus(Money::of(OrderData::string($snapshot['amount']), $context->currency()));
+                $discountTotal = $discountTotal->plus(Money::of(OrderData::string($snapshot['amount']), $orderCreationContext->currency()));
             }
 
-            if ($discountTotal->isEqualTo($line->discount()) === false) {
+            if ($discountTotal->isEqualTo($finalLineItemSnapshot->discount()) === false) {
                 throw new OrderDataException();
             }
 
-            $lines[] = $line->toArray();
+            $finalLineItems[] = $finalLineItemSnapshot->toArray();
         }
 
-        if (count($lines) !== count($initiatingLineItems)) {
+        if (count($finalLineItems) !== count($initiatingLineItems)) {
             throw new OrderDataException();
         }
 
-        if ($subtotal->isEqualTo(Money::of(OrderData::string($data['subtotal']), $context->currency())) === false) {
+        if ($subtotal->isEqualTo(Money::of(OrderData::string($data['subtotal']), $orderCreationContext->currency())) === false) {
             throw new OrderDataException();
         }
 
-        if (isset($data['total']) && $total->plus(OrderData::string($data['shippingTotal']))->isEqualTo(Money::of(OrderData::string($data['total']), $context->currency())) === false) {
+        if (isset($data['total']) && $total->plus(OrderData::string($data['shippingTotal']))->isEqualTo(Money::of(OrderData::string($data['total']), $orderCreationContext->currency())) === false) {
             throw new OrderDataException();
         }
 
-        return $lines;
+        return $finalLineItems;
     }
 
     /** @param array<string, mixed> $data */
@@ -530,18 +536,18 @@ final class OrderSerializer
             }
         }
 
-        $request = new SessionRequest(OrderData::map($checkoutAttempt['sessionRequest']));
-        $requestParameters = $request->parameters();
+        $sessionRequest = new SessionRequest(OrderData::map($checkoutAttempt['sessionRequest']));
+        $sessionRequestParameters = $sessionRequest->parameters();
 
-        if ($request->fingerprint() !== $checkoutAttempt['requestFingerprint']) {
+        if ($sessionRequest->fingerprint() !== $checkoutAttempt['requestFingerprint']) {
             throw new OrderDataException();
         }
 
-        $uuid = OrderData::text($data['uuid']);
+        $orderUuid = OrderData::text($data['uuid']);
 
         $credentialMode = CredentialMode::tryFrom(OrderData::text($checkoutAttempt['credentialMode']));
 
-        if (OrderData::text($checkoutAttempt['idempotencyKey'], 255) !== 'stripe-checkout/session/' . $uuid) {
+        if (OrderData::text($checkoutAttempt['idempotencyKey'], 255) !== 'stripe-checkout/session/' . $orderUuid) {
             throw new OrderDataException();
         }
 
@@ -563,7 +569,7 @@ final class OrderSerializer
         if (
             $retryUntil != $createdAt->add(new DateInterval(CheckoutAttempt::RETRY_WINDOW))
             || $expiresAt != $createdAt->add(new DateInterval(CheckoutAttempt::SESSION_LIFETIME))
-            || ($requestParameters['expires_at'] ?? null) !== $expiresAt->getTimestamp()
+            || ($sessionRequestParameters['expires_at'] ?? null) !== $expiresAt->getTimestamp()
         ) {
             throw new OrderDataException();
         }
@@ -604,13 +610,13 @@ final class OrderSerializer
             OrderData::text($checkoutAttempt['guestReference'], 128);
         }
 
-        return $request;
+        return $sessionRequest;
     }
 
     /** @param array<string, mixed> $data */
     private static function validateCheckoutSessionAssociation(
         array $data,
-        SessionRequest $request,
+        SessionRequest $sessionRequest,
         CheckoutStatus $checkoutStatus,
     ): void {
         $hasSession = in_array($checkoutStatus, [CheckoutStatus::Open, CheckoutStatus::Complete, CheckoutStatus::Expired], true);
@@ -625,7 +631,7 @@ final class OrderSerializer
             return;
         }
 
-        CheckoutSessionAssociation::fromOrderData($data, $request);
+        CheckoutSessionAssociation::fromOrderData($data, $sessionRequest);
     }
 
     private static function validateProviderFailure(

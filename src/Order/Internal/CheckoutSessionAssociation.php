@@ -19,7 +19,7 @@ final readonly class CheckoutSessionAssociation
     public function __construct(
         private string $sessionId,
         array $shippingRateIds,
-        SessionRequest $request,
+        SessionRequest $sessionRequest,
     ) {
         OrderData::nonEmptyString($sessionId);
 
@@ -27,7 +27,7 @@ final readonly class CheckoutSessionAssociation
             throw new OrderDataException();
         }
 
-        $expectedOptions = $request->parameters()['shipping_options'] ?? null;
+        $expectedOptions = $sessionRequest->parameters()['shipping_options'] ?? null;
 
         if ($expectedOptions === null) {
             if ($shippingRateIds !== []) {
@@ -56,14 +56,14 @@ final readonly class CheckoutSessionAssociation
     }
 
     /** @param array<string, mixed> $data */
-    public static function fromOrderData(array $data, SessionRequest $request): self
+    public static function fromOrderData(array $data, SessionRequest $sessionRequest): self
     {
         return new self(
             sessionId: OrderData::string($data['stripeCheckoutSessionId'] ?? null),
             shippingRateIds: is_array($data['stripeShippingRateIds'] ?? null)
                 ? $data['stripeShippingRateIds']
                 : throw new OrderDataException(),
-            request: $request,
+            sessionRequest: $sessionRequest,
         );
     }
 

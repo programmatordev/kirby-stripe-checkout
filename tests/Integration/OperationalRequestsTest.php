@@ -27,8 +27,8 @@ use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPage;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\LifecycleNotification;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleErrorCode;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderNumberFormatter;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Order\OrderErrorCode;
@@ -1325,7 +1325,7 @@ final class OperationalRequestsTest extends KirbyTestCase
 
     private function createOrder(DateTimeImmutable $createdAt, string $orderId = self::ORDER_ID): OrderPage
     {
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: $orderId,
             orderNumber: (new OrderNumberFormatter())->format($orderId),
             lineItems: [OrderFixture::lineItem()],
@@ -1338,9 +1338,9 @@ final class OperationalRequestsTest extends KirbyTestCase
         );
 
         return (new OrderPageStore($this->kirby))->create(
-            context: $context,
+            orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                orderCreationContext: $context,
+                orderCreationContext: $orderCreationContext,
                 createdAt: $createdAt,
             ),
             createdAt: $createdAt,
@@ -1351,10 +1351,10 @@ final class OperationalRequestsTest extends KirbyTestCase
     {
         $lineItem = OrderFixture::lineItemData();
         $lineItem['requiresShipping'] = false;
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: self::ORDER_ID,
             orderNumber: (new OrderNumberFormatter())->format(self::ORDER_ID),
-            lineItems: [OrderLineItemSnapshot::fromArray($lineItem)],
+            lineItems: [InitiatingLineItemSnapshot::fromArray($lineItem)],
             currency: 'EUR',
             checkoutSource: CheckoutSource::Direct,
             cartRevision: null,
@@ -1364,12 +1364,12 @@ final class OperationalRequestsTest extends KirbyTestCase
         );
         $metadata = [
             PluginMetadata::OWNER_KEY => PluginMetadata::NAME,
-            PluginMetadata::ORDER_KEY => $context->pageUuid(),
+            PluginMetadata::ORDER_KEY => $orderCreationContext->pageUuid(),
         ];
         $sessionRequest = new SessionRequest([
             'mode' => 'payment',
             'currency' => 'eur',
-            'client_reference_id' => $context->pageUuid(),
+            'client_reference_id' => $orderCreationContext->pageUuid(),
             'expires_at' => $createdAt->getTimestamp() + 86400,
             'integration_identifier' => 'kirby_stripe_checkout_abcdefgh',
             'metadata' => $metadata,
@@ -1384,8 +1384,8 @@ final class OperationalRequestsTest extends KirbyTestCase
         ]);
         $store = new OrderPageStore($this->kirby);
         $order = $store->create(
-            context: $context,
-            checkoutAttempt: CheckoutAttemptFactory::create($context, $createdAt, sessionRequest: $sessionRequest),
+            orderCreationContext: $orderCreationContext,
+            checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt, sessionRequest: $sessionRequest),
             createdAt: $createdAt,
         );
 
@@ -1402,7 +1402,7 @@ final class OperationalRequestsTest extends KirbyTestCase
     {
         $store = new OrderPageStore($this->kirby);
         $order = $store->update(
-            uuid: $order->uuid()->toString(),
+            orderPageUuid: $order->uuid()->toString(),
             reduce: static fn(array $data): array => [
                 ...$data,
                 'checkoutStatus' => 'open',

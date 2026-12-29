@@ -29,8 +29,8 @@ use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeCollection;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\PaymentSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RefundCollection;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RefundSnapshot;
@@ -403,7 +403,7 @@ final class OrderPanelFixtureSeeder
         return $fixtures;
     }
 
-    /** @param list<OrderLineItemSnapshot>|null $lineItems */
+    /** @param list<InitiatingLineItemSnapshot>|null $lineItems */
     private function fixtureOrder(
         ?OrderPage $page,
         string $uuid,
@@ -421,7 +421,7 @@ final class OrderPanelFixtureSeeder
         );
     }
 
-    /** @param list<OrderLineItemSnapshot>|null $lineItems */
+    /** @param list<InitiatingLineItemSnapshot>|null $lineItems */
     private function createOrder(
         string $uuid,
         DateTimeImmutable $createdAt,
@@ -449,7 +449,7 @@ final class OrderPanelFixtureSeeder
         );
 
         return $this->store->create(
-            context: $orderCreationContext,
+            orderCreationContext: $orderCreationContext,
             checkoutAttempt: $this->checkoutAttempt($orderCreationContext, $createdAt),
             createdAt: $createdAt,
         );
@@ -463,13 +463,13 @@ final class OrderPanelFixtureSeeder
         bool $requiresShipping = false,
         PriceSource $priceSource = PriceSource::Kirby,
         array $options = [],
-    ): OrderLineItemSnapshot {
+    ): InitiatingLineItemSnapshot {
         $slug = strtolower(str_replace(' ', '-', $name));
         $priceMoney = Money::of($price, self::CURRENCY);
         $subtotal = $priceMoney->multipliedBy($quantity);
         $registry = new StripeCurrencyRegistry();
 
-        return OrderLineItemSnapshot::fromArray([
+        return InitiatingLineItemSnapshot::fromArray([
             'reference' => 'page://' . str_replace('-', '', $slug),
             'quantity' => $quantity,
             'variantId' => $options === [] ? null : $slug . '-variant',
@@ -523,7 +523,7 @@ final class OrderPanelFixtureSeeder
             returnDestination: 'https://kirby-stripe-checkout.ddev.site/stripe-checkout/return',
         );
         $productRequests = array_map(
-            static fn(OrderLineItemSnapshot $lineItem): ProductRequest => new ProductRequest(
+            static fn(InitiatingLineItemSnapshot $lineItem): ProductRequest => new ProductRequest(
                 $lineItem->productReference(),
                 $lineItem->quantity(),
             ),

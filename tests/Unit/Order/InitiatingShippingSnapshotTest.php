@@ -13,7 +13,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\Internal\InitiatingShippingSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
@@ -144,7 +144,7 @@ final class InitiatingShippingSnapshotTest extends TestCase
         $data = array_replace($this->orderLine(requiresShipping: true)->toArray(), $changes);
 
         $this->assertFalse($shippingSnapshot->matches($this->order([
-            OrderLineItemSnapshot::fromArray($data),
+            InitiatingLineItemSnapshot::fromArray($data),
         ])));
     }
 
@@ -202,7 +202,7 @@ final class InitiatingShippingSnapshotTest extends TestCase
     private function orderLine(
         bool $requiresShipping,
         int $quantity = 1,
-    ): OrderLineItemSnapshot {
+    ): InitiatingLineItemSnapshot {
         $price = Money::of('16', 'EUR');
         $product = new Product(
             reference: 'product',
@@ -211,11 +211,11 @@ final class InitiatingShippingSnapshotTest extends TestCase
             price: new Price($price),
         );
 
-        return OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: $quantity));
+        return InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: $quantity));
     }
 
     /**
-     * @param list<OrderLineItemSnapshot> $lineItems
+     * @param list<InitiatingLineItemSnapshot> $lineItems
      */
     private function order(
         array $lineItems,

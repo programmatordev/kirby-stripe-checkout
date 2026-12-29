@@ -24,8 +24,8 @@ final class HookDeliveryLedgerTest extends TestCase
         unset($entry['payloadPrunedAt']);
         $normalized = HookDeliveryLedger::normalize([$entry], 'Abc123def456GHI7');
         $this->assertNull($normalized[0]['payloadPrunedAt']);
-        $event = HookDeliveryLedger::restoreEvent(OrderData::map($normalized[0]['event']));
-        $this->assertSame('PRIVATE_CANARY', $event->orderSnapshot()['note']);
+        $lifecycleEvent = HookDeliveryLedger::restoreEvent(OrderData::map($normalized[0]['event']));
+        $this->assertSame('PRIVATE_CANARY', $lifecycleEvent->orderSnapshot()['note']);
     }
 
     #[DataProvider('deliveryStatuses')]
@@ -39,9 +39,9 @@ final class HookDeliveryLedgerTest extends TestCase
 
         $pruned = HookDeliveryLedger::prunePayloads([$entry], $deadline);
         $expected = $entry;
-        $event = OrderData::map($entry['event']);
+        $lifecycleEventData = OrderData::map($entry['event']);
         $expected['event'] = [
-            'deliveryId' => $event['deliveryId'],
+            'deliveryId' => $lifecycleEventData['deliveryId'],
             'type' => 'order.created',
             'pageUuid' => 'page://Abc123def456GHI7',
             'occurredAt' => '2026-09-01T00:00:00Z',
@@ -94,7 +94,7 @@ final class HookDeliveryLedgerTest extends TestCase
     {
         $entry = $this->entry('failed');
         $pruned = HookDeliveryLedger::prunePayloads([$entry], new DateTimeImmutable('2026-10-01T00:00:00Z'));
-        $event = OrderData::map($pruned[0]['event']);
+        $lifecycleEventData = OrderData::map($pruned[0]['event']);
 
         switch ($mutation) {
             case 'too early after delivery':
@@ -109,20 +109,20 @@ final class HookDeliveryLedgerTest extends TestCase
                 unset($pruned[0]['payloadPrunedAt']);
                 break;
             case 'foreign order':
-                $event['pageUuid'] = 'page://other';
+                $lifecycleEventData['pageUuid'] = 'page://other';
                 break;
             case 'private data':
-                $event['nextAction'] = 'PRIVATE_CANARY';
+                $lifecycleEventData['nextAction'] = 'PRIVATE_CANARY';
                 break;
             case 'unrelated fingerprint':
                 $pruned[0]['actionFingerprint'] = str_repeat('a', 64);
                 break;
             case 'invalid trigger':
-                $event['triggerType'] = 'checkout.session.completed';
+                $lifecycleEventData['triggerType'] = 'checkout.session.completed';
                 break;
         }
 
-        $pruned[0]['event'] = $event;
+        $pruned[0]['event'] = $lifecycleEventData;
         $this->expectException(OrderDataException::class);
         HookDeliveryLedger::normalize($pruned, 'Abc123def456GHI7');
     }
@@ -183,10 +183,10 @@ final class HookDeliveryLedgerTest extends TestCase
     private function entry(string $status): array
     {
         $createdAt = new DateTimeImmutable('2026-09-01T00:00:00Z');
-        $context = OrderFixture::context();
-        $data = OrderSerializer::creation($context, CheckoutAttemptFactory::create($context, $createdAt), $createdAt);
-        $event = HookDeliveryLedger::event($data, ['note' => 'PRIVATE_CANARY'], LifecycleEventType::OrderCreated, 1);
-        $entry = HookDeliveryLedger::pending($event, 30, $createdAt);
+        $orderCreationContext = OrderFixture::context();
+        $data = OrderSerializer::creation($orderCreationContext, CheckoutAttemptFactory::create($orderCreationContext, $createdAt), $createdAt);
+        $lifecycleEvent = HookDeliveryLedger::event($data, ['note' => 'PRIVATE_CANARY'], LifecycleEventType::OrderCreated, 1);
+        $entry = HookDeliveryLedger::pending($lifecycleEvent, 30, $createdAt);
         $entry['status'] = $status;
 
         if ($status !== 'pending') {

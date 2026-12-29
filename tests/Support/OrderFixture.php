@@ -6,13 +6,13 @@ namespace ProgrammatorDev\StripeCheckout\Test\Support;
 
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 
 /** Fixed initiating order facts for creation and schema tests; no Kirby app or provider setup. */
 final class OrderFixture
 {
-    /** @param array<array-key, OrderLineItemSnapshot>|null $lineItems */
+    /** @param array<array-key, InitiatingLineItemSnapshot>|null $lineItems */
     public static function context(
         ?array $lineItems = null,
         CheckoutSource $checkoutSource = CheckoutSource::Cart,
@@ -35,9 +35,9 @@ final class OrderFixture
         );
     }
 
-    public static function lineItem(): OrderLineItemSnapshot
+    public static function lineItem(): InitiatingLineItemSnapshot
     {
-        return OrderLineItemSnapshot::fromArray(self::lineItemData());
+        return InitiatingLineItemSnapshot::fromArray(self::lineItemData());
     }
 
     /** @return array<string, mixed> */

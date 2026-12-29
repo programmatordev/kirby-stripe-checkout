@@ -64,11 +64,11 @@ final class StripeEventLedger
     }
 
     /** @param list<array<string, mixed>> $entries */
-    public static function isComplete(array $entries, ReconciliationEvent $event): bool
+    public static function isComplete(array $entries, ReconciliationEvent $reconciliationEvent): bool
     {
         foreach ($entries as $entry) {
-            if ($entry['id'] === $event->id) {
-                self::assertSameEvent($entry, $event);
+            if ($entry['id'] === $reconciliationEvent->id) {
+                self::assertSameEvent($entry, $reconciliationEvent);
 
                 return $entry['status'] === 'processed';
             }
@@ -81,11 +81,11 @@ final class StripeEventLedger
      * @param list<array<string, mixed>> $entries
      * @return list<array<string, mixed>>
      */
-    public static function attempted(array $entries, ReconciliationEvent $event, DateTimeImmutable $now): array
+    public static function attempted(array $entries, ReconciliationEvent $reconciliationEvent, DateTimeImmutable $now): array
     {
         foreach ($entries as $index => $entry) {
-            if ($entry['id'] === $event->id) {
-                self::assertSameEvent($entry, $event);
+            if ($entry['id'] === $reconciliationEvent->id) {
+                self::assertSameEvent($entry, $reconciliationEvent);
 
                 if ($entry['status'] !== 'processed') {
                     $entries[$index]['attempts'] = OrderData::integer($entry['attempts']) + 1;
@@ -98,19 +98,19 @@ final class StripeEventLedger
         }
 
         $entry = [
-            'id' => $event->id,
-            'type' => $event->type,
-            'createdAt' => $event->createdAt,
-            'resourceId' => $event->resourceId,
+            'id' => $reconciliationEvent->id,
+            'type' => $reconciliationEvent->type,
+            'createdAt' => $reconciliationEvent->createdAt,
+            'resourceId' => $reconciliationEvent->resourceId,
             'status' => 'pending',
             'attempts' => 1,
             'lastAttemptAt' => OrderData::timestamp($now),
             'errorCode' => null,
         ];
 
-        if ($event->stripePaymentIntentId !== null) {
-            $entry['stripePaymentIntentId'] = $event->stripePaymentIntentId;
-            $entry['stripeChargeId'] = $event->stripeChargeId;
+        if ($reconciliationEvent->stripePaymentIntentId !== null) {
+            $entry['stripePaymentIntentId'] = $reconciliationEvent->stripePaymentIntentId;
+            $entry['stripeChargeId'] = $reconciliationEvent->stripeChargeId;
         }
 
         $entries[] = $entry;
@@ -122,11 +122,11 @@ final class StripeEventLedger
      * @param list<array<string, mixed>> $entries
      * @return list<array<string, mixed>>
      */
-    public static function outcome(array $entries, ReconciliationEvent $event, ?string $errorCode = null): array
+    public static function outcome(array $entries, ReconciliationEvent $reconciliationEvent, ?string $errorCode = null): array
     {
         foreach ($entries as $index => $entry) {
-            if ($entry['id'] === $event->id) {
-                self::assertSameEvent($entry, $event);
+            if ($entry['id'] === $reconciliationEvent->id) {
+                self::assertSameEvent($entry, $reconciliationEvent);
 
                 // A concurrent successful processor wins over a late failure from another attempt.
                 if ($entry['status'] !== 'processed') {
@@ -254,14 +254,14 @@ final class StripeEventLedger
     }
 
     /** @param array<string, mixed> $entry */
-    private static function assertSameEvent(array $entry, ReconciliationEvent $event): void
+    private static function assertSameEvent(array $entry, ReconciliationEvent $reconciliationEvent): void
     {
         // A reused Event ID must not hide a different resource or financial parent behind duplicate suppression.
-        if (($entry['stripePaymentIntentId'] ?? null) !== $event->stripePaymentIntentId || ($entry['stripeChargeId'] ?? null) !== $event->stripeChargeId) {
+        if (($entry['stripePaymentIntentId'] ?? null) !== $reconciliationEvent->stripePaymentIntentId || ($entry['stripeChargeId'] ?? null) !== $reconciliationEvent->stripeChargeId) {
             throw new OrderDataException();
         }
 
-        if ($entry['type'] !== $event->type || $entry['createdAt'] !== $event->createdAt || $entry['resourceId'] !== $event->resourceId) {
+        if ($entry['type'] !== $reconciliationEvent->type || $entry['createdAt'] !== $reconciliationEvent->createdAt || $entry['resourceId'] !== $reconciliationEvent->resourceId) {
             throw new OrderDataException();
         }
     }

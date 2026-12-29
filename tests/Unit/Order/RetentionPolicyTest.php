@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSerializer;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
@@ -181,7 +181,7 @@ final class RetentionPolicyTest extends TestCase
     {
         $price = Money::of('16', 'EUR');
         $product = new Product('product', 'Product', false, new Price($price));
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: 'example',
             orderNumber: 'ORD-EXAMPLE',
             checkoutSource: CheckoutSource::Direct,
@@ -190,13 +190,13 @@ final class RetentionPolicyTest extends TestCase
             languageCode: null,
             uiMode: UiMode::Hosted,
             currency: 'EUR',
-            lineItems: [OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product))],
+            lineItems: [InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product))],
         );
         $createdAt = new DateTimeImmutable('2026-09-01T00:00:00Z');
         $data = OrderSerializer::creation(
-            context: $context,
+            orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                orderCreationContext: $context,
+                orderCreationContext: $orderCreationContext,
                 createdAt: $createdAt,
                 guestReference: 'guest',
             ),

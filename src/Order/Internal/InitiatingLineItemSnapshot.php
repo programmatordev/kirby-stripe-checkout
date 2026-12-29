@@ -14,8 +14,8 @@ use ProgrammatorDev\StripeCheckout\Product\Support\ProductData;
 use ProgrammatorDev\StripeCheckout\Tax\TaxCode;
 use Throwable;
 
-/** @internal Frozen initiating order line item; never re-resolves a product or retains Kirby Files. */
-final readonly class OrderLineItemSnapshot
+/** @internal Purchase details frozen before Session creation. Images are stored as URLs. */
+final readonly class InitiatingLineItemSnapshot
 {
     private const MAX_OPTIONS = 32;
 
@@ -45,28 +45,28 @@ final readonly class OrderLineItemSnapshot
     ) {}
 
     /** Snapshotting consumes the same completed resolution as shipping; no provider lookup. */
-    public static function fromCheckoutLineItem(CheckoutLineItem $lineItem): self
+    public static function fromCheckoutLineItem(CheckoutLineItem $checkoutLineItem): self
     {
         $registry = new StripeCurrencyRegistry();
-        $price = $lineItem->price();
-        $subtotal = $lineItem->subtotal();
+        $price = $checkoutLineItem->price();
+        $subtotal = $checkoutLineItem->subtotal();
 
         return new self(
-            productReference: $lineItem->productReference(),
-            quantity: $lineItem->quantity(),
-            variantId: $lineItem->variantId(),
-            name: $lineItem->name(),
-            description: $lineItem->description(),
-            imageUrls: $lineItem->imageUrls(),
-            sku: $lineItem->sku(),
-            requiresShipping: $lineItem->requiresShipping(),
-            options: $lineItem->options(),
-            metadata: $lineItem->metadata(),
-            taxCode: $lineItem->taxCode(),
-            stripePriceId: $lineItem->stripePriceId(),
+            productReference: $checkoutLineItem->productReference(),
+            quantity: $checkoutLineItem->quantity(),
+            variantId: $checkoutLineItem->variantId(),
+            name: $checkoutLineItem->name(),
+            description: $checkoutLineItem->description(),
+            imageUrls: $checkoutLineItem->imageUrls(),
+            sku: $checkoutLineItem->sku(),
+            requiresShipping: $checkoutLineItem->requiresShipping(),
+            options: $checkoutLineItem->options(),
+            metadata: $checkoutLineItem->metadata(),
+            taxCode: $checkoutLineItem->taxCode(),
+            stripePriceId: $checkoutLineItem->stripePriceId(),
             price: $price,
             subtotal: $subtotal,
-            stripeProductId: $lineItem->stripeProductId(),
+            stripeProductId: $checkoutLineItem->stripeProductId(),
             providerPriceAmount: $registry->fromMoney($price)->minorAmount(),
             providerSubtotalAmount: $registry->fromMoney($subtotal)->minorAmount(),
         );

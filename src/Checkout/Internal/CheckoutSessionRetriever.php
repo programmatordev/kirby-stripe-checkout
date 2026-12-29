@@ -11,9 +11,9 @@ use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
-use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutSessionAssociation;
 use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutSessionSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\FinalLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\PaymentSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
@@ -39,15 +39,15 @@ use Throwable;
 final class CheckoutSessionRetriever
 {
     public function __construct(
-        private readonly CheckoutSessionGatewayInterface $gateway,
-        private readonly CheckoutSessionSnapshotNormalizer $snapshots = new CheckoutSessionSnapshotNormalizer(),
+        private readonly CheckoutSessionGatewayInterface $checkoutSessionGateway,
+        private readonly CheckoutSessionSnapshotNormalizer $checkoutSessionSnapshotNormalizer = new CheckoutSessionSnapshotNormalizer(),
         private readonly CheckoutSessionFactory $checkoutSessionFactory = new CheckoutSessionFactory(),
     ) {}
 
     public function sessionForPaymentIntent(string $paymentIntentId): ?string
     {
         try {
-            return $this->gateway->sessionForPaymentIntent($paymentIntentId);
+            return $this->checkoutSessionGateway->sessionForPaymentIntent($paymentIntentId);
         } catch (CheckoutSessionGatewayException $error) {
             throw new CheckoutSessionException(
                 errorCode: CheckoutErrorCode::forSessionFailure($error->failure()->type()),
@@ -58,18 +58,18 @@ final class CheckoutSessionRetriever
     }
 
     /**
-     * $order and $sessionRequest are the saved attempt's frozen purchase evidence,
+     * $orderCreationContext and $sessionRequest are the saved attempt's frozen purchase evidence,
      * not a fresh projection of the current storefront.
      */
     public function retrieve(
         string $sessionId,
-        OrderCreationContext $order,
+        OrderCreationContext $orderCreationContext,
         SessionRequest $sessionRequest,
         CredentialMode $credentialMode,
-        ?CheckoutSessionAssociation $association = null,
+        ?CheckoutSessionAssociation $savedAssociation = null,
     ): CheckoutSessionObservation {
         try {
-            $reconciliationRecord = $this->gateway->retrieveForReconciliation($sessionId);
+            $checkoutSessionReconciliationRecord = $this->checkoutSessionGateway->retrieveForReconciliation($sessionId);
         } catch (CheckoutSessionGatewayException $error) {
             throw new CheckoutSessionException(
                 errorCode: CheckoutErrorCode::forSessionFailure($error->failure()->type()),
@@ -80,7 +80,7 @@ final class CheckoutSessionRetriever
 
         try {
             $parameters = $sessionRequest->parameters();
-            $checkoutSessionRecord = $reconciliationRecord->session;
+            $checkoutSessionRecord = $checkoutSessionReconciliationRecord->session;
 
             if ($checkoutSessionRecord->id !== $sessionId) {
                 throw new OrderDataException();
@@ -88,7 +88,7 @@ final class CheckoutSessionRetriever
 
             $currentAssociation = $this->checkoutSessionFactory->association(
                 checkoutSessionRecord: $checkoutSessionRecord,
-                orderCreationContext: $order,
+                orderCreationContext: $orderCreationContext,
                 sessionRequest: $sessionRequest,
                 liveMode: match ($credentialMode) {
                     CredentialMode::Test => false,
@@ -98,27 +98,27 @@ final class CheckoutSessionRetriever
             );
 
             // A read can precede local association, but an existing association's Session and generated Rate references must never be replaced.
-            if ($association !== null && $association->equals($currentAssociation) === false) {
+            if ($savedAssociation !== null && $savedAssociation->equals($currentAssociation) === false) {
                 throw new OrderDataException();
             }
 
-            $lineItems = $this->lineItems($reconciliationRecord, $order, $parameters);
-            $snapshot = $this->snapshots->normalizeForReconciliation($reconciliationRecord);
-            $this->validateShipping($checkoutSessionRecord, $snapshot, $currentAssociation, $parameters);
-            $subtotal = $this->amount($checkoutSessionRecord->amountSubtotal, $order->currency());
-            $total = $this->amount($checkoutSessionRecord->amountTotal, $order->currency());
-            $lineSubtotal = Money::zero($order->currency());
-            $lineTotal = Money::zero($order->currency());
+            $finalLineItems = $this->finalLineItems($checkoutSessionReconciliationRecord, $orderCreationContext, $parameters);
+            $checkoutSessionSnapshot = $this->checkoutSessionSnapshotNormalizer->normalizeForReconciliation($checkoutSessionReconciliationRecord);
+            $this->validateShipping($checkoutSessionRecord, $checkoutSessionSnapshot, $currentAssociation, $parameters);
+            $subtotal = $this->amount($checkoutSessionRecord->amountSubtotal, $orderCreationContext->currency());
+            $total = $this->amount($checkoutSessionRecord->amountTotal, $orderCreationContext->currency());
+            $lineSubtotal = Money::zero($orderCreationContext->currency());
+            $lineTotal = Money::zero($orderCreationContext->currency());
 
-            foreach ($lineItems as $lineItem) {
-                $lineSubtotal = $lineSubtotal->plus($lineItem->subtotal());
-                $lineTotal = $lineTotal->plus($lineItem->total());
+            foreach ($finalLineItems as $finalLineItemSnapshot) {
+                $lineSubtotal = $lineSubtotal->plus($finalLineItemSnapshot->subtotal());
+                $lineTotal = $lineTotal->plus($finalLineItemSnapshot->total());
             }
 
-            $shippingTotal = $snapshot->shippingTotal();
+            $shippingTotal = $checkoutSessionSnapshot->shippingTotal();
 
             if ($shippingTotal !== null) {
-                $lineTotal = $lineTotal->plus(Money::of($shippingTotal, $order->currency()));
+                $lineTotal = $lineTotal->plus(Money::of($shippingTotal, $orderCreationContext->currency()));
             }
 
             // Compare returned allocations, not a locally reconstructed VAT equation.
@@ -137,9 +137,9 @@ final class CheckoutSessionRetriever
                 stripeInvoiceId: $checkoutSessionRecord->invoiceId === null ? null : OrderData::nonEmptyString($checkoutSessionRecord->invoiceId),
                 subtotal: $subtotal,
                 total: $total,
-                lineItems: $lineItems,
-                payment: $this->payment($reconciliationRecord, $order, $parameters, $total),
-                snapshot: $snapshot,
+                lineItems: $finalLineItems,
+                payment: $this->payment($checkoutSessionReconciliationRecord, $orderCreationContext, $parameters, $total),
+                snapshot: $checkoutSessionSnapshot,
             );
         } catch (Throwable $error) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE, previous: $error);
@@ -147,15 +147,18 @@ final class CheckoutSessionRetriever
     }
 
     /** @param array<string, mixed> $parameters
-     * @return list<CheckoutLineItemSnapshot>
+     * @return list<FinalLineItemSnapshot>
      */
-    private function lineItems(CheckoutSessionReconciliationRecord $record, OrderCreationContext $order, array $parameters): array
-    {
-        $lines = $record->lineItems;
+    private function finalLineItems(
+        CheckoutSessionReconciliationRecord $checkoutSessionReconciliationRecord,
+        OrderCreationContext $orderCreationContext,
+        array $parameters,
+    ): array {
+        $stripeLineItems = $checkoutSessionReconciliationRecord->lineItems;
         $expectedLines = OrderData::list($parameters['line_items'] ?? null);
-        $initiatingLines = $order->lineItems();
+        $initiatingLineItems = $orderCreationContext->lineItems();
 
-        if (count($lines) !== count($expectedLines) || count($lines) !== count($initiatingLines)) {
+        if (count($stripeLineItems) !== count($expectedLines) || count($stripeLineItems) !== count($initiatingLineItems)) {
             throw new OrderDataException();
         }
 
@@ -174,45 +177,45 @@ final class CheckoutSessionRetriever
             $expectedByIdentity[$identity] = $index;
         }
 
-        $result = [];
+        $finalLineItems = [];
         $ids = [];
 
-        foreach ($lines as $line) {
-            $line = $this->map($line);
-            $lineId = OrderData::nonEmptyString($line['id'] ?? null);
-            $metadata = $this->map($line['metadata'] ?? null);
+        foreach ($stripeLineItems as $stripeLineItem) {
+            $stripeLineItem = $this->map($stripeLineItem);
+            $lineId = OrderData::nonEmptyString($stripeLineItem['id'] ?? null);
+            $metadata = $this->map($stripeLineItem['metadata'] ?? null);
             $identity = OrderData::text($metadata[PluginMetadata::LINE_KEY] ?? null);
             $index = $expectedByIdentity[$identity] ?? null;
 
-            if ($index === null || isset($result[$index]) || isset($ids[$lineId]) || ($line['object'] ?? null) !== LineItem::OBJECT_NAME) {
+            if ($index === null || isset($finalLineItems[$index]) || isset($ids[$lineId]) || ($stripeLineItem['object'] ?? null) !== LineItem::OBJECT_NAME) {
                 throw new OrderDataException();
             }
 
             $ids[$lineId] = true;
             $expected = $this->map($expectedLines[$index]);
-            $this->metadata($metadata, $expected['metadata'] ?? null, $order->pageUuid());
-            $price = $this->map($line['price'] ?? null);
+            $this->metadata($metadata, $expected['metadata'] ?? null, $orderCreationContext->pageUuid());
+            $price = $this->map($stripeLineItem['price'] ?? null);
             $priceId = OrderData::nonEmptyString($price['id'] ?? null);
             $productId = OrderData::nonEmptyString($price['product'] ?? null);
-            $initiatingLine = $initiatingLines[$index];
+            $initiatingLineItemSnapshot = $initiatingLineItems[$index];
 
             $this->validateLinePrice($price);
 
             if (
-                strtoupper(OrderData::text($line['currency'] ?? null)) !== $order->currency()
-                || strtoupper(OrderData::text($price['currency'] ?? null)) !== $order->currency()
+                strtoupper(OrderData::text($stripeLineItem['currency'] ?? null)) !== $orderCreationContext->currency()
+                || strtoupper(OrderData::text($price['currency'] ?? null)) !== $orderCreationContext->currency()
             ) {
                 throw new OrderDataException();
             }
 
-            if (($line['quantity'] ?? null) !== $expected['quantity']) {
+            if (($stripeLineItem['quantity'] ?? null) !== $expected['quantity']) {
                 throw new OrderDataException();
             }
 
             // The initiating price and subtotal are fixed; discounts and taxes are retained from the returned allocations below.
             if (
-                ($price['unit_amount'] ?? null) !== $initiatingLine->providerPriceAmount()
-                || ($line['amount_subtotal'] ?? null) !== $initiatingLine->providerSubtotalAmount()
+                ($price['unit_amount'] ?? null) !== $initiatingLineItemSnapshot->providerPriceAmount()
+                || ($stripeLineItem['amount_subtotal'] ?? null) !== $initiatingLineItemSnapshot->providerSubtotalAmount()
             ) {
                 throw new OrderDataException();
             }
@@ -222,39 +225,39 @@ final class CheckoutSessionRetriever
                 throw new OrderDataException();
             }
 
-            if ($initiatingLine->stripeProductId() !== null && $productId !== $initiatingLine->stripeProductId()) {
+            if ($initiatingLineItemSnapshot->stripeProductId() !== null && $productId !== $initiatingLineItemSnapshot->stripeProductId()) {
                 throw new OrderDataException();
             }
 
-            $currency = $order->currency();
-            $discount = $this->amount($line['amount_discount'] ?? null, $currency);
-            $discounts = $this->snapshots->normalizeDiscounts(
-                OrderData::list($line['discounts'] ?? []),
-                OrderData::integer($line['amount_discount'] ?? null),
+            $currency = $orderCreationContext->currency();
+            $discount = $this->amount($stripeLineItem['amount_discount'] ?? null, $currency);
+            $discounts = $this->checkoutSessionSnapshotNormalizer->normalizeDiscounts(
+                OrderData::list($stripeLineItem['discounts'] ?? []),
+                OrderData::integer($stripeLineItem['amount_discount'] ?? null),
                 $currency,
             );
-            $result[$index] = new CheckoutLineItemSnapshot(
+            $finalLineItems[$index] = new FinalLineItemSnapshot(
                 stripeLineItemId: $lineId,
                 initiatingIndex: $index,
                 stripePriceId: $priceId,
                 stripeProductId: $productId,
-                quantity: OrderData::integer($line['quantity']),
+                quantity: OrderData::integer($stripeLineItem['quantity']),
                 // Stripe descriptions are arbitrary display text, not identifiers;
                 // preserve line breaks and whitespace while checking type/UTF-8.
                 // https://docs.stripe.com/api/checkout/sessions/object#checkout_session_object-line_items-data-description
-                description: OrderData::nullableString($line['description'] ?? null),
+                description: OrderData::nullableString($stripeLineItem['description'] ?? null),
                 price: $this->amount($price['unit_amount'], $currency),
-                subtotal: $this->amount($line['amount_subtotal'], $currency),
+                subtotal: $this->amount($stripeLineItem['amount_subtotal'], $currency),
                 discount: $discount,
-                tax: $this->amount($line['amount_tax'] ?? null, $currency),
-                total: $this->amount($line['amount_total'] ?? null, $currency),
+                tax: $this->amount($stripeLineItem['amount_tax'] ?? null, $currency),
+                total: $this->amount($stripeLineItem['amount_total'] ?? null, $currency),
                 checkoutDiscounts: $discounts,
             );
         }
 
-        ksort($result);
+        ksort($finalLineItems);
 
-        return array_values($result);
+        return array_values($finalLineItems);
     }
 
     /** @param array<string, mixed> $price */
@@ -278,24 +281,24 @@ final class CheckoutSessionRetriever
 
     /** @param array<string, mixed> $parameters */
     private function validateShipping(
-        CheckoutSessionRecord $record,
-        CheckoutSessionSnapshot $snapshot,
-        CheckoutSessionAssociation $association,
+        CheckoutSessionRecord $checkoutSessionRecord,
+        CheckoutSessionSnapshot $checkoutSessionSnapshot,
+        CheckoutSessionAssociation $checkoutSessionAssociation,
         array $parameters,
     ): void {
-        $selectedId = $snapshot->stripeShippingRateId();
+        $selectedId = $checkoutSessionSnapshot->stripeShippingRateId();
 
         if ($selectedId === null) {
             // Open/expired Sessions need not have a selected rate.
             // A completed shipping checkout must have its authoritative selection available.
-            if ($record->status === Session::STATUS_COMPLETE && $association->shippingRateIds() !== []) {
+            if ($checkoutSessionRecord->status === Session::STATUS_COMPLETE && $checkoutSessionAssociation->shippingRateIds() !== []) {
                 throw new OrderDataException();
             }
 
             return;
         }
 
-        $index = array_search($selectedId, $association->shippingRateIds(), true);
+        $index = array_search($selectedId, $checkoutSessionAssociation->shippingRateIds(), true);
 
         if ($index === false) {
             throw new OrderDataException();
@@ -304,8 +307,8 @@ final class CheckoutSessionRetriever
         // Association preserves request option order, linking a generated Rate to the exact saved quote without consulting current shipping settings.
         $options = OrderData::list($parameters['shipping_options'] ?? null);
         $expectedRate = $this->map($this->map($options[$index])['shipping_rate_data'] ?? null);
-        $returnedRate = $this->map($this->map($record->orderSnapshotSource['shipping_cost'] ?? null)['shipping_rate'] ?? null);
-        $this->metadata($returnedRate['metadata'] ?? null, $expectedRate['metadata'] ?? null, $record->clientReferenceId ?? '');
+        $returnedRate = $this->map($this->map($checkoutSessionRecord->orderSnapshotSource['shipping_cost'] ?? null)['shipping_rate'] ?? null);
+        $this->metadata($returnedRate['metadata'] ?? null, $expectedRate['metadata'] ?? null, $checkoutSessionRecord->clientReferenceId ?? '');
 
         $returnedAmount = $this->map($returnedRate['fixed_amount'] ?? null);
         $expectedAmount = $this->map($expectedRate['fixed_amount'] ?? null);
@@ -319,7 +322,7 @@ final class CheckoutSessionRetriever
             throw new OrderDataException();
         }
 
-        $address = $snapshot->shippingAddress()?->toArray();
+        $address = $checkoutSessionSnapshot->shippingAddress()?->toArray();
         $collection = $this->map($parameters['shipping_address_collection'] ?? null);
 
         if ($address !== null && in_array($address['country'], OrderData::list($collection['allowed_countries'] ?? null), true) === false) {
@@ -328,14 +331,18 @@ final class CheckoutSessionRetriever
     }
 
     /** @param array<string, mixed> $parameters */
-    private function payment(CheckoutSessionReconciliationRecord $record, OrderCreationContext $order, array $parameters, Money $total): PaymentSnapshot
-    {
-        $source = $record->paymentSource;
+    private function payment(
+        CheckoutSessionReconciliationRecord $checkoutSessionReconciliationRecord,
+        OrderCreationContext $orderCreationContext,
+        array $parameters,
+        Money $total,
+    ): PaymentSnapshot {
+        $source = $checkoutSessionReconciliationRecord->paymentSource;
 
         if ($source === null) {
             // A completed, non-zero payment-mode Session must have a payment observation even while an asynchronous payment remains unpaid.
             // https://docs.stripe.com/api/checkout/sessions/object#checkout_session_object-payment_intent
-            if ($record->session->status === Session::STATUS_COMPLETE && $total->isZero() === false) {
+            if ($checkoutSessionReconciliationRecord->session->status === Session::STATUS_COMPLETE && $total->isZero() === false) {
                 throw new OrderDataException();
             }
 
@@ -345,8 +352,8 @@ final class CheckoutSessionRetriever
 
         $payment = $this->map($source);
         $paymentIntentId = OrderData::nonEmptyString($payment['id'] ?? null);
-        $this->metadata($payment['metadata'] ?? null, $this->map($parameters['payment_intent_data'] ?? null)['metadata'] ?? null, $order->pageUuid());
-        $currency = $order->currency();
+        $this->metadata($payment['metadata'] ?? null, $this->map($parameters['payment_intent_data'] ?? null)['metadata'] ?? null, $orderCreationContext->pageUuid());
+        $currency = $orderCreationContext->currency();
         $amount = $this->amount($payment['amount'] ?? null, $currency);
         $received = $this->amount($payment['amount_received'] ?? null, $currency);
         $status = OrderData::string($payment['status'] ?? null);
@@ -356,7 +363,7 @@ final class CheckoutSessionRetriever
             throw new OrderDataException();
         }
 
-        if (($payment['livemode'] ?? null) !== $record->session->liveMode) {
+        if (($payment['livemode'] ?? null) !== $checkoutSessionReconciliationRecord->session->liveMode) {
             throw new OrderDataException();
         }
 
@@ -411,7 +418,7 @@ final class CheckoutSessionRetriever
                 throw new OrderDataException();
             }
 
-            if (($charge['livemode'] ?? null) !== $record->session->liveMode) {
+            if (($charge['livemode'] ?? null) !== $checkoutSessionReconciliationRecord->session->liveMode) {
                 throw new OrderDataException();
             }
 
@@ -460,7 +467,7 @@ final class CheckoutSessionRetriever
             amountCaptured: $amountCaptured,
             failureCode: $failureCode,
             failureMessage: $failureMessage,
-            nextAction: $record->nextAction,
+            nextAction: $checkoutSessionReconciliationRecord->nextAction,
         );
     }
 
@@ -484,12 +491,12 @@ final class CheckoutSessionRetriever
         return $registry->toMoney($registry->fromProviderAmount($amount, $currency));
     }
 
-    private function metadata(mixed $actual, mixed $expected, string $orderUuid): void
+    private function metadata(mixed $actual, mixed $expected, string $orderPageUuid): void
     {
         $actual = $this->map($actual);
         $expected = $this->map($expected);
 
-        if (($actual[PluginMetadata::OWNER_KEY] ?? null) !== PluginMetadata::NAME || ($actual[PluginMetadata::ORDER_KEY] ?? null) !== $orderUuid) {
+        if (($actual[PluginMetadata::OWNER_KEY] ?? null) !== PluginMetadata::NAME || ($actual[PluginMetadata::ORDER_KEY] ?? null) !== $orderPageUuid) {
             throw new OrderDataException();
         }
 

@@ -31,17 +31,17 @@ final class RefundRetrieverTest extends TestCase
     public function testCorrelatesSupportedEventsThroughAuthoritativePaymentIntentOwnership(string $eventType): void
     {
         $refund = $this->refund();
-        $correlation = (new RefundRetriever($this->gateway($refund)))->correlate(
+        $refundCorrelation = (new RefundRetriever($this->gateway($refund)))->correlate(
             $this->event($refund, $eventType),
             CredentialMode::Test,
         );
 
-        $this->assertNotNull($correlation);
-        $this->assertSame('page://Abc123def456GHI7', $correlation->pageUuid);
-        $this->assertSame('re_test', $correlation->refund->stripeRefundId());
-        $this->assertSame('pi_test', $correlation->refund->stripePaymentIntentId());
-        $this->assertSame($eventType, $correlation->trigger->type);
-        $this->assertSame('evt_refund', $correlation->trigger->id);
+        $this->assertNotNull($refundCorrelation);
+        $this->assertSame('page://Abc123def456GHI7', $refundCorrelation->orderPageUuid);
+        $this->assertSame('re_test', $refundCorrelation->refundSnapshot->stripeRefundId());
+        $this->assertSame('pi_test', $refundCorrelation->refundSnapshot->stripePaymentIntentId());
+        $this->assertSame($eventType, $refundCorrelation->reconciliationEvent->type);
+        $this->assertSame('evt_refund', $refundCorrelation->reconciliationEvent->id);
     }
 
     /** @return iterable<string, array{string}> */
@@ -56,15 +56,15 @@ final class RefundRetrieverTest extends TestCase
     {
         $refund = $this->refund(paymentIntentId: null, chargeId: 'ch_older');
         $charge = $this->charge(id: 'ch_older');
-        $correlation = (new RefundRetriever($this->gateway($refund, charge: $charge)))->correlate(
+        $refundCorrelation = (new RefundRetriever($this->gateway($refund, charge: $charge)))->correlate(
             $this->event($refund),
             CredentialMode::Test,
         );
 
-        $this->assertNotNull($correlation);
-        $this->assertSame('pi_test', $correlation->refund->stripePaymentIntentId());
-        $this->assertSame('ch_older', $correlation->refund->stripeChargeId());
-        $this->assertSame('ch_older', $correlation->trigger->stripeChargeId);
+        $this->assertNotNull($refundCorrelation);
+        $this->assertSame('pi_test', $refundCorrelation->refundSnapshot->stripePaymentIntentId());
+        $this->assertSame('ch_older', $refundCorrelation->refundSnapshot->stripeChargeId());
+        $this->assertSame('ch_older', $refundCorrelation->reconciliationEvent->stripeChargeId);
     }
 
     public function testIgnoresRefundMetadataWhenTheCurrentPaymentIntentIsNotOwned(): void
@@ -119,11 +119,11 @@ final class RefundRetrieverTest extends TestCase
     {
         $historical = $this->refund(status: Refund::STATUS_PENDING, amount: 3200);
         $current = $this->refund(status: Refund::STATUS_SUCCEEDED, amount: 3200);
-        $retriever = new RefundRetriever($this->gateway($historical, refunds: [$current]));
-        $correlation = $retriever->correlate($this->event($historical), CredentialMode::Test);
-        $this->assertNotNull($correlation);
+        $refundRetriever = new RefundRetriever($this->gateway($historical, refunds: [$current]));
+        $refundCorrelation = $refundRetriever->correlate($this->event($historical), CredentialMode::Test);
+        $this->assertNotNull($refundCorrelation);
 
-        $collection = $retriever->retrieve($correlation, $this->observation());
+        $collection = $refundRetriever->retrieve($refundCorrelation, $this->observation());
         $this->assertSame('full', $collection->refundStatus()->value);
         $this->assertSame('32.00', (string) $collection->refundedTotal()->getAmount());
         $this->assertSame(Refund::STATUS_SUCCEEDED, $collection->toArray()[0]['status']);
@@ -137,12 +137,12 @@ final class RefundRetrieverTest extends TestCase
     ): void {
         $historical = $this->refund(amount: 3200);
         $current = $containsTrigger ? [$this->refund(amount: $amount, paymentIntentId: $paymentIntentId)] : [];
-        $retriever = new RefundRetriever($this->gateway($historical, refunds: $current));
-        $correlation = $retriever->correlate($this->event($historical), CredentialMode::Test);
-        $this->assertNotNull($correlation);
+        $refundRetriever = new RefundRetriever($this->gateway($historical, refunds: $current));
+        $refundCorrelation = $refundRetriever->correlate($this->event($historical), CredentialMode::Test);
+        $this->assertNotNull($refundCorrelation);
 
         $this->expectException(OrderDataException::class);
-        $retriever->retrieve($correlation, $this->observation());
+        $refundRetriever->retrieve($refundCorrelation, $this->observation());
     }
 
     /** @return iterable<string, array{bool, int, string}> */
@@ -252,7 +252,7 @@ final class RefundRetrieverTest extends TestCase
             association: new CheckoutSessionAssociation(
                 sessionId: 'cs_test',
                 shippingRateIds: [],
-                request: new SessionRequest(['mode' => 'payment']),
+                sessionRequest: new SessionRequest(['mode' => 'payment']),
             ),
             status: 'complete',
             paymentStatus: 'paid',

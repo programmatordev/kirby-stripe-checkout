@@ -5,15 +5,15 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Stripe\Checkout;
 
 use Brick\Money\Money;
-use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutSessionAssociation;
 use ProgrammatorDev\StripeCheckout\Order\Internal\CheckoutSessionSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\FinalLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\PaymentSnapshot;
 
 /** @internal Complete correlated provider read; not a persisted or reconciled Order. */
 final readonly class CheckoutSessionObservation
 {
-    /** @param list<CheckoutLineItemSnapshot> $lineItems */
+    /** @param list<FinalLineItemSnapshot> $lineItems */
     public function __construct(
         private CheckoutSessionAssociation $association,
         private string $status,
@@ -80,7 +80,7 @@ final readonly class CheckoutSessionObservation
         return $this->total;
     }
 
-    /** @return list<CheckoutLineItemSnapshot> */
+    /** @return list<FinalLineItemSnapshot> */
     public function lineItems(): array
     {
         return $this->lineItems;

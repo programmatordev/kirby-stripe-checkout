@@ -2037,15 +2037,15 @@ final class OrderPageStoreTest extends KirbyTestCase
             checkoutSource: CheckoutSource::Direct,
             uiMode: UiMode::Hosted,
         );
-        $context = (new RuntimeFactory($this->kirby))->checkoutPreparationFactory()->orderCreationContext(
-            uuid: Uuid::generate(),
+        $orderCreationContext = (new RuntimeFactory($this->kirby))->checkoutPreparationFactory()->orderCreationContext(
+            orderUuid: Uuid::generate(),
             checkoutContext: $checkoutContext,
         );
         $createdAt ??= new DateTimeImmutable();
         $sessionRequest = $requiresShipping
             ? new SessionRequest([
-                'client_reference_id' => $context->pageUuid(),
-                'currency' => strtolower($context->currency()),
+                'client_reference_id' => $orderCreationContext->pageUuid(),
+                'currency' => strtolower($orderCreationContext->currency()),
                 'expires_at' => $createdAt->add(new DateInterval(CheckoutAttempt::SESSION_LIFETIME))->getTimestamp(),
                 'mode' => 'payment',
                 'shipping_options' => [[
@@ -2055,9 +2055,9 @@ final class OrderPageStoreTest extends KirbyTestCase
             : null;
 
         return (new OrderPageStore($this->kirby))->create(
-            context: $context,
+            orderCreationContext: $orderCreationContext,
             checkoutAttempt: CheckoutAttemptFactory::create(
-                orderCreationContext: $context,
+                orderCreationContext: $orderCreationContext,
                 createdAt: $createdAt,
                 guestReference: $userUuid === null ? 'guest' : null,
                 sessionRequest: $sessionRequest,

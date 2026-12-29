@@ -23,8 +23,8 @@ use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeCollection;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\PaymentSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RefundSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
@@ -730,7 +730,7 @@ final class OrderListingTest extends KirbyTestCase
     {
         $this->sequence++;
         $uuid = sprintf('listing-order-%02d', $this->sequence);
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: $uuid,
             orderNumber: 'ORDER-' . $this->sequence,
             checkoutSource: CheckoutSource::Direct,
@@ -739,15 +739,15 @@ final class OrderListingTest extends KirbyTestCase
             languageCode: 'en',
             uiMode: UiMode::Hosted,
             currency: $currency,
-            lineItems: [OrderLineItemSnapshot::fromArray([
+            lineItems: [InitiatingLineItemSnapshot::fromArray([
                 ...OrderFixture::lineItemData(),
                 'currency' => $currency,
             ])],
         );
 
         return (new OrderPageStore($this->kirby))->create(
-            context: $context,
-            checkoutAttempt: CheckoutAttemptFactory::create($context, $createdAt),
+            orderCreationContext: $orderCreationContext,
+            checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt),
             createdAt: $createdAt,
         );
     }

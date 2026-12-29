@@ -11,7 +11,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequestContext;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderNumberFormatter;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
@@ -100,20 +100,20 @@ final readonly class CheckoutPreparationFactory
     }
 
     public function orderCreationContext(
-        string $uuid,
+        string $orderUuid,
         CheckoutContext $checkoutContext,
         ?string $cartRevision = null,
     ): OrderCreationContext {
         return new OrderCreationContext(
-            uuid: $uuid,
-            orderNumber: $this->orderNumberFormatter->format($uuid),
+            uuid: $orderUuid,
+            orderNumber: $this->orderNumberFormatter->format($orderUuid),
             checkoutSource: $checkoutContext->checkoutSource(),
             cartRevision: $cartRevision,
             userUuid: $checkoutContext->userUuid(),
             languageCode: $checkoutContext->languageCode(),
             uiMode: $checkoutContext->uiMode(),
             currency: $checkoutContext->currency()->getCurrencyCode(),
-            lineItems: array_map(OrderLineItemSnapshot::fromCheckoutLineItem(...), $checkoutContext->items()),
+            lineItems: array_map(InitiatingLineItemSnapshot::fromCheckoutLineItem(...), $checkoutContext->items()),
         );
     }
 

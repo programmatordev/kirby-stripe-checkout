@@ -20,7 +20,7 @@ use ProgrammatorDev\StripeCheckout\Configuration\Settings;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Plugin\PluginMetadata;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 use ProgrammatorDev\StripeCheckout\Shipping\DeliveryEstimate;
@@ -267,7 +267,7 @@ final class SessionRequestBuilder
         $orderCreationContext = $sessionRequestContext->order();
         $lineItems = [];
 
-        foreach ($orderCreationContext->lineItems() as $index => $lineItem) {
+        foreach ($orderCreationContext->lineItems() as $index => $initiatingLineItemSnapshot) {
             // The immutable order UUID and snapshot position identify the line without depending on product content that can change later.
             $metadata = [
                 PluginMetadata::OWNER_KEY => PluginMetadata::NAME,
@@ -276,13 +276,13 @@ final class SessionRequestBuilder
             ];
             $requestLine = [
                 'metadata' => $metadata,
-                'quantity' => $lineItem->quantity(),
+                'quantity' => $initiatingLineItemSnapshot->quantity(),
             ];
 
-            if ($lineItem->priceSource() === PriceSource::Stripe) {
-                $requestLine['price'] = $lineItem->stripePriceId();
+            if ($initiatingLineItemSnapshot->priceSource() === PriceSource::Stripe) {
+                $requestLine['price'] = $initiatingLineItemSnapshot->stripePriceId();
             } else {
-                $requestLine['price_data'] = $this->inlinePrice($lineItem);
+                $requestLine['price_data'] = $this->inlinePrice($initiatingLineItemSnapshot);
             }
 
             $lineItems[] = $requestLine;
@@ -292,24 +292,24 @@ final class SessionRequestBuilder
     }
 
     /** @return array<string, mixed> */
-    private function inlinePrice(OrderLineItemSnapshot $lineItem): array
+    private function inlinePrice(InitiatingLineItemSnapshot $initiatingLineItemSnapshot): array
     {
         $productData = [
-            'name' => $this->lineItemName($lineItem),
+            'name' => $this->lineItemName($initiatingLineItemSnapshot),
         ];
 
-        if ($lineItem->description() !== null) {
-            $productData['description'] = $lineItem->description();
+        if ($initiatingLineItemSnapshot->description() !== null) {
+            $productData['description'] = $initiatingLineItemSnapshot->description();
         }
 
-        if ($lineItem->imageUrls() !== []) {
-            $productData['images'] = $lineItem->imageUrls();
+        if ($initiatingLineItemSnapshot->imageUrls() !== []) {
+            $productData['images'] = $initiatingLineItemSnapshot->imageUrls();
         }
 
         $priceData = [
-            'currency' => strtolower($lineItem->currency()),
+            'currency' => strtolower($initiatingLineItemSnapshot->currency()),
             'product_data' => $productData,
-            'unit_amount' => $lineItem->providerPriceAmount(),
+            'unit_amount' => $initiatingLineItemSnapshot->providerPriceAmount(),
         ];
 
         if ($this->settings->usesLocalTaxCodes()) {
@@ -319,30 +319,30 @@ final class SessionRequestBuilder
                 $priceData['tax_behavior'] = $this->settings->taxBehavior()->value;
             }
 
-            if ($lineItem->taxCode() !== null) {
+            if ($initiatingLineItemSnapshot->taxCode() !== null) {
                 // Categories needing an event location use product tax_details through the complete-request filter; Stripe enforces that need.
                 // https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-line_items-price_data-product_data-tax_details
-                $priceData['product_data']['tax_code'] = $lineItem->taxCode()->id();
+                $priceData['product_data']['tax_code'] = $initiatingLineItemSnapshot->taxCode()->id();
             }
         }
 
         return $priceData;
     }
 
-    private function lineItemName(OrderLineItemSnapshot $lineItem): string
+    private function lineItemName(InitiatingLineItemSnapshot $initiatingLineItemSnapshot): string
     {
-        if ($lineItem->options() === []) {
-            return $lineItem->name();
+        if ($initiatingLineItemSnapshot->options() === []) {
+            return $initiatingLineItemSnapshot->name();
         }
 
         // Checkout has no customer-visible variant field, so inline Product names carry the selected values.
         // https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-line_items-price_data-product_data-name
         $values = array_map(
             static fn(SelectedOption $option): string => $option->valueName(),
-            $lineItem->options(),
+            $initiatingLineItemSnapshot->options(),
         );
 
-        return $lineItem->name() . ' (' . implode(' / ', $values) . ')';
+        return $initiatingLineItemSnapshot->name() . ' (' . implode(' / ', $values) . ')';
     }
 
     /** @return array<string, mixed> */

@@ -51,21 +51,21 @@ final readonly class ReconciliationEvent
     ) {}
 
     /** Selected financial envelopes establish identity before current parent ownership can be read. */
-    public static function refundEnvelope(Event $event, CredentialMode $mode): self
+    public static function refundEnvelope(Event $stripeEvent, CredentialMode $credentialMode): self
     {
-        return self::resourceEnvelope($event, $mode, Refund::OBJECT_NAME, self::REFUND_TYPES);
+        return self::resourceEnvelope($stripeEvent, $credentialMode, Refund::OBJECT_NAME, self::REFUND_TYPES);
     }
 
-    public static function disputeEnvelope(Event $event, CredentialMode $mode): self
+    public static function disputeEnvelope(Event $stripeEvent, CredentialMode $credentialMode): self
     {
-        return self::resourceEnvelope($event, $mode, Dispute::OBJECT_NAME, self::DISPUTE_TYPES);
+        return self::resourceEnvelope($stripeEvent, $credentialMode, Dispute::OBJECT_NAME, self::DISPUTE_TYPES);
     }
 
     /** @param list<string> $types */
-    private static function resourceEnvelope(Event $event, CredentialMode $mode, string $objectName, array $types): self
+    private static function resourceEnvelope(Event $stripeEvent, CredentialMode $credentialMode, string $objectName, array $types): self
     {
-        $data = $event->toArray();
-        $object = self::financialObject($event);
+        $data = $stripeEvent->toArray();
+        $object = self::financialObject($stripeEvent);
         $id = OrderData::string($data['id'] ?? null);
         $type = OrderData::string($data['type'] ?? null);
         $createdAt = OrderData::integer($data['created'] ?? null);
@@ -91,7 +91,7 @@ final readonly class ReconciliationEvent
             throw new OrderDataException();
         }
 
-        if ($mode === CredentialMode::Unknown || OrderData::boolean($data['livemode'] ?? null) !== ($mode === CredentialMode::Live)) {
+        if ($credentialMode === CredentialMode::Unknown || OrderData::boolean($data['livemode'] ?? null) !== ($credentialMode === CredentialMode::Live)) {
             throw new OrderDataException();
         }
 
@@ -104,68 +104,68 @@ final readonly class ReconciliationEvent
         );
     }
 
-    public static function fromRefund(Event $event, RefundSnapshot $refund, CredentialMode $mode): self
+    public static function fromRefund(Event $stripeEvent, RefundSnapshot $refundSnapshot, CredentialMode $credentialMode): self
     {
-        $trigger = self::refundEnvelope($event, $mode);
-        $object = self::financialObject($event);
+        $eventEnvelope = self::refundEnvelope($stripeEvent, $credentialMode);
+        $object = self::financialObject($stripeEvent);
 
-        if ($trigger->resourceId !== $refund->stripeRefundId()) {
+        if ($eventEnvelope->resourceId !== $refundSnapshot->stripeRefundId()) {
             throw new OrderDataException();
         }
 
-        if (strtoupper(OrderData::string($object['currency'] ?? null)) !== $refund->amount()->getCurrency()->getCurrencyCode()) {
+        if (strtoupper(OrderData::string($object['currency'] ?? null)) !== $refundSnapshot->amount()->getCurrency()->getCurrencyCode()) {
             throw new OrderDataException();
         }
 
-        if (isset($object['payment_intent']) && $object['payment_intent'] !== $refund->stripePaymentIntentId()) {
+        if (isset($object['payment_intent']) && $object['payment_intent'] !== $refundSnapshot->stripePaymentIntentId()) {
             throw new OrderDataException();
         }
 
-        if (isset($object['charge']) && $object['charge'] !== $refund->stripeChargeId()) {
+        if (isset($object['charge']) && $object['charge'] !== $refundSnapshot->stripeChargeId()) {
             throw new OrderDataException();
         }
 
         return new self(
-            id: $trigger->id,
-            type: $trigger->type,
-            createdAt: $trigger->createdAt,
-            resourceId: $trigger->resourceId,
+            id: $eventEnvelope->id,
+            type: $eventEnvelope->type,
+            createdAt: $eventEnvelope->createdAt,
+            resourceId: $eventEnvelope->resourceId,
             nextAction: null,
-            stripePaymentIntentId: $refund->stripePaymentIntentId(),
-            stripeChargeId: $refund->stripeChargeId(),
+            stripePaymentIntentId: $refundSnapshot->stripePaymentIntentId(),
+            stripeChargeId: $refundSnapshot->stripeChargeId(),
         );
     }
 
     /** Historical payloads establish identity and parents; current reads supply status, amount, evidence and balance facts. */
-    public static function fromDispute(Event $event, DisputeSnapshot $dispute, CredentialMode $mode): self
+    public static function fromDispute(Event $stripeEvent, DisputeSnapshot $disputeSnapshot, CredentialMode $credentialMode): self
     {
-        $trigger = self::disputeEnvelope($event, $mode);
-        $object = self::financialObject($event);
+        $eventEnvelope = self::disputeEnvelope($stripeEvent, $credentialMode);
+        $object = self::financialObject($stripeEvent);
 
-        if ($trigger->resourceId !== $dispute->stripeDisputeId()) {
+        if ($eventEnvelope->resourceId !== $disputeSnapshot->stripeDisputeId()) {
             throw new OrderDataException();
         }
 
-        if (strtoupper(OrderData::string($object['currency'] ?? null)) !== $dispute->amount()->getCurrency()->getCurrencyCode()) {
+        if (strtoupper(OrderData::string($object['currency'] ?? null)) !== $disputeSnapshot->amount()->getCurrency()->getCurrencyCode()) {
             throw new OrderDataException();
         }
 
-        if (isset($object['payment_intent']) && $object['payment_intent'] !== $dispute->stripePaymentIntentId()) {
+        if (isset($object['payment_intent']) && $object['payment_intent'] !== $disputeSnapshot->stripePaymentIntentId()) {
             throw new OrderDataException();
         }
 
-        if (isset($object['charge']) && $object['charge'] !== $dispute->stripeChargeId()) {
+        if (isset($object['charge']) && $object['charge'] !== $disputeSnapshot->stripeChargeId()) {
             throw new OrderDataException();
         }
 
         return new self(
-            id: $trigger->id,
-            type: $trigger->type,
-            createdAt: $trigger->createdAt,
-            resourceId: $trigger->resourceId,
+            id: $eventEnvelope->id,
+            type: $eventEnvelope->type,
+            createdAt: $eventEnvelope->createdAt,
+            resourceId: $eventEnvelope->resourceId,
             nextAction: null,
-            stripePaymentIntentId: $dispute->stripePaymentIntentId(),
-            stripeChargeId: $dispute->stripeChargeId(),
+            stripePaymentIntentId: $disputeSnapshot->stripePaymentIntentId(),
+            stripeChargeId: $disputeSnapshot->stripeChargeId(),
         );
     }
 
@@ -174,9 +174,9 @@ final readonly class ReconciliationEvent
      * Instruction-capture envelopes can be checked before a Session ID is available;
      * the reconciler must still prove their PaymentIntent backlink before processing them.
      */
-    public static function fromStripe(Event $event, OrderCreationContext $order, ?string $sessionId, CredentialMode $mode): self
+    public static function fromStripe(Event $stripeEvent, OrderCreationContext $orderCreationContext, ?string $sessionId, CredentialMode $credentialMode): self
     {
-        $data = $event->toArray();
+        $data = $stripeEvent->toArray();
         $type = OrderData::string($data['type'] ?? null);
         $id = OrderData::string($data['id'] ?? null);
         $created = OrderData::integer($data['created'] ?? null);
@@ -216,15 +216,15 @@ final readonly class ReconciliationEvent
 
         if (
             ($object['livemode'] ?? null) !== $liveMode
-            || $mode === CredentialMode::Unknown
-            || $liveMode !== ($mode === CredentialMode::Live)
+            || $credentialMode === CredentialMode::Unknown
+            || $liveMode !== ($credentialMode === CredentialMode::Live)
         ) {
             throw new OrderDataException();
         }
 
         if (
             ($metadata[PluginMetadata::OWNER_KEY] ?? null) !== PluginMetadata::NAME
-            || ($metadata[PluginMetadata::ORDER_KEY] ?? null) !== $order->pageUuid()
+            || ($metadata[PluginMetadata::ORDER_KEY] ?? null) !== $orderCreationContext->pageUuid()
         ) {
             throw new OrderDataException();
         }
@@ -239,14 +239,14 @@ final readonly class ReconciliationEvent
                 throw new OrderDataException();
             }
 
-            if (strtoupper(OrderData::text($object['currency'] ?? null)) !== $order->currency()) {
+            if (strtoupper(OrderData::text($object['currency'] ?? null)) !== $orderCreationContext->currency()) {
                 throw new OrderDataException();
             }
         } else {
             if (
                 ($object['object'] ?? null) !== Session::OBJECT_NAME
                 || $resourceId !== $sessionId
-                || ($object['client_reference_id'] ?? null) !== $order->pageUuid()
+                || ($object['client_reference_id'] ?? null) !== $orderCreationContext->pageUuid()
             ) {
                 throw new OrderDataException();
             }
@@ -262,9 +262,9 @@ final readonly class ReconciliationEvent
     }
 
     /** @return array<array-key, mixed> Selected fields are validated by the financial envelope/correlation rules. */
-    private static function financialObject(Event $event): array
+    private static function financialObject(Event $stripeEvent): array
     {
-        $data = $event->toArray()['data'] ?? null;
+        $data = $stripeEvent->toArray()['data'] ?? null;
 
         if (is_array($data) === false) {
             throw new OrderDataException();

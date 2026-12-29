@@ -9,8 +9,8 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 
 /**
@@ -24,12 +24,12 @@ final readonly class OrderCreationContext
 
     private string $pageUuid;
 
-    /** @var list<OrderLineItemSnapshot> */
+    /** @var list<InitiatingLineItemSnapshot> */
     private array $lineItems;
 
     private bool $requiresShipping;
 
-    /** @param array<array-key, OrderLineItemSnapshot> $lineItems */
+    /** @param array<array-key, InitiatingLineItemSnapshot> $lineItems */
     public function __construct(
         private string $uuid,
         private string $orderNumber,
@@ -75,18 +75,18 @@ final readonly class OrderCreationContext
         $requiresShipping = false;
 
         // Each line owns its product and amount invariants; this context enforces consistency across the purchase.
-        foreach ($lineItems as $lineItem) {
-            if ($lineItem->currency() !== $currency) {
+        foreach ($lineItems as $initiatingLineItemSnapshot) {
+            if ($initiatingLineItemSnapshot->currency() !== $currency) {
                 throw new OrderDataException();
             }
 
-            if ($priceSource !== null && $priceSource !== $lineItem->priceSource()) {
+            if ($priceSource !== null && $priceSource !== $initiatingLineItemSnapshot->priceSource()) {
                 throw new OrderDataException();
             }
 
-            $priceSource = $lineItem->priceSource();
-            $subtotal = $subtotal->plus($lineItem->subtotal());
-            $requiresShipping = $requiresShipping || $lineItem->requiresShipping();
+            $priceSource = $initiatingLineItemSnapshot->priceSource();
+            $subtotal = $subtotal->plus($initiatingLineItemSnapshot->subtotal());
+            $requiresShipping = $requiresShipping || $initiatingLineItemSnapshot->requiresShipping();
         }
 
         // Individually valid line amounts can sum beyond the snapshot's provider-unit integer range.
@@ -148,7 +148,7 @@ final readonly class OrderCreationContext
         return $this->subtotal;
     }
 
-    /** @return list<OrderLineItemSnapshot> */
+    /** @return list<InitiatingLineItemSnapshot> */
     public function lineItems(): array
     {
         return $this->lineItems;

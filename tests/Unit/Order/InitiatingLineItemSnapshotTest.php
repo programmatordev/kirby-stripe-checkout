@@ -9,8 +9,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
@@ -21,7 +21,7 @@ use ProgrammatorDev\StripeCheckout\Test\Support\OrderFixture;
 use ProgrammatorDev\StripeCheckout\Test\Support\ProductFixture;
 use stdClass;
 
-final class OrderLineItemSnapshotTest extends TestCase
+final class InitiatingLineItemSnapshotTest extends TestCase
 {
     public function testRestoresOpaqueProviderIdentitiesWithoutCatalogueReads(): void
     {
@@ -29,7 +29,7 @@ final class OrderLineItemSnapshotTest extends TestCase
         $data['priceSource'] = 'stripe';
         $data['stripePriceId'] = 'price.reference-' . str_repeat('p', 3000);
         $data['stripeProductId'] = 'product.reference-' . str_repeat('r', 3000);
-        $snapshot = OrderLineItemSnapshot::fromArray($data)->toArray();
+        $snapshot = InitiatingLineItemSnapshot::fromArray($data)->toArray();
 
         $this->assertSame($data['stripePriceId'], $snapshot['stripePriceId']);
         $this->assertSame($data['stripeProductId'], $snapshot['stripeProductId']);
@@ -45,7 +45,7 @@ final class OrderLineItemSnapshotTest extends TestCase
             requiresShipping: false,
             price: new Price($price),
         );
-        $lineItem = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: 2));
+        $lineItem = InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: 2));
         $this->assertTrue($price->isEqualTo($lineItem->price()));
         $this->assertSame($currency, $lineItem->currency());
         $this->assertSame($providerPrice, $lineItem->providerPriceAmount());
@@ -56,7 +56,7 @@ final class OrderLineItemSnapshotTest extends TestCase
             'subtotal' => $providerPrice * 2,
         ], $data['providerAmounts']);
         $this->assertSame((string) $price->getAmount(), $data['price']);
-        $this->assertSame($data, OrderLineItemSnapshot::fromArray($data)->toArray());
+        $this->assertSame($data, InitiatingLineItemSnapshot::fromArray($data)->toArray());
     }
 
     /** @return iterable<string, array{string, string, int}> */
@@ -86,7 +86,7 @@ final class OrderLineItemSnapshotTest extends TestCase
             unitPrice: (new StripeCurrencyRegistry())->fromMoney(Money::of('25', 'EUR')),
             taxBehavior: \Stripe\Price::TAX_BEHAVIOR_UNSPECIFIED,
         );
-        $lineItem = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, stripePrice: $stripePrice));
+        $lineItem = InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, stripePrice: $stripePrice));
         $data = $lineItem->toArray();
         $this->assertSame('stripe', $data['priceSource']);
         $this->assertSame('price_test', $data['stripePriceId']);
@@ -100,7 +100,7 @@ final class OrderLineItemSnapshotTest extends TestCase
         $data = OrderFixture::lineItemData();
         $data[$field] = $value;
         $this->expectException(OrderDataException::class);
-        OrderLineItemSnapshot::fromArray($data);
+        InitiatingLineItemSnapshot::fromArray($data);
     }
 
     /** @return iterable<string, array{string, mixed}> */
@@ -156,7 +156,7 @@ final class OrderLineItemSnapshotTest extends TestCase
         ], $changes);
 
         $this->expectException(OrderDataException::class);
-        OrderLineItemSnapshot::fromArray($data);
+        InitiatingLineItemSnapshot::fromArray($data);
     }
 
     /** @return iterable<string, array{array<string, mixed>}> */
@@ -182,8 +182,8 @@ final class OrderLineItemSnapshotTest extends TestCase
             price: new Price(Money::of('16', 'EUR')),
             metadata: $metadata,
         );
-        $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product));
-        $restored = OrderLineItemSnapshot::fromArray($snapshot->toArray());
+        $snapshot = InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product));
+        $restored = InitiatingLineItemSnapshot::fromArray($snapshot->toArray());
 
         $this->assertEquals($metadata, $restored->metadata());
     }
@@ -205,7 +205,7 @@ final class OrderLineItemSnapshotTest extends TestCase
             ),
         );
 
-        $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: 2, selectedOptions: ['size' => 'large']));
+        $snapshot = InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, quantity: 2, selectedOptions: ['size' => 'large']));
         $expected = OrderFixture::lineItemData();
         $expected['images'] = [];
         $expected['taxCode'] = 'txcd_33020002';
@@ -233,7 +233,7 @@ final class OrderLineItemSnapshotTest extends TestCase
         }
 
         $this->expectException(OrderDataException::class);
-        OrderLineItemSnapshot::fromArray($lineItem);
+        InitiatingLineItemSnapshot::fromArray($lineItem);
     }
 
     /** @return iterable<string, array{string, string, bool}> */

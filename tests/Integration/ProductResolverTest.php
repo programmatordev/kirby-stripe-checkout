@@ -15,7 +15,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Cart\Exception\CartException;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartResponseMapper;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\DirectSelection;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Exception\InvalidProductException;
 use ProgrammatorDev\StripeCheckout\Product\Exception\ProductNotFoundException;
@@ -665,9 +665,9 @@ final class ProductResolverTest extends KirbyTestCase
         $this->assertSame($expectedImageUrls, A::get(CartResponseMapper::cart($cart), 'items.0.product.images'));
         $this->assertSame(9, $cart->items()[0]->product()?->images()->count());
 
-        $snapshot = OrderLineItemSnapshot::fromCheckoutLineItem($checkoutLineItem);
+        $snapshot = InitiatingLineItemSnapshot::fromCheckoutLineItem($checkoutLineItem);
         $page->update(['productImages' => '']);
-        $restored = OrderLineItemSnapshot::fromArray($snapshot->toArray());
+        $restored = InitiatingLineItemSnapshot::fromArray($snapshot->toArray());
         $this->assertSame($expectedImageUrls, $restored->imageUrls());
         $this->assertSame($checkoutLineItem->metadata(), $restored->metadata());
     }

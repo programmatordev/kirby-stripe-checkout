@@ -20,28 +20,28 @@ use Stripe\PaymentIntent;
 /** @internal Establishes parent ownership and normalizes complete current dispute facts; never writes orders. */
 final class DisputeRetriever
 {
-    public function __construct(private readonly DisputeGatewayInterface $gateway) {}
+    public function __construct(private readonly DisputeGatewayInterface $disputeGateway) {}
 
-    public function correlate(Event $event, CredentialMode $mode): ?DisputeCorrelation
+    public function correlate(Event $stripeEvent, CredentialMode $credentialMode): ?DisputeCorrelation
     {
-        $trigger = ReconciliationEvent::disputeEnvelope($event, $mode);
-        $data = $this->gateway->retrieve($trigger->resourceId);
+        $eventEnvelope = ReconciliationEvent::disputeEnvelope($stripeEvent, $credentialMode);
+        $data = $this->disputeGateway->retrieve($eventEnvelope->resourceId);
 
-        if (($data['object'] ?? null) !== Dispute::OBJECT_NAME || ($data['id'] ?? null) !== $trigger->resourceId) {
+        if (($data['object'] ?? null) !== Dispute::OBJECT_NAME || ($data['id'] ?? null) !== $eventEnvelope->resourceId) {
             throw new OrderDataException();
         }
 
         $chargeId = OrderData::nonEmptyString($data['charge'] ?? null);
         $paymentIntentId = $data['payment_intent'] ?? null;
         // Stripe resolves lookup IDs. Validate the returned identities and parent backlinks before trusting their facts.
-        $charge = $this->gateway->retrieveCharge($chargeId);
+        $charge = $this->disputeGateway->retrieveCharge($chargeId);
 
         if ($paymentIntentId === null) {
             $paymentIntentId = $charge['payment_intent'] ?? null;
         }
 
         $paymentIntentId = OrderData::string($paymentIntentId);
-        $paymentIntent = $this->gateway->retrievePaymentIntent($paymentIntentId);
+        $paymentIntent = $this->disputeGateway->retrievePaymentIntent($paymentIntentId);
 
         if (($paymentIntent['object'] ?? null) !== PaymentIntent::OBJECT_NAME || ($paymentIntent['id'] ?? null) !== $paymentIntentId) {
             throw new OrderDataException();
@@ -55,11 +55,11 @@ final class DisputeRetriever
             return null;
         }
 
-        $pageUuid = OrderData::uuid(OrderData::text($metadata[PluginMetadata::ORDER_KEY] ?? null));
+        $orderPageUuid = OrderData::uuid(OrderData::text($metadata[PluginMetadata::ORDER_KEY] ?? null));
         $currency = strtoupper(OrderData::string($paymentIntent['currency'] ?? null));
         $liveMode = OrderData::boolean($paymentIntent['livemode'] ?? null);
 
-        if ($liveMode !== ($mode === CredentialMode::Live)) {
+        if ($liveMode !== ($credentialMode === CredentialMode::Live)) {
             throw new OrderDataException();
         }
 
@@ -75,62 +75,62 @@ final class DisputeRetriever
             throw new OrderDataException();
         }
 
-        $dispute = DisputeSnapshot::fromStripe($data, $paymentIntentId);
+        $disputeSnapshot = DisputeSnapshot::fromStripe($data, $paymentIntentId);
 
-        if ($dispute->amount()->getCurrency()->getCurrencyCode() !== $currency) {
+        if ($disputeSnapshot->amount()->getCurrency()->getCurrencyCode() !== $currency) {
             throw new OrderDataException();
         }
 
         return new DisputeCorrelation(
-            pageUuid: $pageUuid,
-            dispute: $dispute,
-            trigger: ReconciliationEvent::fromDispute($event, $dispute, $mode),
+            orderPageUuid: $orderPageUuid,
+            disputeSnapshot: $disputeSnapshot,
+            reconciliationEvent: ReconciliationEvent::fromDispute($stripeEvent, $disputeSnapshot, $credentialMode),
         );
     }
 
     /** Null correlation reads current facts without requiring a triggering Dispute. */
-    public function retrieve(?DisputeCorrelation $correlation, CheckoutSessionObservation $observation): DisputeCollection
+    public function retrieve(?DisputeCorrelation $disputeCorrelation, CheckoutSessionObservation $checkoutSessionObservation): DisputeCollection
     {
-        $paymentIntentId = $observation->payment()->stripePaymentIntentId() ?? throw new OrderDataException();
+        $paymentIntentId = $checkoutSessionObservation->payment()->stripePaymentIntentId() ?? throw new OrderDataException();
 
-        if ($correlation !== null && $correlation->dispute->stripePaymentIntentId() !== $paymentIntentId) {
+        if ($disputeCorrelation !== null && $disputeCorrelation->disputeSnapshot->stripePaymentIntentId() !== $paymentIntentId) {
             throw new OrderDataException();
         }
 
-        $paymentAmount = $observation->payment()->amount() ?? throw new OrderDataException();
+        $paymentAmount = $checkoutSessionObservation->payment()->amount() ?? throw new OrderDataException();
         $currency = $paymentAmount->getCurrency()->getCurrencyCode();
         $validatedChargeIds = [];
         $disputes = [];
         $found = false;
 
-        if ($observation->payment()->stripeChargeId() !== null) {
+        if ($checkoutSessionObservation->payment()->stripeChargeId() !== null) {
             // The complete Checkout read already proved the latest Charge's parent, currency and mode.
-            $validatedChargeIds[$observation->payment()->stripeChargeId()] = true;
+            $validatedChargeIds[$checkoutSessionObservation->payment()->stripeChargeId()] = true;
         }
 
-        if ($correlation !== null) {
+        if ($disputeCorrelation !== null) {
             // Reuse the triggering Charge's proven parent within this operation.
-            $validatedChargeIds[$correlation->dispute->stripeChargeId()] = true;
+            $validatedChargeIds[$disputeCorrelation->disputeSnapshot->stripeChargeId()] = true;
         }
 
-        foreach ($this->gateway->allForPaymentIntent($paymentIntentId) as $data) {
+        foreach ($this->disputeGateway->allForPaymentIntent($paymentIntentId) as $data) {
             $chargeId = OrderData::nonEmptyString($data['charge'] ?? null);
             $disputePaymentIntentId = $data['payment_intent'] ?? null;
 
             if (isset($validatedChargeIds[$chargeId]) === false) {
                 $this->validateCharge(
-                    charge: $this->gateway->retrieveCharge($chargeId),
+                    charge: $this->disputeGateway->retrieveCharge($chargeId),
                     chargeId: $chargeId,
                     paymentIntentId: $paymentIntentId,
                     currency: $currency,
-                    liveMode: $observation->liveMode(),
+                    liveMode: $checkoutSessionObservation->liveMode(),
                 );
                 $validatedChargeIds[$chargeId] = true;
             }
 
             $disputePaymentIntentId ??= $paymentIntentId;
 
-            if (OrderData::boolean($data['livemode'] ?? null) !== $observation->liveMode()) {
+            if (OrderData::boolean($data['livemode'] ?? null) !== $checkoutSessionObservation->liveMode()) {
                 throw new OrderDataException();
             }
 
@@ -138,21 +138,21 @@ final class DisputeRetriever
                 throw new OrderDataException();
             }
 
-            $dispute = DisputeSnapshot::fromStripe($data, $paymentIntentId);
+            $disputeSnapshot = DisputeSnapshot::fromStripe($data, $paymentIntentId);
 
-            if ($correlation !== null && $dispute->stripeDisputeId() === $correlation->dispute->stripeDisputeId()) {
+            if ($disputeCorrelation !== null && $disputeSnapshot->stripeDisputeId() === $disputeCorrelation->disputeSnapshot->stripeDisputeId()) {
                 // Current status, amount and evidence can change between reads; stable parent identity cannot.
-                if ($dispute->stripeChargeId() !== $correlation->dispute->stripeChargeId()) {
+                if ($disputeSnapshot->stripeChargeId() !== $disputeCorrelation->disputeSnapshot->stripeChargeId()) {
                     throw new OrderDataException();
                 }
 
                 $found = true;
             }
 
-            $disputes[] = $dispute;
+            $disputes[] = $disputeSnapshot;
         }
 
-        if ($correlation !== null && $found === false) {
+        if ($disputeCorrelation !== null && $found === false) {
             throw new OrderDataException();
         }
 

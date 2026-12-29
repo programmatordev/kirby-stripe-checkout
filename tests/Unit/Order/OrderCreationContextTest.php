@@ -11,7 +11,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
+use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
 use ProgrammatorDev\StripeCheckout\Product\StripePriceReference;
@@ -65,7 +65,7 @@ final class OrderCreationContextTest extends TestCase
             unitPrice: (new StripeCurrencyRegistry())->fromMoney(Money::of('16', 'EUR')),
             taxBehavior: \Stripe\Price::TAX_BEHAVIOR_UNSPECIFIED,
         );
-        $stripeLineItem = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, stripePrice: $stripePrice));
+        $stripeLineItem = InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product, stripePrice: $stripePrice));
 
         $this->expectException(OrderDataException::class);
         OrderFixture::context(lineItems: [OrderFixture::lineItem(), $stripeLineItem]);
@@ -79,12 +79,12 @@ final class OrderCreationContextTest extends TestCase
             requiresShipping: false,
             price: new Price(Money::of('16', 'USD')),
         );
-        $lineItem = OrderLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product));
+        $lineItem = InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product));
         $this->expectException(OrderDataException::class);
         OrderFixture::context(lineItems: [OrderFixture::lineItem(), $lineItem]);
     }
 
-    /** @param array{lineItems?: array<array-key, OrderLineItemSnapshot>, checkoutSource?: CheckoutSource, revision?: string|null, language?: string, user?: string} $arguments */
+    /** @param array{lineItems?: array<array-key, InitiatingLineItemSnapshot>, checkoutSource?: CheckoutSource, revision?: string|null, language?: string, user?: string} $arguments */
     #[DataProvider('invalidContexts')]
     public function testContextRejectsBrokenIdentityOrSourceFacts(array $arguments): void
     {
@@ -92,7 +92,7 @@ final class OrderCreationContextTest extends TestCase
         OrderFixture::context(...$arguments);
     }
 
-    /** @return iterable<string, array{array{lineItems?: array<array-key, OrderLineItemSnapshot>, checkoutSource?: CheckoutSource, revision?: string|null, language?: string, user?: string}}> */
+    /** @return iterable<string, array{array{lineItems?: array<array-key, InitiatingLineItemSnapshot>, checkoutSource?: CheckoutSource, revision?: string|null, language?: string, user?: string}}> */
     public static function invalidContexts(): iterable
     {
         yield 'cart without revision' => [['revision' => null]];

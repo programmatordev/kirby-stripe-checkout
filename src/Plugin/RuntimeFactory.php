@@ -495,8 +495,8 @@ final class RuntimeFactory
     public function checkoutSessionReconciler(): CheckoutSessionReconciler
     {
         return $this->checkoutSessionReconciler ??= new CheckoutSessionReconciler(
-            orders: $this->orderPageStore(),
-            retriever: new CheckoutSessionRetriever($this->checkoutSessionGateway()),
+            orderPageStore: $this->orderPageStore(),
+            checkoutSessionRetriever: new CheckoutSessionRetriever($this->checkoutSessionGateway()),
             credentialMode: $this->stripeServerConfiguration()->secretKeyMode(),
             refundRetriever: new RefundRetriever(new StripeApiRefundGateway($this->stripeClient())),
             disputeRetriever: new DisputeRetriever(new StripeApiDisputeGateway($this->stripeClient())),

@@ -1034,7 +1034,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     {
         $checkedAt = new DateTimeImmutable('2026-10-24T12:00:00Z');
         $createdAt = $checkedAt->modify('-8 days');
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: 'diagnostic-order',
             orderNumber: 'ORDER-DIAGNOSTIC',
             checkoutSource: CheckoutSource::Direct,
@@ -1047,11 +1047,11 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         );
         $store = new OrderPageStore($this->kirby);
         $store->create(
-            context: $context,
-            checkoutAttempt: CheckoutAttemptFactory::create($context, $createdAt),
+            orderCreationContext: $orderCreationContext,
+            checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt),
             createdAt: $createdAt,
         );
-        $store->update($context->pageUuid(), static function (array $data) use ($createdAt): array {
+        $store->update($orderCreationContext->pageUuid(), static function (array $data) use ($createdAt): array {
             $data['events'] = [[
                 'id' => 'evt_diagnostic',
                 'type' => 'checkout.session.completed',
@@ -1085,7 +1085,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     public function testPendingOperationalRecordsRequireAttentionWithoutFailedOnlyLinks(): void
     {
         $createdAt = new DateTimeImmutable('2026-10-24T12:00:00Z');
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: 'pending-diagnostic-order',
             orderNumber: 'ORDER-PENDING-DIAGNOSTIC',
             checkoutSource: CheckoutSource::Direct,
@@ -1098,11 +1098,11 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         );
         $store = new OrderPageStore($this->kirby);
         $store->create(
-            context: $context,
-            checkoutAttempt: CheckoutAttemptFactory::create($context, $createdAt),
+            orderCreationContext: $orderCreationContext,
+            checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt),
             createdAt: $createdAt,
         );
-        $store->update($context->pageUuid(), static function (array $data) use ($createdAt): array {
+        $store->update($orderCreationContext->pageUuid(), static function (array $data) use ($createdAt): array {
             $deliveries = array_map(
                 OrderData::map(...),
                 OrderData::list($data['lifecycleDeliveries'] ?? []),
@@ -1157,7 +1157,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     {
         $checkedAt = new DateTimeImmutable('2026-10-24T12:00:00Z');
         $createdAt = $checkedAt->modify('-8 days');
-        $context = new OrderCreationContext(
+        $orderCreationContext = new OrderCreationContext(
             uuid: 'valid-diagnostic-order',
             orderNumber: 'ORDER-VALID-DIAGNOSTIC',
             checkoutSource: CheckoutSource::Direct,
@@ -1170,8 +1170,8 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         );
         $store = new OrderPageStore($this->kirby);
         $store->create(
-            context: $context,
-            checkoutAttempt: CheckoutAttemptFactory::create($context, $createdAt),
+            orderCreationContext: $orderCreationContext,
+            checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt),
             createdAt: $createdAt,
         );
         $this->environment->workspace()->writeDraftPage(

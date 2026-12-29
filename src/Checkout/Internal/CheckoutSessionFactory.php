@@ -123,7 +123,7 @@ final class CheckoutSessionFactory
             $association = new CheckoutSessionAssociation(
                 sessionId: $checkoutSessionRecord->id ?? '',
                 shippingRateIds: $this->shippingRateIds($checkoutSessionRecord, $sessionRequest),
-                request: $sessionRequest,
+                sessionRequest: $sessionRequest,
             );
         } catch (OrderDataException) {
             throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
