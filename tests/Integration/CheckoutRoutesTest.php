@@ -9,6 +9,7 @@ use Closure;
 use DateTimeImmutable;
 use Fiber;
 use Kirby\Cms\App;
+use Kirby\Cms\Page;
 use Kirby\Cms\User;
 use Kirby\Filesystem\Dir;
 use Kirby\Filesystem\F;
@@ -17,6 +18,7 @@ use Kirby\Http\Request;
 use Kirby\Http\Response;
 use Kirby\Session\Session;
 use Kirby\Session\Sessions;
+use Kirby\Template\Snippet;
 use Kirby\Toolkit\A;
 use Kirby\Toolkit\Dom;
 use PHPUnit\Framework\Attributes\BackupGlobals;
@@ -2306,6 +2308,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         // URL-encoded fields can contain bytes that a JSON request cannot represent.
         $body['shippingCountry'] = "P\xFF";
         $this->assertError($this->sendForm($body, 'application/json'), 409, 'shipping.country_invalid', false);
+        $this->assertSame(0, $this->resolutions);
 
         $response = $this->sendForm($body);
         $this->assertSame(303, $response->code());
@@ -3984,6 +3987,35 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame(1, $this->resolutions);
         $this->assertSame(1, $this->customizations);
         $this->assertCount(1, (new OrderPageStore($this->kirby))->orders());
+    }
+
+    #[DataProvider('checkoutSources')]
+    public function testStorefrontResumesTheOriginalEmbeddedFormWithoutUnrelatedSettings(CheckoutSource $checkoutSource): void
+    {
+        $this->restart(UiMode::Embedded, beforeApp: static function (TestWorkspace $workspace): void {
+            F::write($workspace->root() . '/content/products/products.en.txt', 'Title: Products');
+            F::write($workspace->root() . '/content/cart/cart.en.txt', 'Title: Cart');
+            Dir::copy(dirname(__DIR__, 2) . '/site/snippets', $workspace->root() . '/site/snippets');
+        });
+        $body = $this->submission($checkoutSource, formId: 'original');
+        $this->assertSame(201, $this->send($body)->code());
+        $this->followEmbeddedReturn();
+        $location = $this->kirby->request()->url()->toString();
+        $this->changeStoreConfiguration($checkoutSource === CheckoutSource::Cart
+            ? ['settings' => ['shippingZones' => false]]
+            : ['cart' => ['enabled' => 'invalid']]);
+        $this->setRequest($location);
+
+        $dom = new Dom(Snippet::load(dirname(__DIR__, 2) . '/site/templates/status.php', [
+            'kirby' => $this->kirby,
+            'site' => $this->kirby->site(),
+            'page' => new Page(['slug' => 'continue']),
+        ]));
+
+        $tokens = $dom->query('//form[@data-embedded-checkout="auto"]//input[@name="attemptToken"]/@value');
+        $this->assertSame($body['attemptToken'], $tokens->item(0)?->nodeValue);
+        $cartUrl = $this->kirby->page('cart')?->url();
+        $this->assertCount($checkoutSource === CheckoutSource::Cart ? 1 : 0, $dom->query('//a[@href="' . $cartUrl . '"]'));
     }
 
     public function testEmbeddedCartResumeOnlyNeedsTheSavedPurchaseAndPresentationSettings(): void

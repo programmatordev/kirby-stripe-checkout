@@ -28,6 +28,7 @@ try {
 snippet('layout', [
     'title' => $page->title(),
     'showCartSidebar' => false,
+    'showEditCart' => $cart !== null,
 ], slots: true);
 ?>
 <?php slot('content') ?>

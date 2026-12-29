@@ -1,10 +1,8 @@
 <?php
 
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
-use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
@@ -35,25 +33,20 @@ if ($checkoutResult?->reason() === CheckoutResultReason::HostedSuccess) {
 $checkoutSource = $checkoutResult?->resumableCheckoutSource();
 
 if ($checkoutSource !== null) {
-    if ($stripeCheckout->settings()->uiMode() !== UiMode::Embedded) {
-        $embeddedResumeMessage = 'This Checkout cannot be resumed while the store uses hosted mode.';
-    } else {
-        try {
-            $embeddedCheckoutBootstrap = $stripeCheckout->checkout($checkoutSource, formId: $checkoutResult->resumableFormId());
-        } catch (CheckoutInputException $error) {
-            $embeddedResumeMessage = match ([$error->errorCode(), $checkoutSource]) {
-                [CheckoutErrorCode::ATTEMPT_CONFLICT, CheckoutSource::Cart] => 'The cart changed after Checkout started. Return to the cart to start a new Checkout.',
-                default => 'This Checkout can no longer be resumed.',
-            };
-        } catch (ConfigurationException) {
-            $embeddedResumeMessage = 'This Checkout cannot be resumed until the store configuration is complete.';
-        }
+    try {
+        // A saved purchase can resume even when unrelated store settings prevent new purchases.
+        $embeddedCheckoutBootstrap = $stripeCheckout->checkout($checkoutSource, formId: $checkoutResult->resumableFormId());
+    } catch (CheckoutInputException) {
+        $embeddedResumeMessage = 'This Checkout can no longer be resumed.';
+    } catch (ConfigurationException) {
+        $embeddedResumeMessage = 'This Checkout cannot be resumed until the store configuration is complete.';
     }
 }
 
 snippet('layout', [
     'title' => $page->title(),
     'showCartSidebar' => $checkoutSource === null,
+    'showEditCart' => $embeddedCheckoutBootstrap?->checkoutSource() === CheckoutSource::Cart,
 ], slots: true);
 ?>
 <?php slot('content') ?>
@@ -77,7 +70,7 @@ snippet('layout', [
             <p class="notice">The payment method requires another customer action. This browser result contains the current provider instructions.</p>
         <?php endif ?>
     <?php endif ?>
-    <?php if ($embeddedCheckoutBootstrap !== null): ?>
+    <?php if ($embeddedCheckoutBootstrap?->isResuming()): ?>
         <h2>Resume Checkout</h2>
         <p class="checkout-note">The original Stripe Checkout Session is still open, so it can continue without creating another Order.</p>
         <?php snippet('embedded-checkout', ['checkoutBootstrap' => $embeddedCheckoutBootstrap]) ?>

@@ -19,15 +19,10 @@ final readonly class DirectSubmissionFactory
         DateTimeImmutable $acceptedAt,
         bool $issueNewAttempt = false,
     ): CheckoutSubmission {
-        $directSelection = $checkoutSubmissionInput->directSelection();
-        $checkoutResolver = $checkoutPreparationFactory->resolver;
-        $shippingContext = $checkoutResolver->directShippingContext($directSelection->shippingCountry);
         $newPurchase = $checkoutPreparationFactory->newPurchase(
-            selection: $directSelection,
+            selection: $checkoutSubmissionInput->directSelection(),
             browserAttemptContext: $browserAttempt->context(),
             destinations: $destinations,
-            checkoutContext: $checkoutResolver->directCheckoutContext($directSelection),
-            shippingContext: $shippingContext,
         );
 
         // A rejected selection must not consume a browser slot or evict another form.

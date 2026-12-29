@@ -9,11 +9,16 @@ use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 /** @var Kirby\Template\Slots $slots */
 /** @var Kirby\Content\Field|string|null $title */
 /** @var bool $showCartSidebar */
+/** @var bool $showEditCart */
 
 $documentTitle = isset($title) ? $title . ' — Test store' : 'Test store';
 $languageCode = $kirby->languageCode() ?? 'en';
-$cart = $site->stripeCheckout()->cart();
-$showCartSidebar = $cart !== null && ($showCartSidebar ?? true);
+
+try {
+    $cart = ($showCartSidebar ?? true) ? $site->stripeCheckout()->cart() : null;
+} catch (ConfigurationException) {
+    $cart = null;
+}
 
 try {
     $settings = $site->stripeCheckout()->settings();
@@ -35,10 +40,10 @@ try {
         <a class="brand" href="<?= esc($site->url(), 'attr') ?>">Test store<span>Kirby × Stripe Checkout</span></a>
         <nav aria-label="Store navigation">
             <a href="<?= esc($site->find('products')?->url(), 'attr') ?>">Products</a>
-            <?php if ($showCartSidebar): ?>
+            <?php if ($cart !== null): ?>
                 <a href="#cart" data-open-cart>Cart</a>
-            <?php elseif ($cart !== null): ?>
-                <a href="<?= esc($site->find('cart')?->url(), 'attr') ?>">Edit cart</a>
+            <?php elseif (($showEditCart ?? false) && ($cartPage = $site->find('cart'))): ?>
+                <a href="<?= esc($cartPage->url(), 'attr') ?>">Edit cart</a>
             <?php endif ?>
             <details class="test-menu">
                 <summary>Test pages</summary>
@@ -64,10 +69,10 @@ try {
             <span><?= esc(ucfirst($settings->priceSource()->value)) ?> prices in <?= esc($settings->currency() ?? 'Currency not set') ?></span>
         <?php endif ?>
     </div>
-    <div class="store-layout <?= $showCartSidebar ? '' : 'without-cart' ?>">
+    <div class="store-layout <?= $cart !== null ? '' : 'without-cart' ?>">
         <?php snippet('checkout-form-script') ?>
         <main id="content" tabindex="-1"><?= $slots->content() ?></main>
-        <?php if ($showCartSidebar): ?>
+        <?php if ($cart !== null): ?>
             <aside id="cart" class="cart-sidebar" aria-label="Shopping cart" data-cart-sidebar>
                 <?php snippet('cart', ['cart' => $cart, 'site' => $site]) ?>
                 <?php // Keep the live region outside the replaced fragment so announcements remain reliable.?>
@@ -85,7 +90,7 @@ try {
             <span><?= $settings->uiMode() === UiMode::Hosted ? 'Hosted Checkout is available from the cart and product pages.' : 'Embedded Checkout is available from its test and product pages.' ?></span>
         <?php endif ?>
     </footer>
-    <?php if ($showCartSidebar): ?>
+    <?php if ($cart !== null): ?>
         <noscript><p class="notice">Cart controls need JavaScript in this development storefront.</p></noscript>
     <?php endif ?>
 </body>

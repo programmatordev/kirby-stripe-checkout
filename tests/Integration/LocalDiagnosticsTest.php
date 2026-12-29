@@ -631,6 +631,17 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(['checkout', 'webhook', 'order_sync', 'housekeeping_recovery'], $retention->affectedOperations());
     }
 
+    public function testMissingServerKeyAffectsTheCartWithStripePrices(): void
+    {
+        $kirby = $this->kirby->clone(['options' => [
+            'programmatordev.stripe-checkout.settings.priceSource' => 'stripe',
+            'programmatordev.stripe-checkout.settings.currency' => 'EUR',
+        ]]);
+        $checks = $this->checks((new LocalDiagnostics($kirby))->report());
+
+        $this->assertContains('cart', $checks['secretKey']->affectedOperations());
+    }
+
     public function testInvalidServerKeyDoesNotHideMissingCheckoutDestinations(): void
     {
         $kirby = $this->kirby->clone(['options' => [
@@ -642,6 +653,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $checks = $this->checks((new LocalDiagnostics($kirby))->report());
 
         $this->assertSame('stripe.secretKey', $checks['configuration.secretKey']->context()['path']);
+        $this->assertContains('cart', $checks['configuration.secretKey']->affectedOperations());
         $this->assertSame(DiagnosticStatus::NotVerifiable, $checks['secretKey']->status());
         $this->assertArrayNotHasKey('prices', $checks);
         $this->assertSame('destination.missing', $checks['successDestination']->messageKey());

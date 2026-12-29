@@ -149,7 +149,7 @@ final class LocalDiagnostics
             }
         }
 
-        $checks = $this->configurationFailures($errors);
+        $checks = $this->configurationFailures($errors, $settings);
 
         if ($checks === [] && $settings !== null) {
             $checks[] = $this->check('configuration', DiagnosticStatus::Pass, 'configuration.ready');
@@ -189,7 +189,7 @@ final class LocalDiagnostics
      * @param array<string, ConfigurationException> $errors
      * @return list<DiagnosticCheck>
      */
-    private function configurationFailures(array $errors): array
+    private function configurationFailures(array $errors, ?Settings $settings): array
     {
         $failures = [];
 
@@ -207,7 +207,7 @@ final class LocalDiagnostics
 
             $affectedOperations = match ($section) {
                 'settings' => [AffectedOperation::CART, AffectedOperation::CHECKOUT, ...AffectedOperation::RETENTION_POLICY_OPERATIONS],
-                'secretKey' => AffectedOperation::STRIPE_SERVER_OPERATIONS,
+                'secretKey' => $this->secretKeyOperations($settings),
                 'publishableKey' => [AffectedOperation::CHECKOUT],
                 'webhookSecret' => [AffectedOperation::CHECKOUT, AffectedOperation::WEBHOOK],
                 'cart' => [AffectedOperation::CART],
@@ -233,6 +233,14 @@ final class LocalDiagnostics
         return array_values($failures);
     }
 
+    /** @return list<string> */
+    private function secretKeyOperations(?Settings $settings): array
+    {
+        return $settings?->priceSource() === PriceSource::Stripe
+            ? [AffectedOperation::CART, ...AffectedOperation::STRIPE_SERVER_OPERATIONS]
+            : AffectedOperation::STRIPE_SERVER_OPERATIONS;
+    }
+
     /**
      * @param array<string, ConfigurationException> $errors
      * @return list<DiagnosticCheck>
@@ -247,7 +255,7 @@ final class LocalDiagnostics
                     code: 'secretKey',
                     configured: $stripe->hasSecretKey(),
                     mode: $stripe->secretKeyMode(),
-                    affectedOperations: AffectedOperation::STRIPE_SERVER_OPERATIONS,
+                    affectedOperations: $this->secretKeyOperations($settings),
                 ),
             isset($errors['publishableKey'])
                 ? $this->check('publishableKey', DiagnosticStatus::NotVerifiable, 'credential.unknown')

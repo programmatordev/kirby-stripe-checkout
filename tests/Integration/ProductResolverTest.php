@@ -604,7 +604,7 @@ final class ProductResolverTest extends KirbyTestCase
             $cart->add($page->id());
             $this->fail('The Cart accepted a product with an unresolved image.');
         } catch (CartException $error) {
-            $this->assertSame('cart.product_unavailable', $error->errorCode());
+            $this->assertSame('cart.provider_unavailable', $error->errorCode());
             $this->assertTrue($this->stripeCheckout()->cart()?->isEmpty());
         }
     }

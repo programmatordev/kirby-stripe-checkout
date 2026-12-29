@@ -7,14 +7,11 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 use DateTimeImmutable;
 use Kirby\Session\Session;
 use ProgrammatorDev\StripeCheckout\Cart\CartErrorCode;
-use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartStoreInterface;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
-use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Kirby\SessionWriteLock;
-use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 
 /** @internal */
 final readonly class CartSubmissionFactory
@@ -58,17 +55,10 @@ final readonly class CartSubmissionFactory
             throw new CheckoutInputException(CheckoutErrorCode::ATTEMPT_CLOSED);
         }
 
-        $checkoutResolver = $checkoutPreparationFactory->resolver;
-        $shippingContext = $checkoutResolver->shippingContext($cartSnapshot->shippingCountry());
         $newPurchase = $checkoutPreparationFactory->newPurchase(
             selection: $cartSnapshot,
             browserAttemptContext: $browserAttemptContext,
             destinations: $destinations,
-            checkoutContext: $checkoutResolver->purchaseContext(
-                array_map(static fn(CartEntry $entry): ProductRequest => $entry->request(), $cartSnapshot->entries()),
-                CheckoutSource::Cart,
-            ),
-            shippingContext: $shippingContext,
         );
 
         // Hooks can change the Cart while we resolve products or shipping.

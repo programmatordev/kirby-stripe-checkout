@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
+use ProgrammatorDev\StripeCheckout\Cart\Internal\CartEntry;
 use ProgrammatorDev\StripeCheckout\Cart\Internal\CartSnapshot;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
+use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Exception\CheckoutInputException;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequestContext;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderNumberFormatter;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
+use ProgrammatorDev\StripeCheckout\Product\ProductRequest;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingErrorCode;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuoteStatus;
@@ -20,7 +23,7 @@ use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuoteStatus;
 final readonly class CheckoutPreparationFactory
 {
     public function __construct(
-        public CheckoutResolver $resolver,
+        private CheckoutResolver $resolver,
         private OrderNumberFormatter $orderNumbers,
         private SessionRequestBuilder $requestBuilder,
         private SessionRequestCustomizer $requestCustomizer,
@@ -30,9 +33,19 @@ final readonly class CheckoutPreparationFactory
         CartSnapshot|DirectSelection $selection,
         BrowserAttemptContext $browserAttemptContext,
         CheckoutDestinations $destinations,
-        CheckoutContext $checkoutContext,
-        ShippingContext $shippingContext,
     ): NewPurchase {
+        // Validate the country before resolving products or running purchase hooks.
+        if ($selection instanceof CartSnapshot) {
+            $shippingContext = $this->resolver->shippingContext($selection->shippingCountry());
+            $checkoutContext = $this->resolver->purchaseContext(
+                array_map(static fn(CartEntry $entry): ProductRequest => $entry->request(), $selection->entries()),
+                CheckoutSource::Cart,
+            );
+        } else {
+            $shippingContext = $this->resolver->directShippingContext($selection->shippingCountry);
+            $checkoutContext = $this->resolver->directCheckoutContext($selection);
+        }
+
         // Check shipping before binding so the customer can correct the country on the same form.
         $initiatingShippingSnapshot = $this->initiatingShippingSnapshot($checkoutContext, $shippingContext);
 
