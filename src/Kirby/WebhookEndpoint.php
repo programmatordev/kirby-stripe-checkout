@@ -260,7 +260,7 @@ final class WebhookEndpoint
                     $refundSnapshot = RefundSnapshot::fromArray(OrderData::map($item));
 
                     if ($refundSnapshot->stripeRefundId() === $eventEnvelope->resourceId) {
-                        $reconciliationEvent = ReconciliationEvent::fromRefund($stripeEvent, $refundSnapshot, $credentialMode);
+                        $reconciliationEvent = ReconciliationEvent::fromFinancialSnapshot($stripeEvent, $refundSnapshot, $credentialMode);
                         /** @var list<array<string, mixed>> $stripeEvents */
                         $stripeEvents = $orderData['events'] ?? [];
 
@@ -278,7 +278,7 @@ final class WebhookEndpoint
                     $disputeSnapshot = DisputeSnapshot::fromArray(OrderData::map($item));
 
                     if ($disputeSnapshot->stripeDisputeId() === $eventEnvelope->resourceId) {
-                        $reconciliationEvent = ReconciliationEvent::fromDispute($stripeEvent, $disputeSnapshot, $credentialMode);
+                        $reconciliationEvent = ReconciliationEvent::fromFinancialSnapshot($stripeEvent, $disputeSnapshot, $credentialMode);
                         /** @var list<array<string, mixed>> $stripeEvents */
                         $stripeEvents = $orderData['events'] ?? [];
 

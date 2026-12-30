@@ -82,7 +82,7 @@ final class RefundRetriever
         return new RefundCorrelation(
             orderPageUuid: $orderPageUuid,
             refundSnapshot: $refundSnapshot,
-            reconciliationEvent: ReconciliationEvent::fromRefund($stripeEvent, $refundSnapshot, $credentialMode),
+            reconciliationEvent: ReconciliationEvent::fromFinancialSnapshot($stripeEvent, $refundSnapshot, $credentialMode),
         );
     }
 

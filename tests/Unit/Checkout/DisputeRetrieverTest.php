@@ -56,6 +56,15 @@ final class DisputeRetrieverTest extends TestCase
         yield 'funds reinstated' => [Event::CHARGE_DISPUTE_FUNDS_REINSTATED];
     }
 
+    public function testRejectsAnEventWithADifferentChargeFromTheCurrentDispute(): void
+    {
+        $disputeRetriever = new DisputeRetriever($this->gateway($this->dispute()));
+        $stripeEvent = $this->event($this->dispute(chargeId: 'ch_other'));
+
+        $this->expectException(OrderDataException::class);
+        $disputeRetriever->correlate($stripeEvent, CredentialMode::Test);
+    }
+
     public function testUsesTheChargeBacklinkWhenTheDisputeOmitsItsPaymentIntent(): void
     {
         $dispute = $this->dispute(paymentIntentId: null, chargeId: 'ch_older');

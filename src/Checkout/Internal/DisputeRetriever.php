@@ -84,7 +84,7 @@ final class DisputeRetriever
         return new DisputeCorrelation(
             orderPageUuid: $orderPageUuid,
             disputeSnapshot: $disputeSnapshot,
-            reconciliationEvent: ReconciliationEvent::fromDispute($stripeEvent, $disputeSnapshot, $credentialMode),
+            reconciliationEvent: ReconciliationEvent::fromFinancialSnapshot($stripeEvent, $disputeSnapshot, $credentialMode),
         );
     }
 

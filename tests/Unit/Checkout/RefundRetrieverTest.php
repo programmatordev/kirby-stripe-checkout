@@ -52,6 +52,17 @@ final class RefundRetrieverTest extends TestCase
         yield 'failed' => [Event::REFUND_FAILED];
     }
 
+    public function testRejectsAnEventWithADifferentCurrencyFromTheCurrentRefund(): void
+    {
+        $refundRetriever = new RefundRetriever($this->gateway($this->refund()));
+        $eventRefund = $this->refund();
+        $eventRefund['currency'] = 'usd';
+        $stripeEvent = $this->event($eventRefund);
+
+        $this->expectException(OrderDataException::class);
+        $refundRetriever->correlate($stripeEvent, CredentialMode::Test);
+    }
+
     public function testUsesTheChargeBacklinkWhenTheRefundOmitsItsPaymentIntent(): void
     {
         $refund = $this->refund(paymentIntentId: null, chargeId: 'ch_older');

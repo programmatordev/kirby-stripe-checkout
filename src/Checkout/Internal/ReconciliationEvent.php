@@ -65,7 +65,7 @@ final readonly class ReconciliationEvent
     private static function resourceEnvelope(Event $stripeEvent, CredentialMode $credentialMode, string $objectName, array $types): self
     {
         $data = $stripeEvent->toArray();
-        $object = self::financialObject($stripeEvent);
+        $object = self::eventObject($data);
         $id = OrderData::string($data['id'] ?? null);
         $type = OrderData::string($data['type'] ?? null);
         $createdAt = OrderData::integer($data['created'] ?? null);
@@ -104,57 +104,39 @@ final readonly class ReconciliationEvent
         );
     }
 
-    public static function fromRefund(Event $stripeEvent, RefundSnapshot $refundSnapshot, CredentialMode $credentialMode): self
-    {
-        $eventEnvelope = self::refundEnvelope($stripeEvent, $credentialMode);
-        $object = self::financialObject($stripeEvent);
+    /**
+     * Stripe freezes Event data at creation, so a late delivery can carry an outdated status.
+     * Check the resource ID, currency and any supplied parent IDs against the snapshot.
+     * https://docs.stripe.com/api/events/object#event_object-api_version
+     */
+    public static function fromFinancialSnapshot(
+        Event $stripeEvent,
+        RefundSnapshot|DisputeSnapshot $snapshot,
+        CredentialMode $credentialMode,
+    ): self {
+        if ($snapshot instanceof RefundSnapshot) {
+            $eventEnvelope = self::refundEnvelope($stripeEvent, $credentialMode);
+            $resourceId = $snapshot->stripeRefundId();
+        } else {
+            $eventEnvelope = self::disputeEnvelope($stripeEvent, $credentialMode);
+            $resourceId = $snapshot->stripeDisputeId();
+        }
 
-        if ($eventEnvelope->resourceId !== $refundSnapshot->stripeRefundId()) {
+        if ($eventEnvelope->resourceId !== $resourceId) {
             throw new OrderDataException();
         }
 
-        if (strtoupper(OrderData::string($object['currency'] ?? null)) !== $refundSnapshot->amount()->getCurrency()->getCurrencyCode()) {
+        $object = self::eventObject($stripeEvent->toArray());
+
+        if (strtoupper(OrderData::string($object['currency'] ?? null)) !== $snapshot->amount()->getCurrency()->getCurrencyCode()) {
             throw new OrderDataException();
         }
 
-        if (isset($object['payment_intent']) && $object['payment_intent'] !== $refundSnapshot->stripePaymentIntentId()) {
+        if (isset($object['payment_intent']) && $object['payment_intent'] !== $snapshot->stripePaymentIntentId()) {
             throw new OrderDataException();
         }
 
-        if (isset($object['charge']) && $object['charge'] !== $refundSnapshot->stripeChargeId()) {
-            throw new OrderDataException();
-        }
-
-        return new self(
-            id: $eventEnvelope->id,
-            type: $eventEnvelope->type,
-            createdAt: $eventEnvelope->createdAt,
-            resourceId: $eventEnvelope->resourceId,
-            nextAction: null,
-            stripePaymentIntentId: $refundSnapshot->stripePaymentIntentId(),
-            stripeChargeId: $refundSnapshot->stripeChargeId(),
-        );
-    }
-
-    /** Historical payloads establish identity and parents; current reads supply status, amount, evidence and balance facts. */
-    public static function fromDispute(Event $stripeEvent, DisputeSnapshot $disputeSnapshot, CredentialMode $credentialMode): self
-    {
-        $eventEnvelope = self::disputeEnvelope($stripeEvent, $credentialMode);
-        $object = self::financialObject($stripeEvent);
-
-        if ($eventEnvelope->resourceId !== $disputeSnapshot->stripeDisputeId()) {
-            throw new OrderDataException();
-        }
-
-        if (strtoupper(OrderData::string($object['currency'] ?? null)) !== $disputeSnapshot->amount()->getCurrency()->getCurrencyCode()) {
-            throw new OrderDataException();
-        }
-
-        if (isset($object['payment_intent']) && $object['payment_intent'] !== $disputeSnapshot->stripePaymentIntentId()) {
-            throw new OrderDataException();
-        }
-
-        if (isset($object['charge']) && $object['charge'] !== $disputeSnapshot->stripeChargeId()) {
+        if (isset($object['charge']) && $object['charge'] !== $snapshot->stripeChargeId()) {
             throw new OrderDataException();
         }
 
@@ -164,8 +146,8 @@ final readonly class ReconciliationEvent
             createdAt: $eventEnvelope->createdAt,
             resourceId: $eventEnvelope->resourceId,
             nextAction: null,
-            stripePaymentIntentId: $disputeSnapshot->stripePaymentIntentId(),
-            stripeChargeId: $disputeSnapshot->stripeChargeId(),
+            stripePaymentIntentId: $snapshot->stripePaymentIntentId(),
+            stripeChargeId: $snapshot->stripeChargeId(),
         );
     }
 
@@ -180,19 +162,7 @@ final readonly class ReconciliationEvent
         $type = OrderData::string($data['type'] ?? null);
         $id = OrderData::string($data['id'] ?? null);
         $created = OrderData::integer($data['created'] ?? null);
-        $eventData = $data['data'] ?? null;
-
-        if (is_array($eventData) === false) {
-            throw new OrderDataException();
-        }
-
-        $object = $eventData['object'] ?? null;
-
-        if (is_array($object) === false) {
-            throw new OrderDataException();
-        }
-
-        // Validate the selected envelope, not the full provider graph; action details use their own JSON boundary below.
+        $object = self::eventObject($data);
         $metadata = OrderData::map($object['metadata'] ?? null);
         $liveMode = OrderData::boolean($data['livemode'] ?? null);
         $isAction = $type === Event::PAYMENT_INTENT_REQUIRES_ACTION;
@@ -261,22 +231,26 @@ final readonly class ReconciliationEvent
         return new self($id, $type, $created, $resourceId, PaymentAction::fromArray($action));
     }
 
-    /** @return array<array-key, mixed> Selected fields are validated by the financial envelope/correlation rules. */
-    private static function financialObject(Event $stripeEvent): array
+    /**
+     * The Event can contain unrelated provider data. Each caller validates only the fields it uses.
+     *
+     * @param array<array-key, mixed> $data
+     * @return array<array-key, mixed>
+     */
+    private static function eventObject(array $data): array
     {
-        $data = $stripeEvent->toArray()['data'] ?? null;
+        $eventData = $data['data'] ?? null;
 
-        if (is_array($data) === false) {
+        if (is_array($eventData) === false) {
             throw new OrderDataException();
         }
 
-        $object = $data['object'] ?? null;
+        $object = $eventData['object'] ?? null;
 
         if (is_array($object) === false) {
             throw new OrderDataException();
         }
 
-        // The Event can contain unrelated provider graphs; only the fields used above belong to this boundary.
         return $object;
     }
 }
