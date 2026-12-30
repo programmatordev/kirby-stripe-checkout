@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use Kirby\Cms\App;
+use Kirby\Panel\Response\RequestResponse;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\ReconciliationOutcome;
 use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticsErrorCode;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
@@ -41,49 +42,39 @@ final class OperationalRequests
     /** @return list<array<string, mixed>> */
     public static function definition(App $kirby): array
     {
-        // Kirby rebinds Panel route closures to the matched Route object.
+        // Capture the private method before Kirby rebinds each action to the matched Route.
+        $respond = self::requestResponse(...);
+
         return [[
             'pattern' => 'stripe-checkout/orders/(:any)/sync',
             'method' => 'POST',
-            'action' => function (string $orderId) use ($kirby): array {
-                return OperationalRequests::syncOrder($kirby, $orderId);
-            },
+            'action' => fn(string $orderId): RequestResponse => $respond(OperationalRequests::syncOrder($kirby, $orderId)),
         ], [
             'pattern' => 'stripe-checkout/orders/(:any)/deliveries/(:any)/retry',
             'method' => 'POST',
-            'action' => function (string $orderId, string $deliveryId) use ($kirby): array {
-                return OperationalRequests::retryFailedDelivery($kirby, $orderId, $deliveryId);
-            },
+            'action' => fn(string $orderId, string $deliveryId): RequestResponse => $respond(
+                OperationalRequests::retryFailedDelivery($kirby, $orderId, $deliveryId),
+            ),
         ], [
             'pattern' => 'stripe-checkout/orders/(:any)',
             'method' => 'DELETE',
-            'action' => function (string $orderId) use ($kirby): array {
-                return OperationalRequests::deleteOrder($kirby, $orderId);
-            },
+            'action' => fn(string $orderId): RequestResponse => $respond(OperationalRequests::deleteOrder($kirby, $orderId)),
         ], [
             'pattern' => 'stripe-checkout/diagnostics/run',
             'method' => 'POST',
-            'action' => function () use ($kirby): array {
-                return OperationalRequests::runDiagnostics($kirby);
-            },
+            'action' => fn(): RequestResponse => $respond(OperationalRequests::runDiagnostics($kirby)),
         ], [
             'pattern' => 'stripe-checkout/diagnostics/prices/refresh',
             'method' => 'POST',
-            'action' => function () use ($kirby): array {
-                return OperationalRequests::refreshPrices($kirby);
-            },
+            'action' => fn(): RequestResponse => $respond(OperationalRequests::refreshPrices($kirby)),
         ], [
             'pattern' => 'stripe-checkout/diagnostics/tax-codes/refresh',
             'method' => 'POST',
-            'action' => function () use ($kirby): array {
-                return OperationalRequests::refreshTaxCodes($kirby);
-            },
+            'action' => fn(): RequestResponse => $respond(OperationalRequests::refreshTaxCodes($kirby)),
         ], [
             'pattern' => 'stripe-checkout/housekeeping/run',
             'method' => 'POST',
-            'action' => function () use ($kirby): array {
-                return OperationalRequests::runHousekeeping($kirby);
-            },
+            'action' => fn(): RequestResponse => $respond(OperationalRequests::runHousekeeping($kirby)),
         ]];
     }
 
@@ -313,6 +304,16 @@ final class OperationalRequests
             operationStatus: self::STATUS_SUCCESS,
             result: ['catalogueStatus' => $catalogueState->status()],
         );
+    }
+
+    /**
+     * Kirby sends plain arrays with HTTP 200. Dialogs consume the operation result directly.
+     *
+     * @param array{code: int, ...} $result
+     */
+    private static function requestResponse(array $result): RequestResponse
+    {
+        return new RequestResponse($result, $result['code']);
     }
 
     /** @return array{code: int, status: string, result: null, error: array{code: string, retryable: bool}} */

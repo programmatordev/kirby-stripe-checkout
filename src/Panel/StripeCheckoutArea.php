@@ -561,7 +561,7 @@ final class StripeCheckoutArea
             return [
                 'event' => 'page.delete',
                 'message' => self::translate('orders.actions.deleteSucceeded'),
-                'redirect' => Panel::url('stripe-checkout') . '?tab=' . self::TAB_ORDERS,
+                'redirect' => $kirby->panel()->url('stripe-checkout', ['query' => ['tab' => self::TAB_ORDERS]]),
             ];
         }
 
