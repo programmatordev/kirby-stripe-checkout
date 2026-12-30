@@ -690,6 +690,7 @@ final class ProductResolverTest extends KirbyTestCase
                             name: 'External catalogue product',
                             requiresShipping: $context->settings()->defaultRequiresShipping() ?? false,
                             price: new Price(Money::of('9.50', 'EUR')),
+                            description: "  First line\nSecond line\n",
                         );
                     },
                 ],
@@ -698,6 +699,7 @@ final class ProductResolverTest extends KirbyTestCase
         $product = $this->stripeCheckout()->product('catalogue:42');
 
         $this->assertSame('External catalogue product', $product->name());
+        $this->assertSame("  First line\nSecond line\n", $product->description());
         $this->assertSame('catalogue:42', $product->reference());
     }
 

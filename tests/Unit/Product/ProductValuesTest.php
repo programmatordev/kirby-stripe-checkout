@@ -19,6 +19,27 @@ use ProgrammatorDev\StripeCheckout\Product\SelectedOption;
 
 final class ProductValuesTest extends TestCase
 {
+    public function testEmptyDescriptionIsTreatedAsOmitted(): void
+    {
+        $product = new Product('product', 'Shirt', description: '');
+
+        $this->assertNull($product->description());
+    }
+
+    public function testLongUtf8DescriptionPreservesFormatting(): void
+    {
+        $description = str_repeat("Café\tMenu\n", 600);
+        $product = new Product('product', 'Shirt', description: $description);
+
+        $this->assertSame($description, $product->description());
+    }
+
+    public function testDescriptionRejectsInvalidUtf8(): void
+    {
+        $this->expectException(InvalidProductException::class);
+        new Product('product', 'Shirt', description: "Invalid\xff");
+    }
+
     #[DataProvider('invalidSnapshotText')]
     public function testProductNamesRejectTextThatCannotEnterAnOrderSnapshot(string $text): void
     {

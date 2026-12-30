@@ -30,7 +30,7 @@ final class PriceResolverTest extends TestCase
 
     public function testFreshResolutionReturnsAuthoritativePriceAndProductFacts(): void
     {
-        $priceRecord = self::record();
+        $priceRecord = self::record(productDescription: "Heavy canvas.\r\nMachine washable.\r\n");
         $priceProvider = new FakePriceProvider(prices: [$priceRecord->priceId => $priceRecord]);
         $stripePrice = (new PriceResolver($priceProvider))->resolve($priceRecord->priceId, 'EUR');
 
@@ -38,6 +38,7 @@ final class PriceResolverTest extends TestCase
         $this->assertSame('price_standard', $stripePrice->priceId());
         $this->assertSame('prod_standard', $stripePrice->productId());
         $this->assertSame('Canvas bag', $stripePrice->name());
+        $this->assertSame("Heavy canvas.\r\nMachine washable.\r\n", $stripePrice->description());
         $this->assertSame('16.00', $stripePrice->price()->getAmount()->toString());
         $this->assertSame('EUR', $stripePrice->price()->getCurrency()->getCurrencyCode());
         $this->assertSame('exclusive', $stripePrice->taxBehavior());

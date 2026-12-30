@@ -40,12 +40,7 @@ final class ProductData
             return null;
         }
 
-        // Descriptions can span lines. Keep identifiers and other single-line fields strict.
-        if (is_string($value) === false || trim($value) !== $value || strlen($value) > 5000) {
-            throw new InvalidProductException();
-        }
-
-        if (TextValidator::isSingleLine(str_replace(["\r", "\n"], '', $value)) === false) {
+        if (TextValidator::isUtf8($value) === false) {
             throw new InvalidProductException();
         }
 
