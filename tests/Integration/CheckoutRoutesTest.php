@@ -3992,11 +3992,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
     #[DataProvider('checkoutSources')]
     public function testStorefrontResumesTheOriginalEmbeddedFormWithoutUnrelatedSettings(CheckoutSource $checkoutSource): void
     {
-        $this->restart(UiMode::Embedded, beforeApp: static function (TestWorkspace $workspace): void {
-            F::write($workspace->root() . '/content/products/products.en.txt', 'Title: Products');
-            F::write($workspace->root() . '/content/cart/cart.en.txt', 'Title: Cart');
-            Dir::copy(dirname(__DIR__, 2) . '/site/snippets', $workspace->root() . '/site/snippets');
-        });
+        $this->restartEmbeddedStorefront();
         $body = $this->submission($checkoutSource, formId: 'original');
         $this->assertSame(201, $this->send($body)->code());
         $this->followEmbeddedReturn();
@@ -4006,16 +4002,25 @@ final class CheckoutRoutesTest extends KirbyTestCase
             : ['cart' => ['enabled' => 'invalid']]);
         $this->setRequest($location);
 
-        $dom = new Dom(Snippet::load(dirname(__DIR__, 2) . '/site/templates/status.php', [
-            'kirby' => $this->kirby,
-            'site' => $this->kirby->site(),
-            'page' => new Page(['slug' => 'continue']),
-        ]));
-
+        $dom = $this->renderCheckoutResult();
         $tokens = $dom->query('//form[@data-embedded-checkout="auto"]//input[@name="attemptToken"]/@value');
         $this->assertSame($body['attemptToken'], $tokens->item(0)?->nodeValue);
         $cartUrl = $this->kirby->page('cart')?->url();
         $this->assertCount($checkoutSource === CheckoutSource::Cart ? 1 : 0, $dom->query('//a[@href="' . $cartUrl . '"]'));
+    }
+
+    public function testStorefrontLinksBackToTheChangedCartInsteadOfResumingEmbeddedCheckout(): void
+    {
+        $this->restartEmbeddedStorefront();
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        (new StripeCheckout($this->kirby))->cart()?->add('product');
+        $this->followEmbeddedReturn();
+
+        $dom = $this->renderCheckoutResult();
+        $cartUrl = $this->kirby->page('cart')?->url();
+        $this->assertCount(1, $dom->query('//a[@href="' . $cartUrl . '"]'));
+        $this->assertCount(0, $dom->query('//form[@data-embedded-checkout="auto"]'));
     }
 
     public function testEmbeddedCartResumeOnlyNeedsTheSavedPurchaseAndPresentationSettings(): void
@@ -4636,6 +4641,24 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertInstanceOf(Response::class, $response);
 
         return $response;
+    }
+
+    private function restartEmbeddedStorefront(): void
+    {
+        $this->restart(UiMode::Embedded, beforeApp: static function (TestWorkspace $workspace): void {
+            F::write($workspace->root() . '/content/products/products.en.txt', 'Title: Products');
+            F::write($workspace->root() . '/content/cart/cart.en.txt', 'Title: Cart');
+            Dir::copy(dirname(__DIR__, 2) . '/site/snippets', $workspace->root() . '/site/snippets');
+        });
+    }
+
+    private function renderCheckoutResult(): Dom
+    {
+        return new Dom(Snippet::load(dirname(__DIR__, 2) . '/site/templates/status.php', [
+            'kirby' => $this->kirby,
+            'site' => $this->kirby->site(),
+            'page' => new Page(['slug' => 'continue']),
+        ]));
     }
 
     private function followEmbeddedReturn(): void

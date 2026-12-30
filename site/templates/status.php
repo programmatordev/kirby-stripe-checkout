@@ -46,7 +46,7 @@ if ($checkoutSource !== null) {
 snippet('layout', [
     'title' => $page->title(),
     'showCartSidebar' => $checkoutSource === null,
-    'showEditCart' => $embeddedCheckoutBootstrap?->checkoutSource() === CheckoutSource::Cart,
+    'showEditCart' => $checkoutSource === CheckoutSource::Cart,
 ], slots: true);
 ?>
 <?php slot('content') ?>
