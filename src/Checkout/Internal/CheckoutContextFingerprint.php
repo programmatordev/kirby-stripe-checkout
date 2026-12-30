@@ -21,38 +21,8 @@ final class CheckoutContextFingerprint
 {
     public static function fromCheckout(CheckoutContext $checkoutContext): string
     {
-        $items = array_map(
-            static fn(CheckoutLineItem $checkoutLineItem): array => [
-                'reference' => $checkoutLineItem->productReference(),
-                'variantId' => $checkoutLineItem->variantId(),
-                'sku' => $checkoutLineItem->sku(),
-                'quantity' => $checkoutLineItem->quantity(),
-                'price' => (string) $checkoutLineItem->price()->getAmount(),
-                'subtotal' => (string) $checkoutLineItem->subtotal()->getAmount(),
-                'requiresShipping' => $checkoutLineItem->requiresShipping(),
-                'options' => array_map(
-                    static fn(SelectedOption $option): array => [
-                        'optionId' => $option->optionId(),
-                        'optionName' => $option->optionName(),
-                        'valueId' => $option->valueId(),
-                        'valueName' => $option->valueName(),
-                    ],
-                    $checkoutLineItem->options(),
-                ),
-                'metadata' => $checkoutLineItem->metadata(),
-                'name' => $checkoutLineItem->name(),
-                'description' => $checkoutLineItem->description(),
-                'images' => $checkoutLineItem->imageUrls(),
-                'priceSource' => $checkoutLineItem->priceSource()->value,
-                'stripePriceId' => $checkoutLineItem->stripePriceId(),
-                'stripeProductId' => $checkoutLineItem->stripeProductId(),
-                'taxCode' => $checkoutLineItem->taxCode()?->id(),
-            ],
-            $checkoutContext->items(),
-        );
-
         return self::fingerprint(
-            items: $items,
+            items: $checkoutContext->items(),
             languageCode: $checkoutContext->languageCode(),
             userUuid: $checkoutContext->userUuid(),
             checkoutSource: $checkoutContext->checkoutSource()->value,
@@ -64,40 +34,8 @@ final class CheckoutContextFingerprint
 
     public static function fromOrder(OrderCreationContext $orderCreationContext): string
     {
-        // Match fromCheckout's purchase projection.
-        // Including persistence-only fields would invalidate the same shipping quote after snapshotting.
-        $items = array_map(
-            static fn(InitiatingLineItemSnapshot $initiatingLineItemSnapshot): array => [
-                'reference' => $initiatingLineItemSnapshot->productReference(),
-                'variantId' => $initiatingLineItemSnapshot->variantId(),
-                'sku' => $initiatingLineItemSnapshot->sku(),
-                'quantity' => $initiatingLineItemSnapshot->quantity(),
-                'price' => (string) $initiatingLineItemSnapshot->price()->getAmount(),
-                'subtotal' => (string) $initiatingLineItemSnapshot->subtotal()->getAmount(),
-                'requiresShipping' => $initiatingLineItemSnapshot->requiresShipping(),
-                'options' => array_map(
-                    static fn(SelectedOption $option): array => [
-                        'optionId' => $option->optionId(),
-                        'optionName' => $option->optionName(),
-                        'valueId' => $option->valueId(),
-                        'valueName' => $option->valueName(),
-                    ],
-                    $initiatingLineItemSnapshot->options(),
-                ),
-                'metadata' => $initiatingLineItemSnapshot->metadata(),
-                'name' => $initiatingLineItemSnapshot->name(),
-                'description' => $initiatingLineItemSnapshot->description(),
-                'images' => $initiatingLineItemSnapshot->imageUrls(),
-                'priceSource' => $initiatingLineItemSnapshot->priceSource()->value,
-                'stripePriceId' => $initiatingLineItemSnapshot->stripePriceId(),
-                'stripeProductId' => $initiatingLineItemSnapshot->stripeProductId(),
-                'taxCode' => $initiatingLineItemSnapshot->taxCode()?->id(),
-            ],
-            $orderCreationContext->lineItems(),
-        );
-
         return self::fingerprint(
-            items: $items,
+            items: $orderCreationContext->lineItems(),
             languageCode: $orderCreationContext->languageCode(),
             userUuid: $orderCreationContext->userUuid(),
             checkoutSource: $orderCreationContext->checkoutSource()->value,
@@ -108,7 +46,42 @@ final class CheckoutContextFingerprint
     }
 
     /**
-     * @param list<array<string, mixed>> $items
+     * Only include facts shared by Checkout and the frozen Order so the same shipping quote remains valid.
+     *
+     * @return array<string, mixed>
+     */
+    private static function lineItem(CheckoutLineItem|InitiatingLineItemSnapshot $lineItem): array
+    {
+        return [
+            'reference' => $lineItem->productReference(),
+            'variantId' => $lineItem->variantId(),
+            'sku' => $lineItem->sku(),
+            'quantity' => $lineItem->quantity(),
+            'price' => (string) $lineItem->price()->getAmount(),
+            'subtotal' => (string) $lineItem->subtotal()->getAmount(),
+            'requiresShipping' => $lineItem->requiresShipping(),
+            'options' => array_map(
+                static fn(SelectedOption $selectedOption): array => [
+                    'optionId' => $selectedOption->optionId(),
+                    'optionName' => $selectedOption->optionName(),
+                    'valueId' => $selectedOption->valueId(),
+                    'valueName' => $selectedOption->valueName(),
+                ],
+                $lineItem->options(),
+            ),
+            'metadata' => $lineItem->metadata(),
+            'name' => $lineItem->name(),
+            'description' => $lineItem->description(),
+            'images' => $lineItem->imageUrls(),
+            'priceSource' => $lineItem->priceSource()->value,
+            'stripePriceId' => $lineItem->stripePriceId(),
+            'stripeProductId' => $lineItem->stripeProductId(),
+            'taxCode' => $lineItem->taxCode()?->id(),
+        ];
+    }
+
+    /**
+     * @param list<CheckoutLineItem>|list<InitiatingLineItemSnapshot> $items
      */
     private static function fingerprint(
         array $items,
@@ -120,7 +93,7 @@ final class CheckoutContextFingerprint
         string $subtotal,
     ): string {
         return hash('sha256', OrderData::json([
-            'items' => $items,
+            'items' => array_map(self::lineItem(...), $items),
             'languageCode' => $languageCode,
             'userUuid' => $userUuid,
             'checkoutSource' => $checkoutSource,

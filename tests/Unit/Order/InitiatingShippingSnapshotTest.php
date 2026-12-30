@@ -153,6 +153,7 @@ final class InitiatingShippingSnapshotTest extends TestCase
     {
         yield 'name' => [['name' => 'Different product name']];
         yield 'description' => [['description' => 'Different description']];
+        yield 'same amounts in another currency' => [['currency' => 'USD']];
         yield 'images' => [['images' => ['https://example.test/different.jpg']]];
         yield 'classification' => [['taxCode' => 'txcd_99999999']];
         yield 'price source and provider references' => [[
@@ -215,7 +216,7 @@ final class InitiatingShippingSnapshotTest extends TestCase
     }
 
     /**
-     * @param list<InitiatingLineItemSnapshot> $lineItems
+     * @param non-empty-list<InitiatingLineItemSnapshot> $lineItems
      */
     private function order(
         array $lineItems,
@@ -228,7 +229,7 @@ final class InitiatingShippingSnapshotTest extends TestCase
             userUuid: null,
             languageCode: 'pt',
             uiMode: UiMode::Hosted,
-            currency: 'EUR',
+            currency: $lineItems[0]->currency(),
             lineItems: $lineItems,
         );
     }

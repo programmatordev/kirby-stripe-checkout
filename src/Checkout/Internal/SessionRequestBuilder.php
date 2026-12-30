@@ -49,15 +49,12 @@ final class SessionRequestBuilder
         $orderCreationContext = $sessionRequestContext->order();
         $hasShipping = $initiatingShippingSnapshot !== null;
 
-        // Certify the transient quote against the frozen purchase before its mapped request becomes the attempt's permanent initiating evidence.
         if ($orderCreationContext->requiresShipping() !== $hasShipping) {
             throw new LogicException(self::SHIPPING_QUOTE_MISMATCH_MESSAGE);
         }
 
-        if ($initiatingShippingSnapshot !== null && (
-            $initiatingShippingSnapshot->currency() !== $orderCreationContext->currency()
-            || $initiatingShippingSnapshot->matches($orderCreationContext) === false
-        )) {
+        // The Checkout fingerprint binds the quote to both the currency and the line items.
+        if ($initiatingShippingSnapshot !== null && $initiatingShippingSnapshot->matches($orderCreationContext) === false) {
             throw new LogicException(self::SHIPPING_QUOTE_MISMATCH_MESSAGE);
         }
 
