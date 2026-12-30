@@ -27,8 +27,9 @@ final class CheckoutUrlValidator
             throw new ConfigurationException(ConfigurationErrorCode::VALUE_INVALID, $path);
         }
 
-        // Kirby's Uri accepts only lowercase schemes. Paths and query values can be case-sensitive.
+        // Kirby requires lowercase schemes and browsers lowercase the host before returning the result reference.
         $parts['scheme'] = strtolower($parts['scheme']);
+        $parts['host'] = strtolower($parts['host']);
 
         // Checkout results must match the request URL, which browsers send without the fragment.
         unset($parts['fragment']);
@@ -89,7 +90,7 @@ final class CheckoutUrlValidator
         return $value !== null && self::isDestination($value, requiresHttps: true);
     }
 
-    /** @return array{scheme: string, query?: string, fragment?: string, ...}|null */
+    /** @return array{scheme: string, host: string, query?: string, fragment?: string, ...}|null */
     private static function parts(string $value, bool $requiresHttps): ?array
     {
         $parts = parse_url($value);

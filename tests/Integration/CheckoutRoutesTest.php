@@ -2598,9 +2598,9 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
     public function testHostedCancellationReturnsOneAvailableResultWithoutChangingTheOrderOrCart(): void
     {
-        $destinationUrl = 'https://kirby-stripe-checkout.test/en/cancelled?tag=b&tags%5B0%5D=a&tags%5B1%5D=b&encoded=~';
+        $destinationUrl = 'https://kirby-stripe-checkout.test/en/Cancelled?tag=B&tags%5B0%5D=a&tags%5B1%5D=b&encoded=~';
         $this->restart(options: ['settings' => [
-            'cancelDestination' => 'https://kirby-stripe-checkout.test/en/cancelled?tag=a&tag=b&tags[]=a&tags[]=b&encoded=%7E',
+            'cancelDestination' => 'https://Kirby-Stripe-Checkout.test/en/Cancelled?tag=a&tag=B&tags[]=a&tags[]=b&encoded=%7E',
         ]]);
         $body = $this->submission(CheckoutSource::Cart);
         $this->assertSame(201, $this->send($body)->code());
