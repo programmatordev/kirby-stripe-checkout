@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Closure;
+use Exception;
 use Kirby\Cms\App;
 use Kirby\Filesystem\Dir;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
@@ -35,11 +36,12 @@ final class OrderWriteLock
             throw new OrderStorageException(PersistenceErrorCode::REENTRANT_WRITE);
         }
 
-        if (is_dir($directory) === false && Dir::make($directory) === false) {
-            throw new OrderStorageException(PersistenceErrorCode::WRITE_FAILED);
+        try {
+            $handle = Dir::make($directory) ? fopen($path, 'c') : false;
+        } catch (Exception) {
+            // Kirby can throw for both directory creation and file opening.
+            $handle = false;
         }
-
-        $handle = @fopen($path, 'c');
 
         if ($handle === false) {
             throw new OrderStorageException(PersistenceErrorCode::WRITE_FAILED);

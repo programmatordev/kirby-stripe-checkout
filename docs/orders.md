@@ -293,7 +293,14 @@ Keep the argument names `order` and `lifecycleEvent`: Kirby supplies them by nam
 
 `order` is freshly read before delivery; `lifecycleEvent` keeps the original event-time facts. Hooks run after the write, outside the order lock and internal impersonation. The initiating content language is active during the hook, then the caller's language is restored—even if a listener throws. If that language was removed from Kirby, its normal default-language fallback applies.
 
-Failed listeners do not undo the order or its payment state. A protected `lifecycleDeliveries` field records pending, delivered or failed status, attempt count, safe error code, delivery identity, the retained event payload and a fixed local expiry deadline. After cleanup, sanitized identity/outcome metadata and action fingerprints remain, with an immutable pruning timestamp; the payload cannot be restored or retried. Diagnostics show pending/failed counts. A retry keeps the same delivery ID and snapshot, but receives the current Page; it is refused at or after the deadline, even before physical cleanup runs.
+A failed listener leaves the Order and its payment state intact. The protected `lifecycleDeliveries` field records each delivery's ID, status, attempt count, safe error code, event snapshot and fixed expiry deadline. Diagnostics counts pending and failed deliveries separately.
+
+A `pending` delivery has no recorded outcome. Check `attempts` to see what that means.
+
+- **Zero attempts** means delivery has yet to start.
+- **One or more attempts** means the plugin recorded an attempt before calling the listeners. A listener may still be running, or the request may have stopped before saving the outcome. Check the receiving system for the delivery ID before repeating any external work.
+
+A retry uses the original delivery ID and snapshot with the current Order Page. Retries stop at the original deadline, even if housekeeping has yet to prune the payload. After pruning, only sanitized identity and outcome metadata, action fingerprints and an immutable pruning timestamp remain. The payload cannot be restored or retried.
 
 The internal `OrderHookDispatcher::retryFailed($orderPageUuid, $deliveryId)` operation retries one failed delivery. Pending, delivered, missing, expired and pruned deliveries are rejected without changing attempt history. Its `DeliveryResult` exposes `isDelivered()`, a safe `errorCode()` and whether another explicit attempt can help through `isRetryable()`; it never schedules a retry. Storage failure cannot report a durably recorded success. Only lifecycle delivery attempts change, not Stripe Event attempts. The optional `$attemptedAt` argument supplies an explicit attempt time; when omitted, the current time is resolved after the locked reload so waiting cannot admit an expired delivery. In the Panel, an Order action appears only when at least one failed delivery is currently eligible and the role has `orders.read` and `lifecycle.retry`. Its native dialog selects one eligible delivery and repeats these checks through the existing operation when submitted. There is no automatic retry runner.
 

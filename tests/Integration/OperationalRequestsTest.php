@@ -8,6 +8,8 @@ use DateTimeImmutable;
 use Kirby\Cms\Page;
 use Kirby\Data\Yaml;
 use Kirby\Exception\Exception as KirbyException;
+use Kirby\Filesystem\Dir;
+use Kirby\Filesystem\F;
 use Kirby\Http\Response;
 use Kirby\Panel\Ui\Button\ViewButton;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -689,6 +691,32 @@ final class OperationalRequestsTest extends KirbyTestCase
             'error' => null,
         ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
         $this->assertNull($orderPageStore->order(self::ORDER_PAGE_UUID));
+    }
+
+    public function testOrderDeletionPreservesTheOrderWhenTheLockDirectoryCannotBeCreated(): void
+    {
+        $this->restartRequest([
+            'orders.read' => true,
+            'orders.delete' => true,
+        ], 'DELETE');
+        $orderPage = $this->createDeletableOrder();
+        $directory = $this->kirby->root('site') . '/storage/stripe-checkout/order-locks';
+        $this->assertTrue(Dir::remove($directory));
+        $this->assertTrue(F::write($directory, 'blocked'));
+
+        $response = $this->panelRequest(self::DELETION_PATH);
+
+        $this->assertTrue($orderPage->exists());
+        $this->assertSame(503, $response->code(), $response->body());
+        $this->assertSame([
+            'code' => 503,
+            'status' => 'failed',
+            'result' => null,
+            'error' => [
+                'code' => PersistenceErrorCode::WRITE_FAILED,
+                'retryable' => true,
+            ],
+        ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
     }
 
     public function testIneligibleOrderDeletionReturnsAConflictWithoutDeleting(): void

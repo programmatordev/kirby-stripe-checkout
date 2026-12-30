@@ -59,12 +59,12 @@ final readonly class HousekeepingStateStore
     {
         $directory = dirname($this->path);
 
-        if (is_dir($directory) === false && Dir::make($directory) === false) {
+        if (Dir::make($directory) === false) {
             throw new HousekeepingException(HousekeepingErrorCode::WRITE_FAILED);
         }
 
         $temporaryPath = $this->path . '.tmp-' . bin2hex(random_bytes(8));
-        $handle = @fopen($temporaryPath, 'xb');
+        $handle = fopen($temporaryPath, 'xb');
 
         if ($handle === false) {
             throw new HousekeepingException(HousekeepingErrorCode::WRITE_FAILED);
@@ -94,8 +94,9 @@ final readonly class HousekeepingStateStore
 
             $handle = null;
 
-            // The completed file is on the same filesystem, so readers see either the previous state or this replacement.
-            if (@rename($temporaryPath, $this->path) === false) {
+            // F::move() removes the destination before overwriting it.
+            // A same-directory rename keeps the previous state visible until the replacement is ready.
+            if (rename($temporaryPath, $this->path) === false) {
                 throw new HousekeepingException(HousekeepingErrorCode::WRITE_FAILED);
             }
         } finally {
@@ -103,9 +104,7 @@ final readonly class HousekeepingStateStore
                 fclose($handle);
             }
 
-            if (is_file($temporaryPath)) {
-                @unlink($temporaryPath);
-            }
+            F::remove($temporaryPath);
         }
     }
 }

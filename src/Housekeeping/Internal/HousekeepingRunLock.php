@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Housekeeping\Internal;
 
 use Closure;
+use Exception;
 use Kirby\Cms\App;
 use Kirby\Filesystem\Dir;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Exception\HousekeepingException;
@@ -28,13 +29,13 @@ final class HousekeepingRunLock
 
         $directory = $kirby->root('site') . '/storage/stripe-checkout';
 
-        if (is_dir($directory) === false && Dir::make($directory) === false) {
-            throw new HousekeepingException(HousekeepingErrorCode::WRITE_FAILED);
+        // Keep the file in place so every invocation locks the same file.
+        try {
+            $handle = Dir::make($directory) ? fopen($directory . '/housekeeping.lock', 'c') : false;
+        } catch (Exception) {
+            // Kirby can throw for both directory creation and file opening.
+            $handle = false;
         }
-
-        // File existence is not run state. Keep one durable path so every process locks the same file identity;
-        // only the operating-system flock is held for the invocation.
-        $handle = @fopen($directory . '/housekeeping.lock', 'c');
 
         if ($handle === false) {
             throw new HousekeepingException(HousekeepingErrorCode::WRITE_FAILED);

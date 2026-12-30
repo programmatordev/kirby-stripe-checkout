@@ -101,7 +101,7 @@ Diagnostics checks the [destinations required by the selected Checkout mode](con
 
 The Environment section shows the running PHP, Kirby and Stripe SDK versions and the ICU version used by PHP's `intl` extension. Composer and Kirby enforce version requirements.
 
-Local checks cover configuration and credential readiness, protected Page ownership, invalid order records, cached Price or Tax Code catalogue health, the latest housekeeping outcome and pending or failed events and lifecycle hook deliveries. Lifecycle checks refer to the plugin's local hooks. Opening the tab never makes a Stripe API request, refreshes a catalogue or executes cleanup.
+Local checks cover configuration and credential readiness, protected Page ownership, invalid order records, cached Price or Tax Code catalogue health, the latest housekeeping outcome and pending or failed events and lifecycle hook deliveries. See [Lifecycle hooks](orders.md#lifecycle-hooks) for how to interpret a pending delivery. Opening the tab never makes a Stripe API request, refreshes a catalogue or executes cleanup.
 
 The authenticated remote diagnostic action is always explicit. A role with `diagnostics.read` can run it from the Diagnostics tab after confirming the read-only Stripe request. It checks the configured key and mode plus the exact canonical webhook endpoint, its enabled state, API version, and supported Events. Webhook endpoint discovery is paginated. Wildcard event configuration covers the supported event matrix; duplicate exact endpoint URLs warn. Restricted-key read limitations are reported as not verifiable.
 

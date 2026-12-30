@@ -86,6 +86,20 @@ final class HousekeepingCommandTest extends KirbyTestCase
         ], $result);
     }
 
+    public function testReportsWriteFailureWhenTheLockDirectoryCannotBeCreated(): void
+    {
+        $this->assertTrue(F::write($this->kirby->root('site') . '/storage/stripe-checkout', 'blocked'));
+        [$cli, $output] = $this->cli();
+
+        $exitCode = HousekeepingCommand::execute($cli);
+
+        $this->assertSame(1, $exitCode);
+        $this->assertSame([
+            'status' => 'failed',
+            'errorCode' => 'housekeeping.write_failed',
+        ], json_decode($output->get(), true, flags: JSON_THROW_ON_ERROR));
+    }
+
     public function testReportsLockContentionWithItsOwnExitCode(): void
     {
         [$cli, $output] = $this->cli();
