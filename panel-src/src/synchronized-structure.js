@@ -1,3 +1,28 @@
+// Kirby's Structure drawer couples navigation to deletion. Form drawer options let fixed rows keep just the arrows.
+export function drawerOptions({ index, count, translate, navigate, remove }) {
+	// A new draft has no position in the list yet.
+	const options = [
+		{
+			icon: "angle-left",
+			title: translate("prev"),
+			disabled: index <= 0,
+			click: () => navigate(-1)
+		},
+		{
+			icon: "angle-right",
+			title: translate("next"),
+			disabled: index < 0 || index >= count - 1,
+			click: () => navigate(1)
+		}
+	];
+
+	if (index >= 0 && remove) {
+		options.push({ icon: "trash", title: translate("delete"), click: remove });
+	}
+
+	return options;
+}
+
 export function stableId() {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
 	let id = "";

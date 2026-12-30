@@ -100,7 +100,7 @@
 import { formatAmount } from "../money.js";
 import { importPreset, reconcile } from "../product-options.js";
 import { createRequestSequence } from "../request-sequence.js";
-import { resolveStableId, stableId } from "../synchronized-structure.js";
+import { drawerOptions, resolveStableId, stableId } from "../synchronized-structure.js";
 
 const emptyValue = () => ({ options: [], variants: [] });
 
@@ -476,34 +476,25 @@ export default {
 		},
 		openOption(option, replace = false) {
 			const index = this.localValue.options.findIndex(item => item.id === option.id);
-			const previous = index > 0 ? this.localValue.options[index - 1] : null;
-			const next = index >= 0 ? this.localValue.options[index + 1] ?? null : null;
 			const valueIds = new Map(option.values.map(value => [value.id, value.id]));
 
 			this.$panel.drawer.open({
-				component: "k-stripe-checkout-synchronized-structure-drawer",
+				component: "k-form-drawer",
 				id: this.optionDrawerId,
 				on: {
-					input: value => this.updateOptionFromForm(option, value, valueIds),
-					next: () => this.openOption(next, true),
-					prev: () => this.openOption(previous, true),
-					remove: () => {
-						if (index >= 0) {
-							this.requestRemoval(option.id);
-						}
-					}
+					input: value => this.updateOptionFromForm(option, value, valueIds)
 				},
 				props: {
 					disabled: this.disabled,
+					fields: this.optionFields(option),
 					icon: "list-bullet",
-					next: next !== null,
-					prev: previous !== null,
-					removable: index >= 0 && this.technicalLocked === false && this.disabled === false,
-					tabs: {
-						content: {
-							fields: this.optionFields(option)
-						}
-					},
+					options: drawerOptions({
+						index,
+						count: this.localValue.options.length,
+						translate: this.$t,
+						navigate: offset => this.openOption(this.localValue.options[index + offset], true),
+						remove: this.technicalLocked || this.disabled ? null : () => this.requestRemoval(option.id)
+					}),
 					title: option.label || this.$t("programmatordev.stripe-checkout.options.addOption"),
 					value: this.optionFormValue(option)
 				},
@@ -552,32 +543,24 @@ export default {
 			}
 		},
 		openVariant(variant, replace = false) {
-			if (variant === null) {
-				return;
-			}
-
 			const index = this.localValue.variants.findIndex(item => item.id === variant.id);
-			const previous = index > 0 ? this.localValue.variants[index - 1] : null;
-			const next = index >= 0 ? this.localValue.variants[index + 1] ?? null : null;
 
 			this.$panel.drawer.open({
-				component: "k-stripe-checkout-synchronized-structure-drawer",
+				component: "k-form-drawer",
 				id: this.variantDrawerId,
 				on: {
-					input: value => this.updateVariantFromForm(variant, value),
-					next: () => this.openVariant(next, true),
-					prev: () => this.openVariant(previous, true)
+					input: value => this.updateVariantFromForm(variant, value)
 				},
 				props: {
 					disabled: this.disabled,
+					fields: this.variantFields(),
 					icon: "list-bullet",
-					next: next !== null,
-					prev: previous !== null,
-					tabs: {
-						content: {
-							fields: this.variantFields()
-						}
-					},
+					options: drawerOptions({
+						index,
+						count: this.localValue.variants.length,
+						translate: this.$t,
+						navigate: offset => this.openVariant(this.localValue.variants[index + offset], true)
+					}),
 					title: this.variantLabel(variant),
 					value: this.variantFormValue(variant)
 				},

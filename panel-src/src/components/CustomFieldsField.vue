@@ -48,7 +48,7 @@
 </template>
 
 <script>
-import { resolveStableId, stableId } from "../synchronized-structure.js";
+import { drawerOptions, resolveStableId, stableId } from "../synchronized-structure.js";
 
 const emptyValue = () => [];
 
@@ -323,43 +323,26 @@ export default {
 			};
 		},
 		open(row, replace = false) {
-			if (row === null) {
-				return;
-			}
-
 			const index = this.localValue.findIndex(item => item.id === row.id);
-			const previous = index > 0 ? this.localValue[index - 1] : null;
-			const next = index >= 0 ? this.localValue[index + 1] ?? null : null;
 			const optionIds = new Map(row.options.map(option => [option.id, option.id]));
 
 			this.$panel.drawer.open({
-				component: "k-stripe-checkout-synchronized-structure-drawer",
+				component: "k-form-drawer",
 				id: this.drawerId,
 				on: {
-					input: value => {
-						const updated = this.rowFromForm(row, value, optionIds);
-
-						this.updateFromForm(row, updated);
-					},
-					next: () => this.open(next, true),
-					prev: () => this.open(previous, true),
-					remove: () => {
-						if (index >= 0) {
-							this.requestRemoval(row.id);
-						}
-					}
+					input: value => this.updateFromForm(row, this.rowFromForm(row, value, optionIds))
 				},
 				props: {
 					disabled: this.disabled,
+					fields: this.fields(row),
 					icon: "list-bullet",
-					next: next !== null,
-					prev: previous !== null,
-					removable: index >= 0 && this.technicalLocked === false && this.disabled === false,
-					tabs: {
-						content: {
-							fields: this.fields(row)
-						}
-					},
+					options: drawerOptions({
+						index,
+						count: this.localValue.length,
+						translate: this.$t,
+						navigate: offset => this.open(this.localValue[index + offset], true),
+						remove: this.technicalLocked || this.disabled ? null : () => this.requestRemoval(row.id)
+					}),
 					title: row.label || this.$t("programmatordev.stripe-checkout.customFields.add"),
 					value: this.toFormValue(row)
 				},

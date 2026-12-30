@@ -1,4 +1,6 @@
 <script>
+import { drawerOptions } from "../synchronized-structure.js";
+
 /**
  * Keeps a nested Structure list fixed while allowing its translated fields to use Kirby's native editor and drawer behavior.
  */
@@ -25,7 +27,7 @@ export default {
 
 			this.stopSelecting();
 			this.$panel.drawer.open({
-				component: "k-stripe-checkout-synchronized-structure-drawer",
+				component: "k-form-drawer",
 				id: this.id,
 				on: {
 					input: value => {
@@ -37,20 +39,18 @@ export default {
 
 						this.items[current] = value;
 						this.save();
-					},
-					next: () => this.navigate(item, 1),
-					prev: () => this.navigate(item, -1)
+					}
 				},
 				props: {
 					disabled: this.disabled,
+					fields: this.form(field),
 					icon: this.icon ?? "list-bullet",
-					next: this.items[index + 1] !== undefined,
-					prev: this.items[index - 1] !== undefined,
-					tabs: {
-						content: {
-							fields: this.form(field)
-						}
-					},
+					options: drawerOptions({
+						index,
+						count: this.items.length,
+						translate: this.$t,
+						navigate: offset => this.navigate(item, offset)
+					}),
 					title: this.label,
 					value: item
 				},
