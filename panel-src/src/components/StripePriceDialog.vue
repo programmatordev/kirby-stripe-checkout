@@ -102,7 +102,7 @@ export default {
 	mounted() {
 		this.fetch();
 	},
-	beforeDestroy() {
+	beforeUnmount() {
 		clearTimeout(this.searchTimeout);
 	},
 	methods: {

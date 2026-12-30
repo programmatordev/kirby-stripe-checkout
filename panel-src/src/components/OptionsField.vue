@@ -4,7 +4,7 @@
 			v-if="languageTransitioning === false && technicalLocked === false && disabled === false"
 			#options
 		>
-			<k-button-option layout="collapsed">
+			<k-button-group layout="collapsed">
 				<k-button
 					:responsive="true"
 					icon="add"
@@ -23,13 +23,13 @@
 					:title="$t('programmatordev.stripe-checkout.options.addOptions')"
 					@click="$refs.addOptionMenu.toggle()"
 				/>
-				<k-dropdown-content
+				<k-dropdown
 					v-if="presets.length"
 					ref="addOptionMenu"
 					align-x="end"
 					:options="addOptionActions"
 				/>
-			</k-button-option>
+			</k-button-group>
 		</template>
 
 		<div
@@ -117,7 +117,6 @@ export default {
 			type: String,
 			default: "stripe-checkout-options"
 		},
-		when: String,
 		value: {
 			type: Object,
 			default: emptyValue
@@ -148,6 +147,7 @@ export default {
 			default: false
 		}
 	},
+	emits: ["input"],
 	data() {
 		return {
 			localValue: this.clone(this.value),
@@ -705,9 +705,9 @@ export default {
 					const item = response?.data?.find(item => item.id === id);
 
 					if (item) {
-						this.$set(this.localStripePriceItems, id, item);
+						this.localStripePriceItems[id] = item;
 					} else {
-						this.$delete(this.localStripePriceItems, id);
+						delete this.localStripePriceItems[id];
 					}
 				}
 			} catch (error) {
@@ -748,9 +748,9 @@ export default {
 					const item = response?.data?.find(item => item.id === id);
 
 					if (item) {
-						this.$set(this.localTaxCodeItems, id, item);
+						this.localTaxCodeItems[id] = item;
 					} else {
-						this.$delete(this.localTaxCodeItems, id);
+						delete this.localTaxCodeItems[id];
 					}
 				}
 			} catch (error) {

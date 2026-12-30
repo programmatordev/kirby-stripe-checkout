@@ -35,7 +35,7 @@ export default {
 							return;
 						}
 
-						this.$set(this.items, current, value);
+						this.items[current] = value;
 						this.save();
 					},
 					next: () => this.navigate(item, 1),

@@ -24,9 +24,7 @@ function optionsField(get) {
 		pricesReadable: true,
 		taxCodeEnabled: true,
 		taxCodesReadable: true,
-		$api: { get },
-		$set: (items, id, item) => { items[id] = item; },
-		$delete: (items, id) => { delete items[id]; }
+		$api: { get }
 	};
 	Object.assign(field, options.data.call(field));
 	return field;

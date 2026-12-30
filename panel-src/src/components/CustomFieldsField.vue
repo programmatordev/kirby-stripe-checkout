@@ -71,9 +71,9 @@ export default {
 		value: {
 			type: Array,
 			default: emptyValue
-		},
-		when: [Object, Array]
+		}
 	},
+	emits: ["input"],
 	data() {
 		return {
 			localValue: this.clone(this.value)

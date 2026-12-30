@@ -1,5 +1,5 @@
 <template>
-	<k-form-drawer v-bind="$attrs" v-on="$listeners">
+	<k-form-drawer>
 		<template #options>
 			<k-button
 				class="k-drawer-option"
@@ -25,11 +25,11 @@
 
 <script>
 export default {
-	inheritAttrs: false,
 	props: {
 		next: Boolean,
 		prev: Boolean,
 		removable: Boolean
-	}
+	},
+	emits: ["next", "prev", "remove"]
 };
 </script>

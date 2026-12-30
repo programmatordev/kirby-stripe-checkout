@@ -15,17 +15,14 @@
 			/>
 		</template>
 
-		<k-input-validator
-			:required="required"
-			:value="JSON.stringify(value ? [value] : [])"
-		>
+		<k-validator :count="value ? 1 : 0" :required="required">
 			<k-collection
 				v-if="localSelected"
 				:items="[localSelected]"
 				:link="false"
 				:sortable="false"
 				layout="list"
-				@click.native="open"
+				@item="open"
 			>
 				<template v-if="disabled === false" #options>
 					<k-button
@@ -51,7 +48,7 @@
 			>
 				{{ emptyText }}
 			</k-empty>
-		</k-input-validator>
+		</k-validator>
 
 		<k-box
 			v-if="selectionWarning"
@@ -102,8 +99,7 @@ export default {
 		value: {
 			type: String,
 			default: ""
-		},
-		when: String
+		}
 	},
 	emits: ["input"],
 	data() {

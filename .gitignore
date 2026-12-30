@@ -26,6 +26,8 @@ Icon
 
 # Development files
 # ------------
+/index.dev.js
+/index.dev.css
 /media
 /plans
 /.env
