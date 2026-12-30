@@ -607,6 +607,13 @@ final class SessionRequestValidatorTest extends TestCase
             'session_request.parameter_protected',
             'invoice_creation.invoice_data.metadata.kirby_stripe_checkout_order',
         ];
+        yield 'adaptive pricing override' => [
+            static function (array &$parameters): void {
+                $parameters['adaptive_pricing'] = ['enabled' => false];
+            },
+            'session_request.parameter_protected',
+            'adaptive_pricing',
+        ];
         yield 'optional items' => [
             static function (array &$parameters): void {
                 $parameters['optional_items'] = [];

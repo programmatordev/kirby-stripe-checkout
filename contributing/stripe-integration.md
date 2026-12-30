@@ -75,6 +75,12 @@ Keep [lifecycle hooks](../docs/orders.md#lifecycle-hooks) short and make externa
 
 See [processing and acknowledgments](../docs/webhooks.md#processing-and-acknowledgments) for response codes and Stripe redelivery.
 
+## Adaptive Pricing
+
+Stripe reports Checkout Session and PaymentIntent amounts in the integration currency for [Hosted](https://docs.stripe.com/payments/currencies/localize-prices/adaptive-pricing?payment-ui=stripe-hosted) and [Embedded Checkout](https://docs.stripe.com/payments/currencies/localize-prices/adaptive-pricing?payment-ui=embedded-page). When a customer pays in another currency, Stripe reports the local amount and currency separately in `presentment_details`.
+
+Reconcile the Order and payment in the [store currency](../docs/money.md#store-currency). To keep both Checkout modes on the same Dashboard setting, the plugin omits `adaptive_pricing` from Session creation and rejects per-Session overrides in the request filter.
+
 ## Checkout completion and delayed payments
 
 Stripe's [fulfillment guidance](https://docs.stripe.com/checkout/fulfillment?ui=full-page) calls for checking payment status, handling repeated notifications and using webhooks even when the customer never returns. Some payment methods settle after Checkout completes.

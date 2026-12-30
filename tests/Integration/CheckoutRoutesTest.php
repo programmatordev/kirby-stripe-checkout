@@ -2641,6 +2641,30 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertNull((new StripeCheckout($this->kirby))->checkoutResult());
     }
 
+    #[DataProvider('uiModes')]
+    public function testAdaptivePricingKeepsOrderAndPaymentAmountsInTheStoreCurrency(UiMode $uiMode): void
+    {
+        $this->restart($uiMode);
+        $body = $this->submission(CheckoutSource::Cart);
+        $this->assertSame(201, $this->send($body)->code());
+        $this->assertArrayNotHasKey('adaptive_pricing', $this->requests[0]['parameters']);
+
+        $this->session['adaptive_pricing'] = ['enabled' => true];
+        $this->session['presentment_details'] = [
+            'presentment_amount' => 3763,
+            'presentment_currency' => 'cad',
+        ];
+        $this->completeCheckout($body);
+
+        $data = $this->orderData($body);
+        $this->assertSame(PaymentStatus::Paid->value, $data['paymentStatus']);
+        $this->assertSame('EUR', $data['currency']);
+        $this->assertSame('32.00', $data['total']);
+        $this->assertIsArray($data['payment']);
+        $this->assertSame('EUR', $data['payment']['currency']);
+        $this->assertSame('32.00', $data['payment']['amountReceived']);
+    }
+
     #[DataProvider('providerReturnModes')]
     public function testAuthoritativeCompletedReturnRedirectsToSuccessAndClearsTheOriginatingCart(
         UiMode $uiMode,
@@ -4447,6 +4471,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
             'currency' => 'eur',
             'amount' => $total,
             'amount_received' => $this->sessionPaymentStatus === 'paid' ? $total : 0,
+            'presentment_details' => $session['presentment_details'] ?? null,
             'capture_method' => 'automatic',
             'status' => $this->paymentIntentStatus,
             'payment_method' => [

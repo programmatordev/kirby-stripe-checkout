@@ -20,7 +20,9 @@ return [
 
 Use an uppercase three-letter currency code such as `EUR`. The plugin does not convert prices or allow individual products to override the store currency.
 
-The **presentment currency** is the currency the customer pays in. Stripe can present a different currency through [Adaptive Pricing](https://docs.stripe.com/payments/currencies/localize-prices/adaptive-pricing?payment-ui=stripe-hosted). The plugin stores Order amounts in the integration currency and does not support enabling Adaptive Pricing through the [Session request filter](session-requests.md).
+The **presentment currency** is the currency the customer pays in. With [Adaptive Pricing](https://docs.stripe.com/payments/currencies/localize-prices/adaptive-pricing?payment-ui=stripe-hosted), a customer can pay in their local currency. Stripe reports that amount separately. The plugin records the Order total and payment amounts in the store currency.
+
+Configure Adaptive Pricing in the [Stripe Dashboard](https://dashboard.stripe.com/settings/adaptive-pricing). Hosted and Embedded Checkout both use that setting.
 
 ## Exact amounts
 

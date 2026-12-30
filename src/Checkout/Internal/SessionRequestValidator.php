@@ -26,9 +26,10 @@ final class SessionRequestValidator
     ];
 
     /**
-     * Provider-managed state that the current Order model cannot reconcile yet.
+     * Parameters the Session request filter cannot set.
      *
-     * Adaptive Pricing needs presentment amounts and currencies. Stripe's abandoned cart recovery can create another Session.
+     * Both Checkout modes use the Stripe Dashboard setting for Adaptive Pricing.
+     * Stripe's abandoned cart recovery can create another Session.
      * Optional items can change saved lines. Server-only shipping needs a Session update flow.
      * Saved methods need an explicit customer/consent contract.
      * Managed Payments changes the merchant-of-record model entirely.
