@@ -101,7 +101,7 @@ final class TaxCodeCatalogueTest extends TestCase
         $page = $catalogue->search(page: 99);
         $match = $catalogue->search('CATEGORY 25 DESCRIPTION', page: 0);
 
-        $this->assertCount(5, $page->items());
+        $this->assertCount(10, $page->items());
         $this->assertSame(25, $page->total());
         $this->assertSame(2, $page->page());
         $this->assertSame(2, $page->pages());

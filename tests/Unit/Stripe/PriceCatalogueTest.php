@@ -88,7 +88,7 @@ final class PriceCatalogueTest extends TestCase
         $secondPage = $priceCatalogue->search('EUR', page: 2);
         $match = $priceCatalogue->search('EUR', 'Product 25');
 
-        $this->assertCount(5, $secondPage->items());
+        $this->assertCount(10, $secondPage->items());
         $this->assertSame(2, $secondPage->pages());
         $this->assertSame('price_25', $match->items()[0]->priceId());
         $this->assertSame([null], $priceProvider->listCursors);

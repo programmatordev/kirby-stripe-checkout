@@ -44,9 +44,9 @@ final class CataloguePaginationTest extends TestCase
     {
         yield 'empty first page' => [0, 1, 1, 1, 0, 0];
         yield 'empty high page' => [0, 99, 1, 1, 0, 0];
-        yield 'negative page' => [25, -1, 1, 2, 1, 20];
-        yield 'complete page' => [20, 1, 1, 1, 1, 20];
-        yield 'partial last page' => [25, 2, 2, 2, 21, 5];
-        yield 'high page' => [25, 99, 2, 2, 21, 5];
+        yield 'negative page' => [25, -1, 1, 2, 1, 15];
+        yield 'complete page' => [15, 1, 1, 1, 1, 15];
+        yield 'partial last page' => [25, 2, 2, 2, 16, 10];
+        yield 'high page' => [25, 99, 2, 2, 16, 10];
     }
 }

@@ -4,6 +4,96 @@ import { componentOptions } from "./support/component-options.js";
 
 const component = await componentOptions("CataloguePickerField");
 
+function priceField(get) {
+	const inputs = [];
+	const dialogs = [];
+	const field = {
+		...component.methods,
+		apiEndpoint: "/prices",
+		catalogueReadable: true,
+		queryParameter: "price",
+		selected: { id: "price_saved", text: "Book (Hardcover)" },
+		sourceInactive: false,
+		value: "price_saved",
+		$api: { get },
+		$emit: (event, id) => inputs.push([event, id]),
+		$panel: {
+			dialog: {
+				open: dialog => dialogs.push(dialog),
+				close: () => dialogs.pop()
+			}
+		},
+		$t: key => key
+	};
+	Object.assign(field, component.data.call(field));
+	return { field, inputs, dialogs };
+}
+
+test("browsing and cancelling leave the saved Price summary intact", async () => {
+	const { field, inputs, dialogs } = priceField();
+	field.open();
+	const { on, props } = dialogs[0];
+	const picker = await componentOptions("CataloguePickerDialog");
+	const dialog = {
+		...picker.methods,
+		...picker.data.call(props),
+		...props,
+		$api: {
+			get: async () => ({
+				catalogue: { status: "ready" },
+				data: [{ id: "price_saved", text: "Hardcover" }]
+			})
+		},
+		$emit: (event, value) => on[event](value)
+	};
+	await dialog.navigate({ id: "prod_book" });
+	field.$panel.dialog.close();
+	assert.equal(field.localCatalogue.status, "ready");
+	assert.equal(field.localSelected.text, "Book (Hardcover)");
+	assert.deepEqual(inputs, []);
+});
+
+test("confirmation commits the ID and closes before preview loading can affect another dialog", async () => {
+	const pending = Promise.withResolvers();
+	const { field, inputs, dialogs } = priceField(() => pending.promise);
+	field.open();
+	dialogs[0].on.submit("price_chosen");
+	assert.deepEqual(inputs, [["input", "price_chosen"]]);
+	assert.equal(dialogs.length, 0);
+
+	field.value = "price_chosen";
+	component.watch.value.call(field, field.value);
+	field.open();
+	pending.resolve({ data: [] });
+	await pending.promise;
+	assert.equal(dialogs.length, 1);
+	assert.equal(field.localSelected.id, "price_chosen");
+	assert.equal(field.localSelected.unavailable, true);
+});
+
+test("reselecting the same ID refreshes its preview even without a value change", async () => {
+	const pending = Promise.withResolvers();
+	const { field, dialogs } = priceField(() => pending.promise);
+	field.open();
+	dialogs[0].on.submit("price_saved");
+	assert.equal(dialogs.length, 0);
+	pending.resolve({ data: [{ id: "price_saved", text: "Updated" }] });
+	await pending.promise;
+	assert.equal(field.localSelected.text, "Updated");
+});
+
+test("a restricted picker keeps the saved reference without opening or reading the catalogue", async () => {
+	let reads = 0;
+	const { field, dialogs } = priceField(() => reads++);
+	field.disabled = true;
+	field.catalogueReadable = false;
+	field.open();
+	await field.hydrate("price_saved");
+	assert.deepEqual(dialogs, []);
+	assert.equal(reads, 0);
+	assert.equal(field.localSelected.id, "price_saved");
+});
+
 test("selection warnings remain visible in read-only translations and hide for an inactive source", () => {
 	const field = {
 		localSelected: { warning: "A performance location is required." },

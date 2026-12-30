@@ -17,11 +17,12 @@
 
 		<k-validator :count="value ? 1 : 0" :required="required">
 			<k-collection
-				v-if="localSelected"
-				:items="[localSelected]"
+				:empty="empty"
+				:items="localSelected ? [localSelected] : []"
 				:link="false"
 				:sortable="false"
 				layout="list"
+				v-on="disabled || hydrating ? {} : { empty: open }"
 				@item="open"
 			>
 				<template v-if="disabled === false" #options>
@@ -33,21 +34,6 @@
 					/>
 				</template>
 			</k-collection>
-
-			<k-empty
-				v-else-if="hydrating"
-				icon="loader"
-			>
-				{{ $t("loading") }}
-			</k-empty>
-
-			<k-empty
-				v-else
-				:icon="disabled ? 'lock' : referenceIcon"
-				@click="open"
-			>
-				{{ emptyText }}
-			</k-empty>
 		</k-validator>
 
 		<k-box
@@ -59,8 +45,8 @@
 
 		<k-box
 			v-if="statusText"
-			:theme="statusTheme"
 			:text="statusText"
+			theme="warning"
 			class="k-stripe-checkout-catalogue-picker-field__status"
 		/>
 	</k-field>
@@ -74,7 +60,6 @@ export default {
 	props: {
 		translationPrefix: { type: String, required: true },
 		queryParameter: { type: String, required: true },
-		dialogComponent: { type: String, required: true },
 		referenceIcon: { type: String, required: true },
 		configurationErrorCode: String,
 		catalogue: {
@@ -124,6 +109,15 @@ export default {
 		apiEndpoint() {
 			return this.endpoint ?? this.endpoints.field;
 		},
+		empty() {
+			// Kirby makes the empty state a button when the collection has an empty listener.
+			// The template omits that listener for disabled and loading states.
+			if (this.hydrating) {
+				return { icon: "loader", text: this.$t("loading") };
+			}
+
+			return { icon: this.disabled ? "lock" : this.referenceIcon, text: this.emptyText };
+		},
 		emptyText() {
 			if (this.sourceInactive) {
 				return this.$t(`${this.translationPrefix}.emptyInactive`);
@@ -155,11 +149,6 @@ export default {
 			}
 
 			return null;
-		},
-		statusTheme() {
-			return ["error", "stale"].includes(this.localCatalogue.status) || this.localSelected?.unavailable
-				? "warning"
-				: "info";
 		}
 	},
 	watch: {
@@ -187,23 +176,11 @@ export default {
 		}
 	},
 	methods: {
-		applyResponse(response) {
-			if (response?.catalogue) {
-				this.localCatalogue = response.catalogue;
-			}
-
-			const current = response?.data?.find(item => item.id === this.value);
-
-			if (current) {
-				this.localSelected = current;
-			}
-		},
 		clear() {
 			if (this.disabled) {
 				return;
 			}
 
-			this.localSelected = null;
 			this.$emit("input", "");
 		},
 		fallback(value) {
@@ -233,6 +210,11 @@ export default {
 
 			try {
 				this.hydrating = true;
+
+				if (this.localSelected?.id !== value) {
+					this.localSelected = null;
+				}
+
 				// Read-only translated fields can still show permitted cached facts.
 				const response = await this.$api.get(this.apiEndpoint, {
 					[this.queryParameter]: value,
@@ -266,55 +248,36 @@ export default {
 			}
 
 			this.$panel.dialog.open({
-				component: this.dialogComponent,
+				component: "k-stripe-checkout-catalogue-picker-dialog",
 				props: {
 					endpoint: this.apiEndpoint,
+					queryParameter: this.queryParameter,
+					translationPrefix: this.translationPrefix,
 					value: this.value
 				},
 				on: {
-					fetched: response => this.applyResponse(response),
-					refreshed: response => this.handleRefresh(response),
-					submit: async items => {
-						const submitted = items[0] ?? null;
-						let selected = null;
-
-						if (submitted?.id) {
-							try {
-								// Native Models dialogs can return ID-only or previously selected items.
-								// Hydrate current cache facts before display.
-								const response = await this.$api.get(this.apiEndpoint, {
-									[this.queryParameter]: submitted.id,
-									view: "selected"
-								});
-								this.localCatalogue = response.catalogue ?? this.localCatalogue;
-								selected = response.data?.find(item => item.id === submitted.id)
-									?? this.fallback(submitted.id);
-							} catch (error) {
-								selected = this.fallback(submitted.id);
-							}
-						}
-
-						this.localSelected = selected;
-						this.$emit("input", selected?.id ?? "");
+					fetched: catalogue => {
+						this.localCatalogue = catalogue;
+					},
+					refreshed: () => this.hydrate(this.value),
+					submit: id => {
+						this.$emit("input", id);
 						this.$panel.dialog.close();
+
+						// The value watcher handles new IDs. Reselecting the same ID can still change its preview.
+						if (id === this.value) {
+							this.hydrate(id);
+						}
 					}
 				}
 			});
-		},
-		async handleRefresh(response) {
-			if (response?.catalogue) {
-				this.localCatalogue = response.catalogue;
-			}
-
-			// The refresh response is paginated and therefore cannot authoritatively hydrate a saved selection that may be on another result page.
-			await this.hydrate(this.value);
 		}
 	}
 };
 </script>
 
 <style>
-.k-stripe-checkout-catalogue-picker-field .k-collection {
+.k-stripe-checkout-catalogue-picker-field:not([data-disabled="true"]) .k-item {
 	cursor: pointer;
 }
 

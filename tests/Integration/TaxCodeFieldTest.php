@@ -82,11 +82,13 @@ final class TaxCodeFieldTest extends KirbyTestCase
         $page = $this->restart();
         $this->seed(25);
         $response = TaxCodeField::apiResponse($this->kirby, null, 2, false);
-        $this->assertCount(5, $response['data']);
+        $this->assertCount(10, $response['data']);
         $this->assertSame(25, $response['pagination']['total']);
         $this->assertSame(2, $response['pagination']['pages']);
-        $searched = TaxCodeField::apiResponse($this->kirby, 'Category 24', 99, false);
+        $searched = TaxCodeField::apiResponse($this->kirby, 'Description 24', 99, false);
         $this->assertSame('txcd_test24', $searched['data'][0]['id'] ?? null);
+        $this->assertSame('Category 24', $searched['data'][0]['text']);
+        $this->assertArrayNotHasKey('info', $searched['data'][0]);
         $this->assertSame(1, $searched['pagination']['page']);
         /** @var array{automaticTax: bool, taxCodesReadable: bool} $props */
         $props = Form::for($page)->fields()->field('options')->toArray();
@@ -99,7 +101,7 @@ final class TaxCodeFieldTest extends KirbyTestCase
                 'taxCodes' => 'txcd_test24,txcd_unknown',
             ],
         ]);
-        $this->assertSame('txcd_test24', $selected['data'][0]['id'] ?? null);
+        $this->assertSame($searched['data'], $selected['data']);
     }
 
     /** @return iterable<string, array{string, string, int}> */
@@ -343,7 +345,7 @@ final class TaxCodeFieldTest extends KirbyTestCase
             $items[] = [
                 'id' => 'txcd_test' . $index,
                 'name' => 'Category ' . $index,
-                'description' => 'Description',
+                'description' => 'Description ' . $index,
                 'requiresPerformanceLocation' => false,
             ];
         }

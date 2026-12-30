@@ -280,7 +280,7 @@ final class StripePriceFieldTest extends KirbyTestCase
         foreach ($responses as $response) {
             $this->assertSame([], $response['data']);
             $this->assertSame([
-                'limit' => 20,
+                'limit' => 15,
                 'page' => 1,
                 'pages' => 1,
                 'total' => 0,
@@ -313,7 +313,7 @@ final class StripePriceFieldTest extends KirbyTestCase
             'GET',
             ['query' => ['view' => 'products']],
         );
-        /** @var array{data: list<array{id: string, info: string, text: string, image: array<string, string>, selected: array{text: string}}>, pagination: array{total: int}} $prices */
+        /** @var array{data: list<array{id: string, info: string, text: string, image: array<string, string>}>, pagination: array{total: int}} $prices */
         $prices = $this->kirby->api()->call(
             'pages/product/fields/price',
             'GET',
@@ -322,17 +322,15 @@ final class StripePriceFieldTest extends KirbyTestCase
 
         $this->assertSame(2, $products['pagination']['total']);
         $this->assertSame('prod_canvas', $products['data'][0]['id']);
-        $this->assertSame('2 eligible Prices', $products['data'][0]['info']);
+        $this->assertSame('2 eligible prices', $products['data'][0]['info']);
+        $this->assertSame('1 eligible price', $products['data'][1]['info']);
         $this->assertSame('https://example.test/canvas.jpg', $products['data'][0]['image']['src']);
         $this->assertSame('pattern', $products['data'][1]['image']['back']);
         $this->assertSame(2, $prices['pagination']['total']);
         $this->assertSame('Standard', $prices['data'][0]['text']);
         $this->assertSame('16.00 EUR', $prices['data'][0]['info']);
         $this->assertSame('https://example.test/canvas.jpg', $prices['data'][0]['image']['src']);
-        $this->assertSame(
-            'Canvas bag (Standard)',
-            $prices['data'][0]['selected']['text'],
-        );
+        $this->assertArrayNotHasKey('selected', $prices['data'][0]);
     }
 
     public function testFieldApiHydratesOneSavedSelectionFromCache(): void

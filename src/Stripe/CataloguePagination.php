@@ -7,7 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Stripe;
 /** @internal Paginates local catalogue results without changing picker semantics. */
 final class CataloguePagination
 {
-    public const LIMIT = 20;
+    public const LIMIT = 15;
 
     /**
      * @template TItem

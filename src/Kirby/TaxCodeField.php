@@ -198,7 +198,6 @@ final class TaxCodeField extends StringField
             'id' => $taxCode->id(),
             'icon' => $warning === null ? 'tag' : 'alert',
             'text' => $taxCode->providerName(),
-            'info' => $taxCode->providerDescription(),
             ...($warning === null ? [] : [
                 'theme' => 'warning',
                 'warning' => $warning,

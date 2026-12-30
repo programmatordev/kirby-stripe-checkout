@@ -3,7 +3,7 @@ import test from "node:test";
 import { componentOptions } from "./support/component-options.js";
 
 const options = await componentOptions("OptionsField");
-const priceDialog = await componentOptions("StripePriceDialog");
+const picker = await componentOptions("CataloguePickerDialog");
 
 function deferred() {
 	let resolve;
@@ -157,103 +157,268 @@ test("table hydration respects catalogue permissions, inactive policies and empt
 	await options.methods.hydrateTaxCodes.call(field, [null, ""]);
 });
 
-function dialog(get) {
+function dialog(get, queryParameter = "price", value = "") {
 	const emitted = [];
 	const errors = [];
-	const dialog = {
-		...priceDialog.data(),
-		endpoint: "/prices",
-		value: "price_saved",
-		product: { id: "prod_test" },
-		selected: { id: "price_chosen", text: "Old chosen Price" },
-		query: "filtered search",
+	const field = {
+		...picker.methods,
+		queryParameter,
+		translationPrefix: queryParameter === "price" ? "prices" : "taxCodes",
+		value,
+		endpoint: "/field",
+		get showProducts() {
+			return picker.computed.showProducts.call(this);
+		},
+		get canSubmit() {
+			return picker.computed.canSubmit.call(this);
+		},
 		$api: {
 			post: async () => ({ catalogue: { status: "ready" } }),
 			get
 		},
 		$panel: {
-			dialog: { isLoading: false },
 			error: error => errors.push(error),
-			notification: { success: () => {} }
+			notification: {
+				success: () => {},
+				error: message => errors.push(message)
+			}
 		},
 		$t: key => key,
 		$emit: (...args) => emitted.push(args)
 	};
-	dialog.applyResponse = response => priceDialog.methods.applyResponse.call(dialog, response);
-	return { dialog, emitted, errors };
+	Object.assign(field, picker.data.call(field));
+	return { field, emitted, errors };
 }
 
+test("a late Product search cannot replace Prices or submit a Product ID", async () => {
+	const search = deferred();
+	const { field, emitted } = dialog((_, query) => {
+		if (query.view === "products") {
+			return search.promise;
+		}
+
+		assert.equal(query.product, "prod_test");
+		return { data: [{ id: "price_saved" }] };
+	}, "price", "price_saved");
+	const pending = field.fetch();
+	field.submit();
+	assert.deepEqual(emitted, []);
+	await field.navigate({ id: "prod_test" });
+	search.resolve({ data: [{ id: "prod_other" }] });
+	await pending;
+
+	assert.deepEqual(field.items, [{ id: "price_saved" }]);
+	field.submit();
+	assert.deepEqual(emitted.at(-1), ["submit", "price_saved"]);
+	await field.navigate();
+	assert.equal(field.selectedId, "");
+});
+
+test("Price navigation keeps the current view until its replacement loads", async () => {
+	const prices = deferred();
+	const products = deferred();
+	const product = { id: "prod_book" };
+	const price = { id: "price_saved" };
+	const { field, errors } = dialog((_, query) => {
+		return query.view === "prices" ? prices.promise : products.promise;
+	}, "price", price.id);
+	field.items = [product];
+	field.pagination = { page: 2 };
+	field.query = "book";
+
+	const open = field.navigate(product);
+	assert.equal(field.showProducts, true);
+	assert.deepEqual(field.items, [product]);
+	assert.equal(field.pagination.page, 2);
+	assert.equal(field.query, "book");
+
+	prices.resolve({ data: [price], pagination: { page: 1 } });
+	await open;
+	assert.equal(field.product, product);
+	assert.deepEqual(field.items, [price]);
+	assert.equal(field.query, "");
+
+	const back = field.navigate();
+	assert.equal(field.canSubmit, false);
+	products.reject(new Error("Cannot load products"));
+	await back;
+	assert.equal(errors.length, 1);
+	assert.equal(field.product, product);
+	assert.deepEqual(field.items, [price]);
+	assert.equal(field.selectedId, price.id);
+	assert.equal(field.canSubmit, true);
+});
+
+test("a search with no matches does not imply the Product has no Prices", () => {
+	const { field } = dialog();
+	field.product = { id: "prod_book" };
+	field.query = "hardcover";
+	assert.equal(picker.computed.empty.call(field).text, "search.results.none");
+
+	field.query = "";
+	assert.equal(picker.computed.empty.call(field).text, "prices.emptyProductPrices");
+});
+
+test("a new search supersedes the pending request before the debounce ends", async () => {
+	const pending = deferred();
+	const { field, errors } = dialog(() => pending.promise, "taxCode");
+	const first = field.fetch();
+	field.search("books");
+	pending.reject(new Error("Late error"));
+	await first;
+	assert.deepEqual(errors, []);
+	assert.equal(field.loading, true);
+	picker.beforeUnmount.call(field);
+});
+
+test("closing the picker ignores outstanding requests", async () => {
+	const pending = deferred();
+	const { field, emitted, errors } = dialog(() => pending.promise);
+	const request = field.fetch();
+	picker.beforeUnmount.call(field);
+	pending.resolve({ data: [{ id: "prod_old" }] });
+	await request;
+	assert.deepEqual(emitted, []);
+	assert.deepEqual(errors, []);
+});
+
 for (const removed of [false, true]) {
-	test(`Price dialog refresh ${removed ? "clears a removed selection" : "updates a selection outside the current results"}`, async () => {
+	test(`Price refresh ${removed ? "clears a removed selection" : "keeps a selection outside the current results"}`, async () => {
 		const queries = [];
-		const current = { id: "price_chosen", text: "Current chosen Price" };
-		const { dialog: field, emitted, errors } = dialog(async (_, query) => {
+		const { field, emitted, errors } = dialog(async (_, query) => {
 			queries.push(query);
-			return { data: query.view === "selected" && !removed ? [current] : [] };
+			return { data: query.view === "selected" && !removed ? [{ id: "price_chosen" }] : [] };
 		});
-		await priceDialog.methods.refresh.call(field);
-		assert.equal(field.selected, removed ? null : current);
+		field.product = { id: "prod_test" };
+		field.query = "filtered search";
+		field.selectedId = "price_chosen";
+		await field.refresh();
 		assert.deepEqual(queries, [
 			{ page: 1, product: "prod_test", search: "filtered search", view: "prices" },
 			{ price: "price_chosen", view: "selected" }
 		]);
-		priceDialog.methods.submit.call(field);
-		assert.equal(emitted.filter(([event]) => event === "submit").length, removed ? 0 : 1);
-		assert.equal(errors.length, 0);
-		assert.equal(field.refreshing, false);
-		assert.equal(field.$panel.dialog.isLoading, false);
+		field.submit();
+		assert.deepEqual(emitted.filter(([event]) => event === "submit"), removed ? [] : [["submit", "price_chosen"]]);
+		assert.deepEqual(errors, []);
 	});
 }
 
-test("ordinary paginated or filtered Price results do not clear an existing selection", () => {
-	const { dialog: field } = dialog();
-	const selected = field.selected;
-	field.applyResponse({ data: [], pagination: { page: 2 } });
-	assert.equal(field.selected, selected);
+test("a failed refresh reports stale data without losing the cached Prices or selection", async () => {
+	const { field, emitted, errors } = dialog(async () => ({ data: [] }));
+	field.product = { id: "prod_book" };
+	field.items = [{ id: "price_book" }];
+	field.selectedId = "price_book";
+	field.$api.post = async () => ({ catalogue: { status: "stale" } });
+
+	await field.refresh();
+
+	assert.deepEqual(errors, ["prices.stale"]);
+	assert.deepEqual(field.items, [{ id: "price_book" }]);
+	field.submit();
+	assert.deepEqual(emitted.at(-1), ["submit", "price_book"]);
 });
 
-test("Price dialog preserves last-known selection and reports a failed selected-ID read", async () => {
-	const { dialog: field, errors } = dialog(async (_, query) => {
+test("a failed refresh without cached Tax Codes reports the error in the dialog", async () => {
+	const { field, errors } = dialog(async () => ({ data: [] }), "taxCode");
+	field.$api.post = async () => ({ catalogue: { status: "error" } });
+
+	await field.refresh();
+
+	assert.deepEqual(errors, ["taxCodes.error"]);
+	assert.equal(field.canSubmit, false);
+});
+
+test("Product navigation waits for the catalogue refresh to finish", async () => {
+	const pending = deferred();
+	const product = { id: "prod_book" };
+	const views = [];
+	const { field } = dialog(async (_, query) => {
+		views.push(query.view);
+		return { data: query.view === "products" ? [product] : [{ id: "price_book" }] };
+	});
+	field.items = [product];
+	field.$api.post = () => pending.promise;
+
+	const refresh = field.refresh();
+	await field.navigate(product);
+	assert.deepEqual(views, []);
+
+	pending.resolve({ catalogue: { status: "ready" } });
+	await refresh;
+	await field.navigate(product);
+	assert.deepEqual(views, ["products", "prices"]);
+	assert.equal(field.product, product);
+});
+
+test("old Prices cannot be picked while the refreshed list is loading", async () => {
+	const pending = deferred();
+	const { field } = dialog(() => pending.promise);
+	field.product = { id: "prod_test" };
+	field.items = [{ id: "price_removed" }];
+
+	const refresh = field.refresh();
+	await Promise.resolve();
+	assert.deepEqual(field.items, []);
+
+	pending.resolve({ data: [{ id: "price_current" }] });
+	await refresh;
+	assert.deepEqual(field.items, [{ id: "price_current" }]);
+});
+
+test("Tax Code pagination preserves the selection and cannot suppress a refresh check", async () => {
+	const pending = deferred();
+	const queries = [];
+	const { field } = dialog((_, query) => {
+		queries.push(query);
+		return query.view === "selected" ? pending.promise : { data: [], pagination: { page: query.page } };
+	}, "taxCode", "txcd_saved");
+	const refresh = field.refresh();
+	await Promise.resolve();
+	await field.fetch(2);
+	assert.equal(field.selectedId, "txcd_saved");
+	assert.deepEqual(queries.at(-1), { page: 2, search: "" });
+	assert.deepEqual(queries[1], { view: "selected", taxCode: "txcd_saved" });
+	pending.resolve({ data: [] });
+	await refresh;
+	assert.equal(field.selectedId, "");
+});
+
+test("failed selected-ID lookup preserves the choice and reports the error", async () => {
+	const { field, errors } = dialog(async (_, query) => {
 		if (query.view === "selected") {
 			throw new Error("Selected cache read failed");
 		}
 
 		return { data: [] };
-	});
-	const selected = field.selected;
-	await priceDialog.methods.refresh.call(field);
-	assert.equal(field.selected, selected);
+	}, "taxCode", "txcd_saved");
+	await field.refresh();
+	assert.equal(field.selectedId, "txcd_saved");
 	assert.equal(errors.length, 1);
-	assert.equal(field.refreshing, false);
-	assert.equal(field.$panel.dialog.isLoading, false);
+	assert.equal(field.canSubmit, true);
 });
 
-test("Price dialog does not submit during refresh or overwrite a different choice made during the read", async () => {
+test("a refresh blocks submission and cannot clear a newer selection", async () => {
 	const pending = deferred();
-	const { dialog: field, emitted } = dialog(async (_, query) => {
+	const { field, emitted } = dialog((_, query) => {
 		return query.view === "selected" ? pending.promise : { data: [] };
-	});
-	const refresh = priceDialog.methods.refresh.call(field);
-	priceDialog.methods.submit.call(field);
+	}, "taxCode", "txcd_saved");
+	const refresh = field.refresh();
+	field.submit();
 	assert.equal(emitted.some(([event]) => event === "submit"), false);
-	// Let refresh begin the cache reads before changing the selection.
 	await Promise.resolve();
-	const different = { id: "price_different", text: "Different choice" };
-	field.selected = different;
+	field.selectedId = "txcd_other";
 	pending.resolve({ data: [] });
 	await refresh;
-	assert.equal(field.selected, different);
+	assert.equal(field.selectedId, "txcd_other");
 });
 
-test("Price dialog refresh without a choice makes no selected-ID request", async () => {
+test("refresh without a choice makes no selected-ID request", async () => {
 	const queries = [];
-	const { dialog: field } = dialog(async (_, query) => {
+	const { field } = dialog(async (_, query) => {
 		queries.push(query);
 		return { data: [] };
 	});
-	field.selected = null;
-	await priceDialog.methods.refresh.call(field);
-	assert.equal(queries.length, 1);
-	assert.equal(queries[0].view, "prices");
-	assert.equal(field.selected, null);
+	await field.refresh();
+	assert.deepEqual(queries, [{ page: 1, search: "", view: "products" }]);
+	assert.equal(field.canSubmit, false);
 });

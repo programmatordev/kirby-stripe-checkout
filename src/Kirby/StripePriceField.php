@@ -398,15 +398,11 @@ final class StripePriceField extends StringField
     /** @return array<string, mixed> */
     private static function pickerPriceItem(StripePrice $stripePrice): array
     {
-        $amount = self::formattedAmount($stripePrice);
-        $nickname = $stripePrice->nickname();
-
         return [
             'id' => $stripePrice->priceId(),
             'image' => self::itemImage($stripePrice->images()[0] ?? null, 'money'),
-            'info' => $amount,
-            'selected' => self::item($stripePrice),
-            'text' => $nickname ?? $stripePrice->name(),
+            'info' => self::formattedAmount($stripePrice),
+            'text' => $stripePrice->nickname() ?? $stripePrice->name(),
         ];
     }
 
