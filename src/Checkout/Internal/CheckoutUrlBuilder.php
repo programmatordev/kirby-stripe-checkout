@@ -6,7 +6,6 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use Kirby\Cms\App;
 use Kirby\Http\Uri;
-use Kirby\Toolkit\A;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequestContext;
 
 /**
@@ -80,19 +79,6 @@ final class CheckoutUrlBuilder
         }
 
         return $this->kirby->site()->url($languageCode);
-    }
-
-    public static function resultDestinationUrl(Uri $requestUrl): string
-    {
-        // Compare the destination without changing the request URL shared by templates and snippets.
-        $query = A::without($requestUrl->query()->toArray(), CheckoutUrlValidator::RESULT_QUERY_KEY);
-
-        return $requestUrl->clone(['query' => $query])->toString();
-    }
-
-    public static function normalizedDestinationUrl(string $url): string
-    {
-        return (new Uri($url))->toString();
     }
 
     private function resultUrl(string $path, SessionRequestContext $sessionRequestContext, bool $includeSessionId): string

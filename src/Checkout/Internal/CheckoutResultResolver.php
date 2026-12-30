@@ -63,7 +63,7 @@ final class CheckoutResultResolver
             reference: $reference,
             userUuid: $userUuid,
             guestReference: $guestReference,
-            destinationUrl: CheckoutUrlBuilder::resultDestinationUrl($requestUrl),
+            destinationUrl: CheckoutUrlValidator::normalizeResultDestination($requestUrl),
             checkedAt: new DateTimeImmutable(),
         );
 

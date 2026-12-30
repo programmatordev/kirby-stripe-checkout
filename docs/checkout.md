@@ -180,7 +180,9 @@ When the return-time provider read includes `next_action`, the one-time result a
 
 This action copy follows the result's same-browser, same-destination, one-use and 15-minute limits. It is private provider data and can expire sooner at Stripe. Do not expose its complete details in public logs or analytics, and do not treat it as payment proof. The permanent Order keeps only canonical payment facts; longer-lived server-side handling uses the `payment.requiresAction` lifecycle event described in [Orders](orders.md#payment-facts-and-actions).
 
-Every browser result reference is bound to its native session and exact destination, expires after 15 minutes and is consumed once. Templates and snippets can read the same result throughout the request while the original customer is active. During temporary impersonation of another user, `checkoutResult()` returns `null`. The original customer can still access the result when impersonation ends.
+Every browser result reference is bound to its native session and destination, expires after 15 minutes and is consumed once. Destination matching ignores hostname case and a trailing slash. Path case and the destination's query parameters still matter.
+
+Templates and snippets can read the same result throughout the request while the original customer is active. During temporary impersonation of another user, `checkoutResult()` returns `null`. The original customer can still access the result when impersonation ends.
 
 An authoritative complete return clears only the unchanged Cart from the initiating browser. A changed Cart, Direct Checkout, missing browser binding, open or expired Session or unavailable result leaves the Cart intact. The plugin can still reconcile an Order without a browser binding, but that request cannot expose an Order result or clear browser state. External destinations receive no result reference. A matching local Cart may still be cleared after authoritative completion.
 

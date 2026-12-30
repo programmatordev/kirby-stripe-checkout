@@ -2598,9 +2598,9 @@ final class CheckoutRoutesTest extends KirbyTestCase
 
     public function testHostedCancellationReturnsOneAvailableResultWithoutChangingTheOrderOrCart(): void
     {
-        $destinationUrl = 'https://kirby-stripe-checkout.test/en/Cancelled?tag=B&tags%5B0%5D=a&tags%5B1%5D=b&encoded=~';
+        $destinationUrl = 'https://kirby-stripe-checkout.test/en/Cancelled/?tag=B&tags%5B0%5D=a&tags%5B1%5D=b&encoded=~';
         $this->restart(options: ['settings' => [
-            'cancelDestination' => 'https://Kirby-Stripe-Checkout.test/en/Cancelled?tag=a&tag=B&tags[]=a&tags[]=b&encoded=%7E',
+            'cancelDestination' => 'https://Kirby-Stripe-Checkout.test/en/Cancelled/?tag=a&tag=B&tags[]=a&tags[]=b&encoded=%7E',
         ]]);
         $body = $this->submission(CheckoutSource::Cart);
         $this->assertSame(201, $this->send($body)->code());
@@ -2626,11 +2626,24 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame($cartRevision, $cart->revision());
         $this->assertSame(1, $cart->count());
 
-        $this->setRequest($location);
+        $requestUrl = $this->destinationRequestUrl($location, 'https://kirby-stripe-checkout.test');
+        $otherDestinations = [
+            str_replace('kirby-stripe-checkout.test', 'other.test', $requestUrl),
+            str_replace('.test/', '.test:8443/', $requestUrl),
+            str_replace('/Cancelled', '/cancelled', $requestUrl),
+            str_replace('tag=B', 'tag=b', $requestUrl),
+        ];
+
+        foreach ($otherDestinations as $otherDestination) {
+            $this->setRequest($otherDestination);
+            $this->assertNull((new StripeCheckout($this->kirby))->checkoutResult());
+        }
+
+        $this->setRequest($requestUrl);
         $stripeCheckout = new StripeCheckout($this->kirby);
         $result = $stripeCheckout->checkoutResult();
         $this->assertNotNull($result);
-        $this->assertSame($location, $this->kirby->request()->url()->toString());
+        $this->assertSame($requestUrl, $this->kirby->request()->url()->toString());
         $this->assertSame($result, $stripeCheckout->checkoutResult());
         $this->assertSame(CheckoutResultReason::HostedCancel, $result->reason());
         $this->assertTrue($result->isAvailable());
@@ -2975,7 +2988,7 @@ final class CheckoutRoutesTest extends KirbyTestCase
         $this->assertSame($originalRevision, $cart->revision());
         $this->assertSame(1, $cart->count());
 
-        $this->setRequest($location);
+        $this->setRequest($this->destinationRequestUrl($location, 'https://Kirby-Stripe-Checkout.test'));
         $stripeCheckout = new StripeCheckout($this->kirby);
         $directSubmissionData = $stripeCheckout->checkout(CheckoutSource::Direct)->submissionData();
         $this->assertNotSame($body['attemptToken'], $directSubmissionData['attemptToken']);
@@ -4706,6 +4719,19 @@ final class CheckoutRoutesTest extends KirbyTestCase
         ]));
 
         return $user;
+    }
+
+    private function destinationRequestUrl(string $location, string $siteUrl): string
+    {
+        // Passing Location straight to setRequest() would bypass Kirby's handling of the site host and trailing slash.
+        $environment = new Environment([
+            'allowed' => $siteUrl,
+            'cli' => false,
+        ], [
+            'REQUEST_URI' => parse_url($location, PHP_URL_PATH) . '?' . parse_url($location, PHP_URL_QUERY),
+        ]);
+
+        return $environment->requestUrl();
     }
 
     private function setRequest(string $url, string $method = 'GET'): void

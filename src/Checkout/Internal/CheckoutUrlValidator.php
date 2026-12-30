@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use Kirby\Http\Uri;
+use Kirby\Toolkit\A;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 
@@ -48,6 +49,17 @@ final class CheckoutUrlValidator
         }
 
         return $uri->toString();
+    }
+
+    public static function normalizeResultDestination(Uri $uri): string
+    {
+        // Kirby can retain the configured host's case and omit the trailing slash on the next request.
+        // Compare a copy so both the redirect and the request keep their original URLs.
+        return $uri->clone([
+            'host' => strtolower($uri->host ?? ''),
+            'slash' => false,
+            'query' => A::without($uri->query()->toArray(), self::RESULT_QUERY_KEY),
+        ])->toString();
     }
 
     public static function sameOrigin(string $url, string $siteUrl): bool

@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 use Closure;
 use DateTimeImmutable;
 use Kirby\Http\Response;
+use Kirby\Http\Uri;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutResultReason;
 use ProgrammatorDev\StripeCheckout\Order\PaymentAction;
 use Throwable;
@@ -52,15 +53,8 @@ final readonly class CheckoutResultResponse
         ?PaymentAction $nextAction = null,
     ): Response {
         // A result reference grants access to browser-session state and must never leave the site's origin.
-        if ($this->isSameOrigin === false) {
+        if ($this->isSameOrigin === false || $browserAttemptContext === null) {
             return self::redirect($this->destinationUrl);
-        }
-
-        // Bind the result to the same URL representation Kirby will read on the destination request.
-        $destinationUrl = CheckoutUrlBuilder::normalizedDestinationUrl($this->destinationUrl);
-
-        if ($browserAttemptContext === null) {
-            return self::redirect($destinationUrl);
         }
 
         try {
@@ -70,15 +64,16 @@ final readonly class CheckoutResultResponse
                 reason: $reason,
                 browserAttemptContext: $browserAttemptContext,
                 pageUuid: $pageUuid,
-                destinationUrl: $destinationUrl,
+                destinationUrl: CheckoutUrlValidator::normalizeResultDestination(new Uri($this->destinationUrl)),
                 savedAt: new DateTimeImmutable(),
                 canResumeCheckout: $canResumeCheckout,
                 paymentIntentId: $paymentIntentId,
                 nextAction: $nextAction,
             );
-            $destinationUrl = $this->checkoutUrlBuilder->checkoutResultUrl($destinationUrl, $reference);
+            $destinationUrl = $this->checkoutUrlBuilder->checkoutResultUrl($this->destinationUrl, $reference);
         } catch (Throwable) {
             // Optional session storage must never block navigation.
+            return self::redirect($this->destinationUrl);
         }
 
         return self::redirect($destinationUrl);
