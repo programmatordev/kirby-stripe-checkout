@@ -293,6 +293,26 @@ final class RetentionSettingsTest extends KirbyTestCase
         }
     }
 
+    public function testEachCleanupToggleControlsItsOwnRetentionPeriod(): void
+    {
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $fields = Fields::for($page);
+
+        $fields->fill([
+            'cleanupIncompleteOrders' => true,
+            'cleanupUnpaidOrders' => false,
+        ]);
+        $this->assertTrue($fields->field('incompleteOrderRetentionDays')->isActive());
+        $this->assertFalse($fields->field('unpaidOrderRetentionDays')->isActive());
+
+        $fields->fill([
+            'cleanupIncompleteOrders' => false,
+            'cleanupUnpaidOrders' => true,
+        ]);
+        $this->assertFalse($fields->field('incompleteOrderRetentionDays')->isActive());
+        $this->assertTrue($fields->field('unpaidOrderRetentionDays')->isActive());
+    }
+
     public function testNativePanelSavePersistsToggleAndNumberValues(): void
     {
         $store = new StripeCheckoutPageStore($this->kirby);

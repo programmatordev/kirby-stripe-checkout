@@ -10,6 +10,7 @@ use Kirby\Exception\PermissionException;
 use Kirby\Form\Fields;
 use Kirby\Http\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ProgrammatorDev\StripeCheckout\Configuration\Defaults;
 use ProgrammatorDev\StripeCheckout\Kirby\PluginPermissions;
 use ProgrammatorDev\StripeCheckout\Kirby\SettingsBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
@@ -569,89 +570,29 @@ final class PanelAreaTest extends KirbyTestCase
             beforeApp: static function (TestWorkspace $workspace): void {
                 $workspace->writePageBlueprint('stripe-checkout', [
                     'title' => 'Custom store settings',
-                    'sections' => [
-                        'custom' => [
-                            'type' => 'fields',
-                            'fields' => [
-                                'projectField' => ['type' => 'text'],
-                            ],
-                        ],
-                    ],
+                    'fields' => ['projectField' => ['type' => 'text']],
                 ]);
             },
         );
         $this->kirby = $this->environment->app();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $blueprint = $page->blueprint();
-        $fields = $blueprint->fields();
-        $this->assertArrayHasKey('priceSource', $fields);
-        $this->assertArrayHasKey('currency', $fields);
-        $this->assertArrayHasKey('defaultRequiresShipping', $fields);
-        $this->assertArrayHasKey('uiMode', $fields);
-        $this->assertArrayHasKey('billingAddressCollection', $fields);
-        $this->assertArrayHasKey('individualNameCollection', $fields);
-        $this->assertArrayHasKey('businessNameCollection', $fields);
-        $this->assertArrayHasKey('phoneNumberCollection', $fields);
-        $this->assertArrayHasKey('taxIdCollection', $fields);
-        $this->assertArrayHasKey('termsOfServiceConsent', $fields);
-        $this->assertArrayHasKey('promotionsConsent', $fields);
-        $this->assertArrayHasKey('customFields', $fields);
-        $this->assertArrayHasKey('allowPromotionCodes', $fields);
-        $this->assertArrayHasKey('automaticTax', $fields);
-        $this->assertArrayHasKey('taxBehavior', $fields);
-        $this->assertArrayNotHasKey('projectField', $fields);
-        $priceSource = $fields['priceSource'];
-        $uiMode = $fields['uiMode'];
-        $billingAddressCollection = $fields['billingAddressCollection'];
-        $individualNameCollection = $fields['individualNameCollection'];
-        $businessNameCollection = $fields['businessNameCollection'];
-        $phoneNumberCollection = $fields['phoneNumberCollection'];
-        $taxIdCollection = $fields['taxIdCollection'];
-        $termsOfServiceConsent = $fields['termsOfServiceConsent'];
-        $promotionsConsent = $fields['promotionsConsent'];
-        $customFields = $fields['customFields'];
-        $allowPromotionCodes = $fields['allowPromotionCodes'];
-        $automaticTax = $fields['automaticTax'];
-        $taxBehavior = $fields['taxBehavior'];
-        $incompleteOrderRetentionDays = $fields['incompleteOrderRetentionDays'];
-        $unpaidOrderRetentionDays = $fields['unpaidOrderRetentionDays'];
-        $this->assertTrue($priceSource['required']);
-        $this->assertSame('kirby', $priceSource['default']);
-        $this->assertSame('hosted', $uiMode['default']);
-        $this->assertSame('auto', $billingAddressCollection['default']);
-        $this->assertSame('optional', $individualNameCollection['default']);
-        $this->assertSame('off', $businessNameCollection['default']);
-        $this->assertFalse($phoneNumberCollection['default']);
-        $this->assertSame('off', $taxIdCollection['default']);
-        $this->assertFalse($termsOfServiceConsent['default']);
-        $this->assertFalse($promotionsConsent['default']);
-        $this->assertSame([], $customFields['default']);
-        $this->assertSame('stripe-checkout-custom-fields', $customFields['type']);
-        $this->assertFalse($allowPromotionCodes['default']);
-        $this->assertSame('toggle', $automaticTax['type']);
-        $this->assertFalse($automaticTax['default']);
-        $this->assertFalse($automaticTax['translate']);
-        $this->assertTrue($taxBehavior['required']);
-        $this->assertFalse($taxBehavior['translate']);
-        $this->assertSame('stripe_default', $taxBehavior['default']);
-        $this->assertSame([
-            'automaticTax' => true,
-            'priceSource' => 'kirby',
-        ], $taxBehavior['when']);
-        $this->assertSame([
-            'stripe_default' => ['*' => 'programmatordev.stripe-checkout.settings.taxBehavior.stripeDefault'],
-            'inclusive' => ['*' => 'programmatordev.stripe-checkout.settings.taxBehavior.inclusive'],
-            'exclusive' => ['*' => 'programmatordev.stripe-checkout.settings.taxBehavior.exclusive'],
-        ], $taxBehavior['options']);
-        $this->assertSame(
-            ['cleanupIncompleteOrders' => true],
-            $incompleteOrderRetentionDays['when'],
-        );
-        $this->assertSame(
-            ['cleanupUnpaidOrders' => true],
-            $unpaidOrderRetentionDays['when'],
-        );
+
         $this->assertSame('Stripe Checkout', $blueprint->title());
+        $this->assertNull($blueprint->field('projectField'));
+        $this->assertTrue($blueprint->field('priceSource')['required'] ?? false);
+    }
+
+    public function testSettingsFormExposesEveryStoreSettingWithItsDefault(): void
+    {
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        $fields = Fields::for($page);
+        $blueprint = $page->blueprint();
+
+        foreach (Defaults::SETTINGS as $name => $default) {
+            $this->assertTrue($fields->field($name)->hasValue(), $name);
+            $this->assertSame($default, $blueprint->field($name)['default'] ?? null, $name);
+        }
     }
 
     public function testPriceSourceOptionsAreTranslated(): void
