@@ -247,6 +247,16 @@ export default {
 				}
 			}
 		},
+		updateCatalogue(catalogue, explicitRefresh = false) {
+			const previous = this.localCatalogue.refreshedAt ?? 0;
+			this.localCatalogue = catalogue;
+
+			// Browsing can refresh an expired catalogue. Explicit refreshes can share a timestamp.
+			if (explicitRefresh || (catalogue.status === "ready" && catalogue.refreshedAt > previous)) {
+				this.$emit("refreshed");
+				return this.hydrate(this.value);
+			}
+		},
 		open() {
 			if (this.disabled || !this.apiEndpoint) {
 				return;
@@ -261,13 +271,8 @@ export default {
 					value: this.value
 				},
 				on: {
-					fetched: catalogue => {
-						this.localCatalogue = catalogue;
-					},
-					refreshed: () => {
-						this.$emit("refreshed");
-						return this.hydrate(this.value);
-					},
+					fetched: catalogue => this.updateCatalogue(catalogue),
+					refreshed: catalogue => this.updateCatalogue(catalogue, true),
 					submit: id => {
 						this.$emit("input", id);
 						this.$panel.dialog.close();

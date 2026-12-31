@@ -578,9 +578,7 @@ export default {
 
 			current.enabled = value.enabled === true;
 			current.sku = value.sku || null;
-			current.requiresShipping = ["inherit", "yes", "no"].includes(value.requiresShipping)
-				? value.requiresShipping
-				: "inherit";
+			current.requiresShipping = value.requiresShipping;
 
 			if (this.priceSource === "kirby") {
 				current.price = typeof value.price === "string" && value.price !== ""
@@ -714,10 +712,10 @@ export default {
 			}
 
 			fields.requiresShipping = {
-				empty: false,
 				label: this.$t("programmatordev.stripe-checkout.options.shipping.label"),
 				name: "requiresShipping",
 				options: this.shippingOptions,
+				required: true,
 				type: "select"
 			};
 

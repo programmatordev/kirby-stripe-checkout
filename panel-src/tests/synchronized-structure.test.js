@@ -187,12 +187,13 @@ test("variant edits preserve the current page until the available combinations s
 	const echo = () => component.watch.value.handler.call(field, inputs.at(-1));
 	field.variantPage = 2;
 
-	field.updateVariantFromForm(variants[10], { enabled: true, sku: "XL" });
+	field.updateVariantFromForm(variants[10], { enabled: true, sku: "XL", requiresShipping: "no" });
 	echo();
 	field.updateVariantRows([{ _id: "10", enabled: false }]);
 	echo();
 	assert.equal(field.variantPage, 2);
 	assert.equal(field.localValue.variants[10].sku, "XL");
+	assert.equal(field.localValue.variants[10].requiresShipping, "no");
 	assert.equal(field.localValue.variants[10].enabled, false);
 
 	field.localValue.options[0].values.reverse();
@@ -217,6 +218,7 @@ test("generated variants focus the selected field and allow navigation without r
 	assert.equal(drawers.at(-1).props.fields.sku.autofocus, true);
 	field.openVariantByRow(row, "requiresShipping");
 	assert.equal(drawers.at(-1).props.fields.requiresShipping.autofocus, true);
+	assert.equal(drawers.at(-1).props.fields.requiresShipping.required, true);
 	field.openVariantByRow(row, "price");
 	assert.equal(drawers.at(-1).props.fields.price.autofocus, true);
 	field.priceSource = "stripe";

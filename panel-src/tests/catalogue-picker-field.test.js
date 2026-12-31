@@ -31,6 +31,7 @@ function priceField(get) {
 
 test("browsing and cancelling leave the saved Price summary intact", async () => {
 	const { field, inputs, dialogs } = priceField();
+	field.localCatalogue = { status: "ready", refreshedAt: 100 };
 	field.open();
 	const { on, props } = dialogs[0];
 	const picker = await componentOptions("CataloguePickerDialog");
@@ -40,7 +41,7 @@ test("browsing and cancelling leave the saved Price summary intact", async () =>
 		...props,
 		$api: {
 			get: async () => ({
-				catalogue: { status: "ready" },
+				catalogue: { status: "ready", refreshedAt: 100 },
 				data: [{ id: "price_saved", text: "Hardcover" }]
 			})
 		},
@@ -53,15 +54,45 @@ test("browsing and cancelling leave the saved Price summary intact", async () =>
 	assert.deepEqual(inputs, []);
 });
 
-test("refreshing and cancelling updates the saved preview and notifies the table without submitting", async () => {
+test("the first automatic catalogue load restores an unavailable saved Price after cancelling", async () => {
+	const saved = { id: "price_saved", text: "Book (Hardcover)" };
+	const { field, dialogs, inputs } = priceField(async () => ({ data: [saved] }));
+	field.localSelected = field.fallback(field.value);
+	field.open();
+	await dialogs[0].on.fetched({ status: "ready", refreshedAt: 100 });
+	field.$panel.dialog.close();
+
+	assert.equal(field.localSelected, saved);
+	assert.deepEqual(inputs, [["refreshed"]]);
+});
+
+test("a newer catalogue warns about a missing saved Price without clearing its ID", async () => {
+	const { field, dialogs, inputs } = priceField(async () => ({ data: [] }));
+	field.localCatalogue = { status: "ready", refreshedAt: 100 };
+	field.open();
+	await dialogs[0].on.fetched({ status: "ready", refreshedAt: 200 });
+
+	assert.equal(field.localSelected.id, "price_saved");
+	assert.equal(field.localSelected.unavailable, true);
+	assert.deepEqual(inputs, [["refreshed"]]);
+});
+
+test("each explicit refresh updates the saved preview once, even within the same second", async () => {
 	const updated = { id: "price_saved", text: "Updated" };
 	const { field, dialogs, inputs } = priceField(async () => ({ data: [updated] }));
+	const catalogue = { status: "ready", refreshedAt: 100 };
 	field.open();
-	await dialogs[0].on.refreshed();
+	const { on } = dialogs[0];
+	await on.refreshed(catalogue);
+	await on.fetched(catalogue);
+	assert.deepEqual(inputs, [["refreshed"]]);
+
+	await on.refreshed(catalogue);
+	await on.fetched(catalogue);
 	field.$panel.dialog.close();
 
 	assert.equal(field.localSelected, updated);
-	assert.deepEqual(inputs, [["refreshed"]]);
+	assert.deepEqual(inputs, [["refreshed"], ["refreshed"]]);
 });
 
 test("confirmation commits the ID and closes before preview loading can affect another dialog", async () => {

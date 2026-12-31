@@ -210,7 +210,7 @@ export default {
 				// The old rows may no longer be eligible while the refreshed page loads.
 				this.items = [];
 				this.$panel.notification.success(this.$t(`${this.translationPrefix}.refreshSuccess`));
-				this.$emit("refreshed");
+				this.$emit("refreshed", catalogue);
 				this.fetch(this.pagination?.page);
 
 				const selectedId = this.selectedId;

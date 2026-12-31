@@ -458,11 +458,12 @@ test("a refresh blocks submission and cannot clear a newer selection", async () 
 
 test("refresh without a choice makes no selected-ID request", async () => {
 	const queries = [];
-	const { field } = dialog(async (_, query) => {
+	const { field, emitted } = dialog(async (_, query) => {
 		queries.push(query);
 		return { data: [] };
 	});
 	await field.refresh();
+	assert.deepEqual(emitted[0], ["refreshed", { status: "ready" }]);
 	assert.deepEqual(queries, [{ page: 1, search: "", view: "products" }]);
 	assert.equal(field.canSubmit, false);
 });
