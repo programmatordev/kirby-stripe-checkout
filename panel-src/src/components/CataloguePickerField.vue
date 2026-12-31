@@ -6,6 +6,7 @@
 	>
 		<template v-if="disabled === false" #options>
 			<k-button
+				:autofocus="autofocus"
 				:responsive="true"
 				:text="$t('select')"
 				icon="checklist"
@@ -66,6 +67,7 @@ export default {
 			type: Object,
 			default: () => ({ status: "empty" })
 		},
+		autofocus: Boolean,
 		catalogueReadable: { type: Boolean, default: true },
 		disabled: Boolean,
 		endpoint: String,
@@ -86,7 +88,7 @@ export default {
 			default: ""
 		}
 	},
-	emits: ["input"],
+	emits: ["input", "refreshed"],
 	data() {
 		const hydrating = Boolean(
 			this.value &&
@@ -259,7 +261,10 @@ export default {
 					fetched: catalogue => {
 						this.localCatalogue = catalogue;
 					},
-					refreshed: () => this.hydrate(this.value),
+					refreshed: () => {
+						this.$emit("refreshed");
+						return this.hydrate(this.value);
+					},
 					submit: id => {
 						this.$emit("input", id);
 						this.$panel.dialog.close();

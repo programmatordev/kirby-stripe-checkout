@@ -3,7 +3,6 @@
 		:field="$props"
 		:locked="technicalLocked"
 		:transitioning="languageTransitioning"
-		:translation-help="$t('programmatordev.stripe-checkout.options.translationHelp')"
 		:columns="optionColumns"
 		:rows="optionRows"
 		:empty="emptyText"
@@ -15,7 +14,7 @@
 		@remove="requestRemoval"
 	>
 		<section
-			v-if="technicalLocked === false && localValue.variants.length"
+			v-if="localValue.variants.length"
 			class="k-stripe-checkout-options-field__matrix"
 		>
 			<header class="k-stripe-checkout-options-field__matrix-header">
@@ -27,21 +26,30 @@
 				</span>
 			</header>
 
+			<!-- Kirby caches the options column when the Edit slot disappears on a language switch. -->
 			<k-table
+				:key="variantsDisabled ? 'readonly' : 'editable'"
 				class="k-stripe-checkout-options-field__variants-table"
 				:columns="variantColumns"
-				:disabled="disabled"
+				:disabled="variantsDisabled"
 				:fields="variantTableFields"
 				:index="false"
-				:options="variantActions"
 				:pagination="variantPages > 1 ? variantPagination : false"
 				:rows="variantRows"
 				:sortable="false"
-				@cell="openVariantByRow($event.row)"
+				@cell="openVariantByRow($event.row, $event.columnIndex)"
 				@input="updateVariantRows"
-				@option="handleVariantAction"
 				@paginate="variantPage = $event.page"
-			/>
+			>
+				<template v-if="!variantsDisabled" #options="{ row }">
+					<k-button
+						:aria-label="$t('edit')"
+						:title="$t('edit')"
+						icon="edit"
+						@click="openVariantByRow(row)"
+					/>
+				</template>
+			</k-table>
 		</section>
 	</k-stripe-checkout-synchronized-structure>
 </template>
@@ -124,6 +132,10 @@ export default {
 			}));
 		},
 		emptyText() {
+			if (this.technicalLocked || this.disabled) {
+				return this.$t("field.structure.empty");
+			}
+
 			return this.$t(
 				this.presets.length
 					? "programmatordev.stripe-checkout.options.emptyWithPresets"
@@ -153,6 +165,9 @@ export default {
 				label: option.label,
 				values: option.values
 			}));
+		},
+		variantsDisabled() {
+			return this.disabled || this.technicalLocked;
 		},
 		variantPages() {
 			return Math.max(1, Math.ceil(this.localValue.variants.length / this.variantPageSize));
@@ -196,7 +211,7 @@ export default {
 						type: "stripe-checkout-variant-value"
 					}
 				} : {}),
-				shipping: {
+				requiresShipping: {
 					label: this.$t("programmatordev.stripe-checkout.options.shipping.label"),
 					type: "stripe-checkout-variant-value"
 				}
@@ -204,15 +219,6 @@ export default {
 		},
 		variantDrawerId() {
 			return `${this.name ?? "stripe-checkout-options"}-variant`;
-		},
-		variantActions() {
-			return this.disabled ? [] : [
-				{
-					click: "edit",
-					icon: "edit",
-					text: this.$t("edit")
-				}
-			];
 		},
 		variantPagination() {
 			const offset = (this.variantPage - 1) * this.variantPageSize;
@@ -234,7 +240,7 @@ export default {
 					enabled: variant.enabled,
 					price: this.pricePreview(variant),
 					taxCode: this.taxCodePreview(variant),
-					shipping: this.shippingPreview(variant.requiresShipping),
+					requiresShipping: this.shippingPreview(variant.requiresShipping),
 					sku: variant.sku
 				}));
 		},
@@ -243,10 +249,44 @@ export default {
 
 			return this.localValue.variants.slice(offset, offset + this.variantPageSize);
 		},
+		variantCatalogue() {
+			if (!this.endpoints?.field) {
+				return null;
+			}
+
+			if (this.priceSource === "stripe" && this.pricesReadable) {
+				return {
+					field: "stripePriceId",
+					path: "prices",
+					query: "prices",
+					items: this.localStripePriceItems,
+					requests: this.stripePriceRequests
+				};
+			}
+
+			if (this.taxCodeEnabled && this.taxCodesReadable) {
+				return {
+					field: "taxCode",
+					path: "tax-codes",
+					query: "taxCodes",
+					items: this.localTaxCodeItems,
+					requests: this.taxCodeRequests
+				};
+			}
+
+			return null;
+		},
+		visibleCatalogueIds() {
+			if (!this.variantCatalogue) {
+				return [];
+			}
+
+			const ids = this.visibleVariants.map(variant => variant[this.variantCatalogue.field]);
+			return [...new Set(ids.filter(Boolean))];
+		},
 		variantTableFields() {
 			return {
 				enabled: {
-					disabled: this.disabled,
 					text: [
 						this.$t("programmatordev.stripe-checkout.options.disabled"),
 						this.$t("programmatordev.stripe-checkout.options.enabled")
@@ -264,20 +304,23 @@ export default {
 		}
 	},
 	watch: {
-		variantPage() {
-			this.hydrateVisibleCatalogueItems();
+		visibleCatalogueIds: {
+			immediate: true,
+			handler(ids, previous = []) {
+				const added = ids.filter(id => !previous.includes(id) && !this.variantCatalogue.items[id]);
+
+				if (added.length) {
+					return this.hydrateVariantPreviews(added);
+				}
+			}
 		},
 		value: {
 			deep: true,
 			handler(value) {
 				this.localValue = this.$helper.object.clone(value);
-				this.variantPage = 1;
-				this.$nextTick(() => this.hydrateVisibleCatalogueItems());
+				this.variantPage = Math.min(this.variantPage, this.variantPages);
 			}
 		}
-	},
-	mounted() {
-		this.hydrateVisibleCatalogueItems();
 	},
 	methods: {
 		emit() {
@@ -440,12 +483,7 @@ export default {
 
 			this.reconcile();
 		},
-		handleVariantAction(action, row) {
-			if (action === "edit") {
-				this.openVariantByRow(row);
-			}
-		},
-		openVariant(variant, replace = false) {
+		openVariant(variant, column, replace = false) {
 			const index = this.localValue.variants.findIndex(item => item.id === variant.id);
 
 			this.$panel.drawer.open({
@@ -455,14 +493,14 @@ export default {
 					input: value => this.updateVariantFromForm(variant, value)
 				},
 				props: {
-					disabled: this.disabled,
-					fields: this.variantFields(),
+					disabled: this.variantsDisabled,
+					fields: this.variantFields(column),
 					icon: "list-bullet",
 					options: drawerOptions({
 						index,
 						count: this.localValue.variants.length,
 						translate: this.$t,
-						navigate: offset => this.openVariant(this.localValue.variants[index + offset], true)
+						navigate: offset => this.openVariant(this.localValue.variants[index + offset], null, true)
 					}),
 					title: this.variantLabel(variant),
 					value: this.variantFormValue(variant)
@@ -470,11 +508,11 @@ export default {
 				replace
 			});
 		},
-		openVariantByRow(row) {
+		openVariantByRow(row, column) {
 			const variant = this.localValue.variants.find(variant => variant.id === row._id);
 
 			if (variant) {
-				this.openVariant(variant);
+				this.openVariant(variant, column);
 			}
 		},
 		pricePreview(variant) {
@@ -549,40 +587,50 @@ export default {
 					: null;
 			} else {
 				current.stripePriceId = value.stripePriceId || null;
-				// The drawer may have refreshed metadata without changing the saved ID.
-				this.hydrateStripePrices([current.stripePriceId], true);
 			}
 
 			// A hidden field must not erase a dormant technical override.
 			if (this.taxCodeEnabled && Object.hasOwn(value, "taxCode")) {
 				current.taxCode = value.taxCode || null;
-				this.hydrateTaxCodes([current.taxCode]);
 			}
 
 			this.emit();
 		},
-		async hydrateStripePrices(priceIds, force = false) {
-			const selected = [...new Set(priceIds)]
-				.filter(priceId => priceId && (force || !this.localStripePriceItems[priceId]));
+		refreshVariantPreview(id) {
+			// New references load when they become visible. Reselecting a known ID can change its metadata alone.
+			if (id && (this.visibleCatalogueIds.includes(id) || this.variantCatalogue.items[id])) {
+				return this.hydrateVariantPreviews([id]);
+			}
+		},
+		reloadVariantPreviews() {
+			const { field, items, requests } = this.variantCatalogue;
+			const visible = this.visibleCatalogueIds;
 
-			if (
-				this.priceSource !== "stripe" ||
-				selected.length === 0 ||
-				this.pricesReadable === false ||
-				!this.endpoints.field
-			) {
-				return;
+			// A catalogue refresh affects every page, even if the picker is cancelled.
+			for (const variant of this.localValue.variants) {
+				const id = variant[field];
+
+				if (id && !visible.includes(id)) {
+					requests.invalidate(id);
+					delete items[id];
+				}
 			}
 
-			const requests = selected.map(id => ({ id, isCurrent: this.stripePriceRequests.start(id) }));
+			if (visible.length) {
+				return this.hydrateVariantPreviews(visible);
+			}
+		},
+		async hydrateVariantPreviews(ids) {
+			const { path, query, items, requests } = this.variantCatalogue;
+			const reads = ids.map(id => ({ id, isCurrent: requests.start(id) }));
 
 			try {
-				const response = await this.$api.get(`${this.endpoints.field}/prices`, {
-					prices: selected.join(","),
+				const response = await this.$api.get(`${this.endpoints.field}/${path}`, {
+					[query]: ids.join(","),
 					view: "selected"
 				});
 
-				for (const { id, isCurrent } of requests) {
+				for (const { id, isCurrent } of reads) {
 					// Per-ID freshness also permits concurrent reads of other table pages.
 					if (!isCurrent()) {
 						continue;
@@ -591,56 +639,13 @@ export default {
 					const item = response?.data?.find(item => item.id === id);
 
 					if (item) {
-						this.localStripePriceItems[id] = item;
+						items[id] = item;
 					} else {
-						delete this.localStripePriceItems[id];
+						delete items[id];
 					}
 				}
 			} catch (error) {
 				// Keep the saved references visible when cached details are unavailable.
-			}
-		},
-		hydrateVisibleCatalogueItems() {
-			this.hydrateStripePrices(
-				this.visibleVariants.map(variant => variant.stripePriceId)
-			);
-			this.hydrateTaxCodes(this.visibleVariants.map(variant => variant.taxCode));
-		},
-		async hydrateTaxCodes(ids) {
-			if (!this.taxCodeEnabled || !this.taxCodesReadable || !this.endpoints.field) {
-				return;
-			}
-
-			const selected = [...new Set(ids)].filter(Boolean);
-
-			if (selected.length === 0) {
-				return;
-			}
-
-			const requests = selected.map(id => ({ id, isCurrent: this.taxCodeRequests.start(id) }));
-
-			try {
-				const response = await this.$api.get(`${this.endpoints.field}/tax-codes`, {
-					taxCodes: selected.join(","),
-					view: "selected"
-				});
-
-				for (const { id, isCurrent } of requests) {
-					// An older batch must not replace refreshed requirement warnings.
-					if (!isCurrent()) {
-						continue;
-					}
-
-					const item = response?.data?.find(item => item.id === id);
-
-					if (item) {
-						this.localTaxCodeItems[id] = item;
-					} else {
-						delete this.localTaxCodeItems[id];
-					}
-				}
-			} catch (error) {
-				// Retain saved IDs when their cached details cannot be read.
 			}
 		},
 		updateVariantRows(rows) {
@@ -656,7 +661,7 @@ export default {
 
 			this.emit();
 		},
-		variantFields() {
+		variantFields(column) {
 			const fields = {
 				enabled: {
 					label: this.$t("programmatordev.stripe-checkout.options.active"),
@@ -715,7 +720,17 @@ export default {
 				type: "select"
 			};
 
-			return this.$helper.field.subfields(this, fields);
+			if (this.variantCatalogue) {
+				// Kirby's Form drawer emits the whole row. Only the picker can distinguish reselection from an unrelated edit.
+				fields[this.variantCatalogue.field].onInput = this.refreshVariantPreview;
+				fields[this.variantCatalogue.field].onRefreshed = this.reloadVariantPreviews;
+			}
+
+			if (column === "price" && this.priceSource === "stripe") {
+				column = "stripePriceId";
+			}
+
+			return drawerFields(this, fields, column === "combination" ? null : column);
 		},
 		variantFormValue(variant) {
 			return {
@@ -781,7 +796,8 @@ export default {
 	font-size: var(--text-xs);
 }
 
-.k-stripe-checkout-options-field__variants-table :is(th, td)[data-column-id="enabled"] {
+/* Kirby distributes mobile columns evenly. Leave the remaining space for the combination. */
+.k-stripe-checkout-options-field__variants-table[data-responsive="true"] [data-column-id="enabled"] {
 	width: 4rem !important;
 }
 
@@ -804,11 +820,6 @@ export default {
 	position: absolute;
 	width: 1px;
 	height: 1px;
-	padding: 0;
-	margin: -1px;
-	overflow: hidden;
-	clip: rect(0, 0, 0, 0);
-	white-space: nowrap;
-	border-width: 0;
+	clip-path: inset(50%);
 }
 </style>

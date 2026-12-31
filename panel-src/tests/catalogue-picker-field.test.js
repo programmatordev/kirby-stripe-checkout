@@ -16,7 +16,7 @@ function priceField(get) {
 		sourceInactive: false,
 		value: "price_saved",
 		$api: { get },
-		$emit: (event, id) => inputs.push([event, id]),
+		$emit: (...args) => inputs.push(args),
 		$panel: {
 			dialog: {
 				open: dialog => dialogs.push(dialog),
@@ -51,6 +51,17 @@ test("browsing and cancelling leave the saved Price summary intact", async () =>
 	assert.equal(field.localCatalogue.status, "ready");
 	assert.equal(field.localSelected.text, "Book (Hardcover)");
 	assert.deepEqual(inputs, []);
+});
+
+test("refreshing and cancelling updates the saved preview and notifies the table without submitting", async () => {
+	const updated = { id: "price_saved", text: "Updated" };
+	const { field, dialogs, inputs } = priceField(async () => ({ data: [updated] }));
+	field.open();
+	await dialogs[0].on.refreshed();
+	field.$panel.dialog.close();
+
+	assert.equal(field.localSelected, updated);
+	assert.deepEqual(inputs, [["refreshed"]]);
 });
 
 test("confirmation commits the ID and closes before preview loading can affect another dialog", async () => {

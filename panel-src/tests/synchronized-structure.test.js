@@ -62,13 +62,16 @@ test("shipping translations fix the option count while default zones allow up to
 	}
 });
 
-test("translated product labels can be cleared without changing the variant selection", async () => {
+test("translated product labels are editable while generated variants remain read-only", async () => {
 	const option = { id: "size", label: "Tamanho", values: [{ id: "small", label: "Pequeno" }] };
 	const variants = [{ id: "shirt", selectedOptions: { size: "small" }, sku: "S" }];
-	const { field, drawers, inputs } = await editor("OptionsField", { options: [option], variants });
+	const { component, field, drawers, inputs } = await editor("OptionsField", { options: [option], variants });
+	field.endpoints = { field: "/field" };
+	Object.defineProperty(field, "variantsDisabled", { get: component.computed.variantsDisabled });
 	field.technicalLocked = true;
 	field.openOption(field.localValue.options[0]);
 	const { props, on } = drawers[0];
+	assert.equal(props.disabled, false);
 	assert.equal(props.fields.label.required, false);
 	assert.equal(props.fields.values.fields.label.required, false);
 	on.input({ label: "", values: [{ _id: "small", label: "" }] });
@@ -77,11 +80,17 @@ test("translated product labels can be cleared without changing the variant sele
 		variants
 	});
 
+	field.openVariant(variants[0]);
+	assert.equal(drawers.at(-1).props.disabled, true);
+	assert.equal(drawers.at(-1).props.value.sku, "S");
+
 	field.technicalLocked = false;
+	field.openVariant(variants[0]);
+	assert.equal(drawers.at(-1).props.disabled, false);
 	field.openOption(option);
-	assert.equal(drawers[1].props.fields.label.required, true);
-	assert.equal(drawers[1].props.fields.values.fields.label.required, true);
-	drawers[1].on.input({ label: "Size", values: [{ _id: "small", label: "" }] });
+	assert.equal(drawers.at(-1).props.fields.label.required, true);
+	assert.equal(drawers.at(-1).props.fields.values.fields.label.required, true);
+	drawers.at(-1).on.input({ label: "Size", values: [{ _id: "small", label: "" }] });
 	assert.equal(inputs.length, 1);
 });
 
@@ -167,23 +176,58 @@ for (const [component, open] of editors) {
 	});
 }
 
-test("generated variants can be browsed without offering removal", async () => {
-	const { methods } = await componentOptions("OptionsField");
-	const variants = [{ id: "red", sku: "R" }, { id: "blue", sku: "B" }];
-	let drawer;
-	const field = {
-		...methods,
-		localValue: { options: [], variants },
-		$t: key => key,
-		variantFields: () => ({}),
-		$panel: { drawer: { open: config => { drawer = config; } } }
-	};
+test("variant edits preserve the current page until the available combinations shrink", async () => {
+	const values = Array.from({ length: 11 }, (_, i) => ({ id: String(i) }));
+	const variants = values.map(({ id }) => ({ id, selectedOptions: { size: id }, enabled: true }));
+	const { component, field, inputs } = await editor("OptionsField", {
+		options: [{ id: "size", values }],
+		variants
+	});
+	Object.defineProperty(field, "variantPages", { get: component.computed.variantPages });
+	const echo = () => component.watch.value.handler.call(field, inputs.at(-1));
+	field.variantPage = 2;
 
-	field.openVariant(variants[0]);
-	assert.equal(drawer.props.options.some(option => option.icon === "trash"), false);
-	drawer.props.options.find(option => option.icon === "angle-right").click();
-	assert.equal(drawer.props.value.sku, "B");
-	assert.equal(drawer.replace, true);
+	field.updateVariantFromForm(variants[10], { enabled: true, sku: "XL" });
+	echo();
+	field.updateVariantRows([{ _id: "10", enabled: false }]);
+	echo();
+	assert.equal(field.variantPage, 2);
+	assert.equal(field.localValue.variants[10].sku, "XL");
+	assert.equal(field.localValue.variants[10].enabled, false);
+
+	field.localValue.options[0].values.reverse();
+	field.reconcile();
+	echo();
+	assert.equal(field.variantPage, 2);
+	assert.equal(field.localValue.variants[10].id, "0");
+
+	component.watch.value.handler.call(field, { options: [], variants: [] });
+	assert.equal(field.variantPage, 1);
+});
+
+test("generated variants focus the selected field and allow navigation without removal", async () => {
+	const variants = [{ id: "red", sku: "R" }, { id: "blue", sku: "B" }];
+	const { field, drawers } = await editor("OptionsField", { options: [], variants });
+	field.endpoints = { field: "/field" };
+	field.priceSource = "kirby";
+	const row = { _id: "red" };
+
+	field.openVariantByRow(row, "combination");
+	field.openVariantByRow(row, "sku");
+	assert.equal(drawers.at(-1).props.fields.sku.autofocus, true);
+	field.openVariantByRow(row, "requiresShipping");
+	assert.equal(drawers.at(-1).props.fields.requiresShipping.autofocus, true);
+	field.openVariantByRow(row, "price");
+	assert.equal(drawers.at(-1).props.fields.price.autofocus, true);
+	field.priceSource = "stripe";
+	field.pricesReadable = true;
+	field.openVariantByRow(row, "price");
+	const { fields, options } = drawers.at(-1).props;
+	assert.equal(fields.stripePriceId.autofocus, true);
+	assert.equal(options.some(option => option.icon === "trash"), false);
+	options.find(option => option.icon === "angle-right").click();
+	assert.equal(drawers.at(-1).props.value.sku, "B");
+	assert.equal(drawers.at(-1).replace, true);
 });
 
 test("fixed nested rows retain Structure navigation without offering removal", async () => {

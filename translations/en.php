@@ -663,7 +663,6 @@ return [
     'programmatordev.stripe-checkout.options.help' => 'Add the options customers can choose. Variants are generated automatically from every combination.',
     'programmatordev.stripe-checkout.options.empty' => 'Add an option to generate variants.',
     'programmatordev.stripe-checkout.options.emptyWithPresets' => 'Add an option or import a preset to generate variants.',
-    'programmatordev.stripe-checkout.options.translationHelp' => 'Only option and value names can be translated here. Use the default language to change the structure, prices, shipping, or availability.',
     'programmatordev.stripe-checkout.options.addOption' => 'Add option',
     'programmatordev.stripe-checkout.options.removeAllWarning' => 'Delete all options and their generated variants?',
     'programmatordev.stripe-checkout.options.addValue' => 'Add value',

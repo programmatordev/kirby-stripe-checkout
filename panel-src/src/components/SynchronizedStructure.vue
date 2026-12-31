@@ -27,7 +27,7 @@
 			class="k-stripe-checkout-synchronized-structure"
 			:aria-busy="transitioning"
 		>
-			<k-box v-if="locked" theme="info" :text="translationHelp" />
+			<k-box v-if="locked && translationHelp" theme="info" :text="translationHelp" />
 			<k-validator :count="rows.length" :max="max" :required="field.required">
 				<k-empty v-if="!rows.length" icon="list-bullet" v-on="canAdd ? { click: () => $emit('add') } : {}">
 					{{ empty }}

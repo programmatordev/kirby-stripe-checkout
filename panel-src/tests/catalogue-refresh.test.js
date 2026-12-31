@@ -15,146 +15,190 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-function optionsField(get) {
+function optionsField(priceSource, get) {
 	const field = {
+		...options.methods,
 		value: { options: [], variants: [] },
-		$helper: { object: { clone: structuredClone } },
+		$helper: {
+			field: { subfields: (_, fields) => fields },
+			object: { clone: structuredClone }
+		},
+		$t: key => key,
+		$emit: (_, value) => options.watch.value.handler.call(field, value),
 		endpoints: { field: "/field" },
-		priceSource: "stripe",
+		priceSource,
 		pricesReadable: true,
-		taxCodeEnabled: true,
+		automaticTax: true,
 		taxCodesReadable: true,
 		$api: { get }
 	};
 	Object.assign(field, options.data.call(field));
+	for (const key of ["taxCodeEnabled", "variantPages", "variantPagination", "visibleVariants", "variantCatalogue", "visibleCatalogueIds"]) {
+		Object.defineProperty(field, key, { get: options.computed[key] });
+	}
+	field.refreshVariantPreview = field.refreshVariantPreview.bind(field);
+	field.reloadVariantPreviews = field.reloadVariantPreviews.bind(field);
 	return field;
 }
+
+for (const olderMissing of [false, true]) {
+	test(`Variant previews ignore older ${olderMissing ? "missing" : "metadata"} responses without dropping unrelated IDs`, async () => {
+		const older = deferred();
+		const newer = deferred();
+		let reads = 0;
+		const field = optionsField("stripe", () => (++reads === 1 ? older.promise : newer.promise));
+		const oldRead = field.hydrateVariantPreviews(["price_test", "price_other"]);
+		const newRead = field.hydrateVariantPreviews(["price_test"]);
+		const current = { id: "price_test", text: "Current metadata", warning: "Current warning" };
+		newer.resolve({ data: [current] });
+		await newRead;
+		const other = { id: "price_other", text: "Other page item" };
+		older.resolve({ data: olderMissing ? [other] : [{ id: "price_test", text: "Old metadata" }, other] });
+		await oldRead;
+
+		assert.equal(field.localStripePriceItems.price_test, current);
+		assert.equal(field.localStripePriceItems.price_other, other);
+	});
+}
+
+test("an older variant preview cannot restore details removed by a newer read", async () => {
+	const older = deferred();
+	const newer = deferred();
+	let reads = 0;
+	const field = optionsField("stripe", () => (++reads === 1 ? older.promise : newer.promise));
+	const oldRead = field.hydrateVariantPreviews(["price_test"]);
+	const newRead = field.hydrateVariantPreviews(["price_test"]);
+	newer.resolve({ data: [] });
+	await newRead;
+	older.resolve({ data: [{ id: "price_test", text: "Removed details" }] });
+	await oldRead;
+	assert.equal(Object.hasOwn(field.localStripePriceItems, "price_test"), false);
+});
+
+test("variant previews retain details after a failed read but remove confirmed missing details", async () => {
+	const saved = { id: "price_test", text: "Last-known details" };
+	const field = optionsField("stripe", async () => { throw new Error("Cache read failed"); });
+	field.localStripePriceItems.price_test = saved;
+	await field.hydrateVariantPreviews(["price_test"]);
+	assert.equal(field.localStripePriceItems.price_test, saved);
+	field.$api.get = async () => ({ data: [] });
+	await field.hydrateVariantPreviews(["price_test"]);
+	assert.equal(Object.hasOwn(field.localStripePriceItems, "price_test"), false);
+});
+
+test("a failed preview read still supersedes earlier successful metadata", async () => {
+	const older = deferred();
+	const newer = deferred();
+	let reads = 0;
+	const field = optionsField("stripe", () => (++reads === 1 ? older.promise : newer.promise));
+	const oldRead = field.hydrateVariantPreviews(["price_test"]);
+	const saved = { id: "price_test", text: "Last-known details" };
+	field.localStripePriceItems.price_test = saved;
+	const newRead = field.hydrateVariantPreviews(["price_test"]);
+	newer.reject(new Error("New read failed"));
+	await newRead;
+	older.resolve({ data: [{ id: "price_test", text: "Earlier details" }] });
+	await oldRead;
+	assert.equal(field.localStripePriceItems.price_test, saved);
+});
 
 const catalogues = [
 	{
 		name: "Tax Code",
-		method: "hydrateTaxCodes",
+		priceSource: "kirby",
+		reference: "taxCode",
+		path: "tax-codes",
+		query: "taxCodes",
 		items: "localTaxCodeItems",
 		id: "txcd_test",
 		otherId: "txcd_other"
 	},
 	{
 		name: "Stripe Price",
-		method: "hydrateStripePrices",
+		priceSource: "stripe",
+		reference: "stripePriceId",
+		path: "prices",
+		query: "prices",
 		items: "localStripePriceItems",
 		id: "price_test",
 		otherId: "price_other"
 	}
 ];
 
-for (const { name, method, items, id, otherId } of catalogues) {
-	for (const olderMissing of [false, true]) {
-		test(`${name} hydration ignores older ${olderMissing ? "missing" : "metadata"} responses without dropping unrelated IDs`, async () => {
-			const older = deferred();
-			const newer = deferred();
-			let reads = 0;
-			const field = optionsField(() => (++reads === 1 ? older.promise : newer.promise));
-			const oldRead = options.methods[method].call(field, [id, otherId]);
-			const newRead = options.methods[method].call(field, [id]);
-			const current = { id, text: "Current metadata", warning: "Current warning" };
-			newer.resolve({ data: [current] });
-			await newRead;
-			const other = { id: otherId, text: "Other page item" };
-			older.resolve({ data: olderMissing ? [other] : [{ id, text: "Old metadata" }, other] });
-			await oldRead;
-
-			assert.equal(field[items][id], current);
-			assert.equal(field[items][otherId], other);
+for (const { name, priceSource, reference, path, query, items, id, otherId } of catalogues) {
+	test(`${name} refresh updates visible previews without changing the selection and reloads other pages on demand`, async () => {
+		const queries = [];
+		const field = optionsField(priceSource, async (_, params) => {
+			queries.push(params[query]);
+			return { data: [{ id: params[query], text: "Updated" }] };
 		});
-	}
+		field.variantPageSize = 1;
+		field.localValue.variants = [{ [reference]: id }, { [reference]: otherId }];
+		field[items][id] = { id, text: "Old" };
+		field[items][otherId] = { id: otherId, text: "Old" };
 
-	test(`${name} an older response cannot restore details removed by a newer read`, async () => {
-		const older = deferred();
-		const newer = deferred();
-		let reads = 0;
-		const field = optionsField(() => (++reads === 1 ? older.promise : newer.promise));
-		const oldRead = options.methods[method].call(field, [id], true);
-		const newRead = options.methods[method].call(field, [id], true);
-		newer.resolve({ data: [] });
-		await newRead;
-		older.resolve({ data: [{ id, text: "Removed details" }] });
-		await oldRead;
-		assert.equal(Object.hasOwn(field[items], id), false);
+		await field.variantFields()[reference].onRefreshed();
+		assert.equal(field[items][id].text, "Updated");
+		assert.equal(field.localValue.variants[0][reference], id);
+		assert.deepEqual(queries, [id]);
+
+		field.variantPage = 2;
+		await options.watch.visibleCatalogueIds.handler.call(field, field.visibleCatalogueIds, [id]);
+		assert.deepEqual(queries, [id, otherId]);
+		assert.equal(field[items][otherId].text, "Updated");
 	});
 
-	test(`${name} hydration removes confirmed missing details but retains them after a read failure`, async () => {
-		const saved = { id, text: "Last-known details" };
-		const field = optionsField(async () => { throw new Error("Cache read failed"); });
-		field[items][id] = saved;
-		await options.methods[method].call(field, [id], true);
-		assert.equal(field[items][id], saved);
-		field.$api.get = async () => ({ data: [] });
-		await options.methods[method].call(field, [id], true);
-		assert.equal(Object.hasOwn(field[items], id), false);
-	});
+	test(`${name} previews reload on selection but not on unrelated edits or paging back`, async () => {
+		const calls = [];
+		const field = optionsField(priceSource, async (endpoint, params) => {
+			calls.push({ endpoint, params });
+			return { data: [{ id: params[query], text: `Preview ${calls.length}` }] };
+		});
+		const variant = { id: "first", [reference]: id, enabled: true };
+		field.localValue.variants = [variant, { ...variant, id: "second" }];
+		const visible = previous => options.watch.visibleCatalogueIds.handler.call(field, field.visibleCatalogueIds, previous);
+		await visible();
+		assert.deepEqual(calls, [{ endpoint: `/field/${path}`, params: { [query]: id, view: "selected" } }]);
 
-	test(`${name} newer read failure still supersedes earlier successful metadata`, async () => {
-		const older = deferred();
-		const newer = deferred();
-		let reads = 0;
-		const field = optionsField(() => (++reads === 1 ? older.promise : newer.promise));
-		const oldRead = options.methods[method].call(field, [id], true);
-		const saved = { id, text: "Last-known details" };
-		field[items][id] = saved;
-		const newRead = options.methods[method].call(field, [id], true);
-		newer.reject(new Error("New read failed"));
-		await newRead;
-		older.resolve({ data: [{ id, text: "Earlier details" }] });
-		await oldRead;
-		assert.equal(field[items][id], saved);
+		const select = field.variantFields()[reference].onInput;
+		const form = field.variantFormValue(variant);
+		field.updateVariantFromForm(variant, { ...form, sku: "SKU" });
+		field.updateVariantRows([{ _id: variant.id, enabled: false }]);
+		await visible([id]);
+		await visible([]);
+		assert.equal(calls.length, 1);
+
+		await select(id);
+		assert.equal(field[items][id].text, "Preview 2");
+
+		await select(otherId);
+		field.updateVariantFromForm(variant, { ...form, [reference]: otherId });
+		await visible([id]);
+		assert.equal(field[items][otherId].text, "Preview 3");
+
+		await select("");
+		field.updateVariantFromForm(variant, { ...form, [reference]: "" });
+		await visible([otherId, id]);
+		assert.equal(field.localValue.variants[0][reference], null);
+		assert.equal(calls.length, 3);
 	});
 }
 
-test("saving a variant rehydrates the same Stripe Price ID while normal paging reuses its preview", async () => {
-	const calls = [];
-	const updated = { id: "price_test", text: "Updated product / Price" };
-	const field = optionsField(async (endpoint, query) => {
-		calls.push({ endpoint, query });
-		return { data: [updated] };
-	});
-	field.localStripePriceItems.price_test = { id: "price_test", text: "Old product / Price" };
-	await options.methods.hydrateStripePrices.call(field, ["price_test"]);
-	assert.equal(calls.length, 0);
-	const variant = { id: "variant", stripePriceId: "price_test" };
-	field.localValue.variants = [variant];
-	field.emit = () => {};
-	let hydration;
-	field.hydrateStripePrices = (...args) => {
-		hydration = options.methods.hydrateStripePrices.call(field, ...args);
-	};
-	options.methods.updateVariantFromForm.call(field, variant, {
-		enabled: true,
-		stripePriceId: "price_test"
-	});
-	await hydration;
-	assert.deepEqual(calls, [{
-		endpoint: "/field/prices",
-		query: { prices: "price_test", view: "selected" }
-	}]);
-	assert.equal(field.localStripePriceItems.price_test, updated);
-});
-
-test("table hydration respects catalogue permissions, inactive policies and empty IDs", async () => {
-	const field = optionsField(() => { throw new Error("Unexpected cache read"); });
+test("translated variants can preview the active catalogue when reading is permitted", () => {
+	const field = optionsField("stripe", () => {});
+	field.localValue.variants = [{ stripePriceId: "price_test", taxCode: "txcd_test" }];
+	field.technicalLocked = true;
+	assert.deepEqual(field.visibleCatalogueIds, ["price_test"]);
 	field.pricesReadable = false;
-	field.taxCodesReadable = false;
-	await options.methods.hydrateStripePrices.call(field, ["price_test"], true);
-	await options.methods.hydrateTaxCodes.call(field, ["txcd_test"]);
-	field.pricesReadable = true;
-	field.taxCodesReadable = true;
+	assert.deepEqual(field.visibleCatalogueIds, []);
 	field.priceSource = "kirby";
-	field.taxCodeEnabled = false;
-	await options.methods.hydrateStripePrices.call(field, ["price_test"], true);
-	await options.methods.hydrateTaxCodes.call(field, ["txcd_test"]);
-	field.priceSource = "stripe";
-	field.taxCodeEnabled = true;
-	await options.methods.hydrateStripePrices.call(field, [null, ""]);
-	await options.methods.hydrateTaxCodes.call(field, [null, ""]);
+	field.taxCodesReadable = false;
+	assert.deepEqual(field.visibleCatalogueIds, []);
+	field.taxCodesReadable = true;
+	field.automaticTax = false;
+	assert.deepEqual(field.visibleCatalogueIds, []);
+	field.automaticTax = true;
+	assert.deepEqual(field.visibleCatalogueIds, ["txcd_test"]);
 });
 
 function dialog(get, queryParameter = "price", value = "") {

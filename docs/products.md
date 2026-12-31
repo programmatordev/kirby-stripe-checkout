@@ -125,7 +125,7 @@ In Stripe price mode, the variant price control uses the same searchable Stripe 
 
 An empty variant price inherits the product price. `inherit` shipping first uses the product override and then the store default. A variant SKU does not inherit the simple-product SKU.
 
-Options and values can be renamed without changing their stable IDs. On multi-language sites, the default language owns IDs, combinations, availability, SKUs, prices, and shipping facts. Other languages translate only product and option names. The resolved snapshot keeps the language-specific names used for the customer flow.
+Options and values can be renamed without changing their stable IDs. On multilingual sites, edit combinations, availability, SKUs, prices, shipping and Tax Codes in the default language. In other languages you can translate option and value names and inspect the generated variants in a read-only table and drawer. The resolved snapshot keeps the language-specific names used for the customer flow.
 
 Open the menu next to **Add** to import a preset or delete all options. **Delete all** asks for confirmation because it also removes the generated variants and their overrides. Discard the page changes before saving to undo the removal.
 
