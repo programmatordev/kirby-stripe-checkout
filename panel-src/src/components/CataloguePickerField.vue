@@ -79,6 +79,7 @@ export default {
 		icon: String,
 		label: String,
 		name: String,
+		placeholder: String,
 		required: Boolean,
 		selected: Object,
 		sourceInactive: Boolean,
@@ -125,9 +126,11 @@ export default {
 				return this.$t(`${this.translationPrefix}.emptyInactive`);
 			}
 
-			return this.$t(this.catalogueReadable === false
-				? `${this.translationPrefix}.denied`
-				: `${this.translationPrefix}.emptySelection`);
+			if (this.catalogueReadable === false) {
+				return this.$t(`${this.translationPrefix}.denied`);
+			}
+
+			return this.placeholder ?? this.$t(`${this.translationPrefix}.emptySelection`);
 		},
 		statusText() {
 			if (this.sourceInactive) {

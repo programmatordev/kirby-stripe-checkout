@@ -241,7 +241,7 @@ export default {
 					price: this.pricePreview(variant),
 					taxCode: this.taxCodePreview(variant),
 					requiresShipping: this.shippingPreview(variant.requiresShipping),
-					sku: variant.sku
+					sku: variant.sku || "–"
 				}));
 		},
 		visibleVariants() {
@@ -295,9 +295,12 @@ export default {
 				}
 			};
 		},
+		inheritLabel() {
+			return this.$t("programmatordev.stripe-checkout.options.inherit");
+		},
 		shippingOptions() {
 			return [
-				{ value: "inherit", text: this.$t("programmatordev.stripe-checkout.options.shipping.inherit") },
+				{ value: "inherit", text: this.inheritLabel },
 				{ value: "yes", text: this.$t("programmatordev.stripe-checkout.options.shipping.yes") },
 				{ value: "no", text: this.$t("programmatordev.stripe-checkout.options.shipping.no") }
 			];
@@ -533,16 +536,14 @@ export default {
 
 			return {
 				inherited,
-				text: inherited
-					? this.$t("programmatordev.stripe-checkout.options.price.inherit")
-					: this.formatPrice(value)
+				text: inherited ? this.inheritLabel : this.formatPrice(value)
 			};
 		},
 		taxCodePreview(variant) {
 			if (!variant.taxCode) {
 				return {
 					inherited: true,
-					text: this.$t("programmatordev.stripe-checkout.taxCodes.inherit")
+					text: this.inheritLabel
 				};
 			}
 
@@ -685,7 +686,7 @@ export default {
 				label: this.$t("programmatordev.stripe-checkout.options.price.kirbyLabel"),
 				name: "price",
 				pattern: "[0-9]+(?:\\.[0-9]+)?",
-				placeholder: this.$t("programmatordev.stripe-checkout.options.price.inherit"),
+				placeholder: this.inheritLabel,
 				type: "text"
 			};
 
@@ -695,7 +696,7 @@ export default {
 				endpoint: `${this.endpoints.field}/prices`,
 				label: this.$t("programmatordev.stripe-checkout.options.price.stripeLabel"),
 				name: "stripePriceId",
-				placeholder: this.$t("programmatordev.stripe-checkout.options.price.inherit"),
+				placeholder: this.inheritLabel,
 				sourceInactive: this.priceSource !== "stripe",
 				type: "stripe-checkout-price"
 			};
@@ -706,8 +707,8 @@ export default {
 					catalogueReadable: this.taxCodesReadable,
 					endpoint: `${this.endpoints.field}/tax-codes`,
 					label: this.$t("programmatordev.stripe-checkout.product.taxCode.label"),
-					help: this.$t("programmatordev.stripe-checkout.taxCodes.inherit"),
 					name: "taxCode",
+					placeholder: this.inheritLabel,
 					type: "stripe-checkout-tax-code"
 				};
 			}
