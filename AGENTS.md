@@ -53,7 +53,7 @@ Consider one consolidated report in priority order. Explain material disagreemen
 - Support Composer installation. The development loader must use the canonical root bootstrap.
 - Prefix plugin HTTP and Panel request routes with `stripe-checkout`. Prefer resource paths and action suffixes such as `stripe-checkout/orders/{orderId}/sync`.
 - Follow Kirby's Panel design system, components, tokens, states and accessibility patterns. Use `data-*` hooks independent of styling classes, or semantic selectors when behavior depends on a native role.
-- Write translatable Panel text for shop operators. Explain PHP locks and their source. Reserve field help for non-obvious effects, prerequisites and lifecycle distinctions, and info fields for group guidance.
+- Write translatable Panel text for shop operators. Reserve field help for non-obvious effects, prerequisites and lifecycle distinctions, and info fields for group guidance.
 - Keep stable identifiers independent of translated labels. Retain the language for customer flows. Load bundled Panel translations from files and support documented overrides.
 
 ## Stripe and money

@@ -35,6 +35,8 @@ permissions:
     housekeeping.run: true
 ```
 
+With Area access, any of `orders.read`, `settings.read` or `diagnostics.read` opens the corresponding tabs. Only Settings readers receive the saved and pending Settings values or can access the Settings Page through Kirby's API. Editing also requires `settings.update`. Opening the Settings Page directly in the Panel takes the reader to the Area so PHP overrides are visible there too.
+
 `prices.read` allows a role to search and explicitly refresh the read-only Stripe Price catalogue from product fields. Page-update permission still controls whether the selected scalar Price ID can be saved.
 
 `taxCodes.read` permits reading, searching, and refreshing the full Tax Code catalogue from product/variant pickers. Saving a selection still requires native Page-update permission. The Tax Code catalogue diagnostic reports only cached counts and successful/failed refresh times; it never checks Stripe Tax setup or account readiness and never refreshes Stripe itself.

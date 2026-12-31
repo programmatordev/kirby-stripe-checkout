@@ -7,18 +7,13 @@ namespace ProgrammatorDev\StripeCheckout\Panel;
 use DateTimeImmutable;
 use Kirby\Cms\App;
 use Kirby\Exception\Exception as KirbyException;
-use Kirby\Exception\InvalidArgumentException;
 use Kirby\Exception\PermissionException;
-use Kirby\Form\Fields;
-use Kirby\Panel\Panel;
 use Kirby\Panel\Ui\Button\ViewButton;
 use Kirby\Toolkit\I18n;
-use ProgrammatorDev\StripeCheckout\Collection\CustomField;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PluginPermissions;
-use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPage;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderDataException;
@@ -26,7 +21,6 @@ use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
-use ProgrammatorDev\StripeCheckout\Shipping\ShippingZone;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 
 /**
@@ -39,8 +33,6 @@ final class StripeCheckoutArea
     private const HTTP_CONFLICT = 409;
 
     private const TAB_ORDERS = 'orders';
-
-    private const TAB_OVERVIEW = 'overview';
 
     /** @return array<string, mixed> */
     public static function definition(App $kirby): array
@@ -145,112 +137,8 @@ final class StripeCheckoutArea
             return self::errorView($error);
         }
 
-        return self::pageView($kirby, $stripeCheckoutPage);
-    }
-
-    /** @return array<string, mixed> */
-    private static function pageView(App $kirby, StripeCheckoutPage $stripeCheckoutPage): array
-    {
-        // Reuse Kirby's complete native Page view, changing only the navigation that would otherwise point outside the Stripe Checkout area.
         /** @var array<string, mixed> $view */
-        $view = $stripeCheckoutPage->panel()->view();
-        $view['title'] = self::translate('area.label');
-        unset($view['breadcrumb']);
-        /** @var array<string, mixed> $props */
-        $props = $view['props'];
-        $props['title'] = self::translate('area.label');
-        $props['prev'] = null;
-        $props['next'] = null;
-        /** @var list<array<string, mixed>> $tabs */
-        $tabs = $props['tabs'];
-        $props['tabs'] = self::areaTabLinks($tabs);
-
-        if (isset($props['tab']) && is_array($props['tab'])) {
-            /** @var array<string, mixed> $activeTab */
-            $activeTab = $props['tab'];
-            $props['tab'] = self::areaTabLink($activeTab);
-        }
-
-        /** @var array<string, bool> $permissions */
-        $permissions = $props['permissions'];
-        $permissions['update'] = PluginPermissions::allows($kirby, 'settings.read')
-            && PluginPermissions::allows($kirby, 'settings.update');
-        $props['permissions'] = $permissions;
-        $view['props'] = $props;
-
-        try {
-            $settings = (new RuntimeFactory($kirby))->settings();
-        } catch (ConfigurationException) {
-            return $view;
-        }
-
-        /** @var array<string, \stdClass> $versions */
-        $versions = $props['versions'];
-        $fields = Fields::for($stripeCheckoutPage);
-        $latestContent = $stripeCheckoutPage->version('latest')->content('current')->toArray();
-        $changes = $stripeCheckoutPage->version('changes');
-        $changesContent = $changes->exists('current') ? $changes->content('current')->toArray() : null;
-
-        // Project effective values only into the view.
-        // Opening Settings must neither backfill content nor erase an intentionally blank pending edit.
-        // Keep both versions aligned where no edit exists, otherwise defaults alone would make Kirby show an unsaved-change state on opening.
-        foreach ($settings->all() as $name => $setting) {
-            $field = $fields->get(strtolower($name));
-
-            if ($field === null || $setting->value() === null) {
-                continue;
-            }
-
-            $key = strtolower($name);
-            $storedValue = $latestContent[$key] ?? null;
-            $value = $setting->value();
-
-            if ($name === 'customFields') {
-                // Page values carry the stable Panel row IDs.
-                // PHP definitions use their localized public projection and get view-only IDs.
-                $value = $setting->isLocked()
-                    ? array_map(
-                        static fn(CustomField $customField): array => $customField->toArray(),
-                        $settings->customFields(),
-                    )
-                    : $storedValue ?? [];
-            }
-
-            if ($name === 'shippingZones') {
-                // Page-owned lists keep their persisted synchronization IDs.
-                // The field gives PHP-locked public definitions view-only IDs because those identities are not part of project configuration.
-                $value = $setting->isLocked()
-                    ? array_map(
-                        static fn(ShippingZone $shippingZone): array => $shippingZone->toArray(),
-                        $settings->shippingZones(),
-                    )
-                    : $storedValue ?? [];
-            }
-
-            // This select uses yes/no option IDs; native toggles use booleans.
-            if ($name === 'defaultRequiresShipping' && is_bool($value)) {
-                $value = $value ? 'yes' : 'no';
-            }
-
-            try {
-                $panelValue = $field->fill($value)->toFormValue();
-            } catch (InvalidArgumentException) {
-                // Effective-value projection is only a Panel convenience.
-                // A projection mismatch must not hide the native recovery view.
-                continue;
-            }
-
-            if (isset($versions['latest']) && ($setting->isLocked() || $storedValue === null || $storedValue === '')) {
-                $versions['latest']->{$key} = $panelValue;
-            }
-
-            if (isset($versions['changes']) && ($setting->isLocked() || array_key_exists($key, $changesContent ?? []) === false)) {
-                $versions['changes']->{$key} = $panelValue;
-            }
-        }
-
-        $props['versions'] = $versions;
-        $view['props'] = $props;
+        $view = (new StripeCheckoutViewController($stripeCheckoutPage))->load()->render();
 
         return $view;
     }
@@ -719,34 +607,6 @@ final class StripeCheckoutArea
         if (self::canRead($kirby) === false) {
             throw new PermissionException('No access');
         }
-    }
-
-    /**
-     * @param list<array<string, mixed>> $tabs
-     * @return list<array<string, mixed>>
-     */
-    private static function areaTabLinks(array $tabs): array
-    {
-        $linked = [];
-
-        foreach ($tabs as $tab) {
-            $linked[] = self::areaTabLink($tab);
-        }
-
-        return $linked;
-    }
-
-    /**
-     * @param array<string, mixed> $tab
-     * @return array<string, mixed>
-     */
-    private static function areaTabLink(array $tab): array
-    {
-        $name = is_string($tab['name'] ?? null) ? $tab['name'] : self::TAB_OVERVIEW;
-        $tab['link'] = Panel::url('stripe-checkout')
-            . ($name === self::TAB_OVERVIEW ? '' : '?tab=' . rawurlencode($name));
-
-        return $tab;
     }
 
     private static function failureMessage(ConfigurationException $error): string

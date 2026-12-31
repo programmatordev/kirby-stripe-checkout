@@ -8,7 +8,7 @@ Override a known message or add a partial locale with suffix-only keys:
 'programmatordev.stripe-checkout' => [
     'translations' => [
         'pt_PT' => [
-            'settings.locked' => 'Configurado em PHP.',
+            'settings.phoneNumberCollection.label' => 'Pedir número de telefone',
         ],
     ],
 ],

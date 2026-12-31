@@ -209,7 +209,8 @@ final class RetentionSettingsTest extends KirbyTestCase
         $versions = $this->viewVersions();
         $this->assertSame(90.0, $versions['latest']['unpaidorderretentiondays']);
         $this->assertFalse($versions['latest']['cleanupunpaidorders']);
-        $this->assertSame('', $versions['changes']['incompleteorderretentiondays']);
+        // Kirby 6 represents a cleared Number field as null in the form and an empty string in storage.
+        $this->assertNull($versions['changes']['incompleteorderretentiondays']);
         $this->assertSame(45.0, $versions['changes']['unpaidorderretentiondays']);
         $this->assertFalse($versions['changes']['cleanupincompleteorders']);
         $this->assertSame($before, $page->version('changes')->read('default'));
@@ -326,8 +327,6 @@ final class RetentionSettingsTest extends KirbyTestCase
         /** @var array<string, array<string, mixed>> $fields */
         $fields = $page->blueprint()->fields();
         $this->assertTrue($fields['incompleteOrderRetentionDays']['disabled']);
-        $this->assertIsString($fields['incompleteOrderRetentionDays']['help']);
-        $this->assertStringContainsString('settings.incompleteOrderRetentionDays', $fields['incompleteOrderRetentionDays']['help']);
         $this->assertFalse($fields['unpaidOrderRetentionDays']['disabled'] ?? false);
         $page = $page->update(['unpaidOrderRetentionDays' => 60]);
         $this->expectException(PermissionException::class);

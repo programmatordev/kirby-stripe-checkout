@@ -75,7 +75,7 @@ return [
 ];
 ```
 
-The custom resolver replaces the zone resolver; its result is not merged with configured zones. The Settings Page retains the zones for a later return to built-in resolution, shows them as inactive, and keeps the shipping tax defaults editable. Diagnostics reports which calculation source is active without calling the resolver.
+The custom resolver replaces the zone resolver. Settings keeps the saved zones and disables the zone editor while the resolver is active. Shipping tax defaults remain editable. Diagnostics reports which calculation source is active without calling the resolver.
 
 The resolver receives two immutable contexts with separate responsibilities.
 

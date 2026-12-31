@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Kirby\Cms\Permissions;
-use Kirby\Content\Field;
+use Kirby\Exception\NotFoundException;
 use Kirby\Exception\PermissionException;
 use Kirby\Form\Fields;
-use Kirby\Panel\Panel;
-use Kirby\Panel\View;
+use Kirby\Http\Response;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Kirby\PluginPermissions;
 use ProgrammatorDev\StripeCheckout\Kirby\SettingsBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
@@ -168,38 +168,21 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertNull($button('abc123def456ghi7', true));
     }
 
-    public function testAreaNormalizesTheNativePageView(): void
-    {
-        $definition = $this->area();
-        $action = $definition['views'][0]['action'];
-        $area = Panel::area('stripe-checkout', $definition);
-        $data = View::data(
-            $action(),
-            [
-                'area' => $area,
-                'areas' => ['stripe-checkout' => $area],
-            ],
-        );
-        /** @var callable(): array<string, mixed> $normalize */
-        $normalize = $data['$view'];
-        $view = $normalize();
-        /** @var array{buttons: list<mixed>} $props */
-        $props = $view['props'];
-
-        $this->assertTrue($view['menu']);
-        $this->assertSame('k-page-view', $view['component']);
-        $languageButtons = array_values(array_filter(
-            $props['buttons'],
-            static fn(mixed $button): bool => is_array($button)
-                && ($button['component'] ?? null) === 'k-languages-view-button',
-        ));
-        $this->assertCount(1, $languageButtons);
-    }
-
     public function testRegisteredAreaRendersNativeTranslatedTabsThroughKirbysRouter(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
+            languages: [
+                [
+                    'code' => 'en',
+                    'name' => 'English',
+                    'default' => true,
+                ],
+                [
+                    'code' => 'pt',
+                    'name' => 'Portuguese',
+                ],
+            ],
             users: [[
                 'id' => 'panel-admin',
                 'email' => 'panel-admin@example.com',
@@ -214,34 +197,27 @@ final class PanelAreaTest extends KirbyTestCase
             ],
         );
         $this->kirby = $this->environment->app();
-        $response = Panel::router('stripe-checkout');
+        $response = $this->panelRequest('stripe-checkout');
 
-        $this->assertNotNull($response);
         $this->assertSame(200, $response->code());
-        /** @var array{'$view': array{component: string, title: string, props: array{buttons: list<array{props: array{text?: string}}>, tabs: list<array{label: string, link: string}>}}} $body */
+        /** @var array{view: array{component: string, title: string, props: array{buttons: list<array{component: string}>, tabs: list<array{label: string, link: string}>}}} $body */
         $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
 
-        $this->assertSame('k-page-view', $body['$view']['component']);
-        $this->assertSame('Stripe Checkout', $body['$view']['title']);
+        $this->assertSame('k-page-view', $body['view']['component']);
+        $this->assertSame('Stripe Checkout', $body['view']['title']);
+        $this->assertSame(['k-languages-dropdown'], array_column($body['view']['props']['buttons'], 'component'));
         $this->assertSame(
             ['Visão geral', 'Encomendas', 'Definições', 'Diagnóstico'],
-            array_column($body['$view']['props']['tabs'], 'label'),
+            array_column($body['view']['props']['tabs'], 'label'),
         );
         $this->assertSame(
             [
-                Panel::url('stripe-checkout'),
-                Panel::url('stripe-checkout') . '?tab=orders',
-                Panel::url('stripe-checkout') . '?tab=settings',
-                Panel::url('stripe-checkout') . '?tab=diagnostics',
+                $this->kirby->panel()->url('stripe-checkout'),
+                $this->kirby->panel()->url('stripe-checkout') . '?tab=orders',
+                $this->kirby->panel()->url('stripe-checkout') . '?tab=settings',
+                $this->kirby->panel()->url('stripe-checkout') . '?tab=diagnostics',
             ],
-            array_column($body['$view']['props']['tabs'], 'link'),
-        );
-        $this->assertNotContains(
-            'Executar diagnóstico do Stripe',
-            array_map(
-                static fn(array $button): mixed => $button['props']['text'] ?? null,
-                $body['$view']['props']['buttons'],
-            ),
+            array_column($body['view']['props']['tabs'], 'link'),
         );
     }
 
@@ -270,13 +246,12 @@ final class PanelAreaTest extends KirbyTestCase
             ],
         );
         $this->kirby = $this->environment->app();
-        $response = Panel::router('stripe-checkout');
+        $response = $this->panelRequest('stripe-checkout');
 
-        $this->assertNotNull($response);
         $this->assertSame(200, $response->code());
-        /** @var array{'$view': array{props: array{buttons: list<array{props: array{text?: string, dialog?: string}}>}}} $body */
+        /** @var array{view: array{props: array{buttons: list<array{props: array{text?: string, dialog?: string}}>}}} $body */
         $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
-        $buttons = $body['$view']['props']['buttons'];
+        $buttons = $body['view']['props']['buttons'];
         $buttonLabels = array_map(
             static fn(array $button): mixed => $button['props']['text'] ?? null,
             $buttons,
@@ -303,7 +278,7 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertSame('k-page-view', $view['component']);
         $this->assertSame(['settings'], array_column($props['tabs'], 'name'));
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
-        $this->assertNull($page->blueprint()->section('overview'));
+        $this->assertNull($page->blueprint()->tab('overview'));
         $this->assertTrue($options['access']);
         $this->assertFalse($options['list']);
         $this->assertTrue($options['read']);
@@ -311,85 +286,95 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertSame(['languages'], $blueprint['buttons']);
     }
 
-    public function testDiagnosticsReaderGetsNativeDiagnosticSectionsWithoutUpdateAccess(): void
+    /** @return iterable<string, array{string, list<string>}> */
+    public static function readersWithoutSettingsAccess(): iterable
     {
-        $this->restartWithPermissions([
-            'settings.read' => false,
-            'settings.update' => false,
-            'diagnostics.read' => true,
-        ]);
-        $blueprint = SettingsBlueprint::load($this->kirby);
-        $view = $this->view();
-        /** @var array{tabs: list<array{name: string}>, permissions: array{update: bool}} $props */
-        $props = $view['props'];
-        /** @var array{access: bool, read: bool, update: bool} $options */
-        $options = $blueprint['options'];
-        /** @var array<string, array<string, mixed>> $tabs */
-        $tabs = $blueprint['tabs'];
-        /** @var array<string, array<string, mixed>> $sections */
-        $sections = $tabs['diagnostics']['sections'];
-
-        $this->assertSame(['diagnostics'], array_column($props['tabs'], 'name'));
-        $this->assertFalse($props['permissions']['update']);
-        $this->assertTrue($options['access']);
-        $this->assertTrue($options['read']);
-        $this->assertFalse($options['update']);
-        $this->assertSame(['diagnostics'], array_keys($sections));
-        $this->assertSame('stripe-checkout-diagnostics', $sections['diagnostics']['type']);
-        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
-        /** @var array{summary: array{reports: list<mixed>}, sections: list<array{name: string}>, type: string} $response */
-        $response = $page->blueprint()->section('diagnostics')?->toResponse() ?? [];
-        $this->assertSame('stripe-checkout-diagnostics', $response['type']);
-        $this->assertCount(4, $response['summary']['reports']);
-        $this->assertContains('environment', array_column($response['sections'], 'name'));
+        yield 'Diagnostics' => ['diagnostics.read', ['diagnostics']];
+        yield 'Orders' => ['orders.read', ['overview', 'orders']];
     }
 
-    public function testOrdersReaderGetsTheOverviewAndOrdersWithoutSettingsAccess(): void
+    /** @param list<string> $tabs */
+    #[DataProvider('readersWithoutSettingsAccess')]
+    public function testOtherReadersCanOpenTheirTabsWithoutReceivingSettings(string $permission, array $tabs): void
     {
         $this->restartWithPermissions([
-            'settings.read' => false,
-            'settings.update' => false,
-            'orders.read' => true,
-            'diagnostics.read' => false,
-        ]);
-        $blueprint = SettingsBlueprint::load($this->kirby);
-        $view = $this->view();
-        /** @var array{tabs: list<array{name: string}>, permissions: array{update: bool}} $props */
-        $props = $view['props'];
-        /** @var array<string, array<string, mixed>> $tabs */
-        $tabs = $blueprint['tabs'];
-        /** @var array<string, array<string, mixed>> $sections */
-        $sections = $tabs['orders']['sections'];
-        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
-        /** @var array{data: list<mixed>, type: string} $response */
-        $response = $page->blueprint()->section('orders')?->toResponse() ?? [];
+            $permission => true,
+            'settings.update' => true,
+        ], ['api.allowImpersonation' => true]);
+        $this->kirby->impersonate('kirby', function (): void {
+            $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+            $page->version('changes')->save(['currency' => 'EUR'], 'default');
+        });
 
-        $this->assertSame(['overview', 'orders'], array_column($props['tabs'], 'name'));
-        /** @var array{sections: array<string, array{rows: list<mixed>}>} $overview */
-        $overview = $page->blueprint()->section('overview')?->toResponse() ?? [];
-        $this->assertSame([], $overview['sections']['successfulOrders']['rows']);
+        $response = $this->panelRequest('stripe-checkout');
+        $this->assertSame(200, $response->code());
+        /** @var array{view: array{props: array{tabs: list<array{name: string}>, tab: array{name: string}, permissions: array{update: bool}, versions: array<string, mixed>}}} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $props = $body['view']['props'];
+        $this->assertSame($tabs, array_column($props['tabs'], 'name'));
+        $this->assertSame($tabs[0], $props['tab']['name']);
         $this->assertFalse($props['permissions']['update']);
-        $this->assertSame('stripe-checkout-orders', $sections['orders']['type']);
-        $this->assertSame('stripe-checkout-orders', $response['type']);
-        $this->assertSame([], $response['data']);
+        $this->assertSame([], $props['versions']['latest']);
+        $this->assertSame([], $props['versions']['changes']);
+
+        $this->assertSame(404, $this->panelRequest('pages/stripe-checkout')->code());
+        $this->expectException(NotFoundException::class);
+        $this->kirby->api()->call('pages/stripe-checkout', 'GET');
+    }
+
+    public function testExplicitAreaDenialAlsoProtectsTheSettingsPage(): void
+    {
+        $this->restartWithPermissions(
+            permissions: ['settings.read' => true],
+            options: ['api.allowImpersonation' => true],
+            areaAccess: false,
+        );
+
+        $this->assertSame(403, $this->panelRequest('stripe-checkout')->code());
+        $this->assertSame(404, $this->panelRequest('pages/stripe-checkout')->code());
+        $this->expectException(NotFoundException::class);
+        $this->kirby->api()->call('pages/stripe-checkout', 'GET');
+    }
+
+    public function testSettingsPageOpensTheAreaWithEffectiveValuesAndTheNativePageApi(): void
+    {
+        $this->restartWithPermissions(['settings.read' => true], [
+            'programmatordev.stripe-checkout' => [
+                'settings' => ['priceSource' => 'stripe'],
+            ],
+        ]);
+        $paths = ['pages/stripe-checkout', 'pages/_drafts+stripe-checkout'];
+        $settingsUrl = $this->kirby->panel()->url('stripe-checkout') . '?_json=1&tab=settings';
+
+        foreach ($paths as $path) {
+            $response = $this->panelRequest($path);
+            $this->assertSame(302, $response->code(), $path);
+            $this->assertSame($settingsUrl, $response->header('Location'), $path);
+        }
+
+        $response = $this->panelRequest('stripe-checkout');
+        /** @var array{view: array{props: array{api: string, versions: array<string, array<string, mixed>>}}} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $props = $body['view']['props'];
+        $this->assertSame('/pages/stripe-checkout', $props['api']);
+        $this->assertSame('stripe', $props['versions']['latest']['pricesource']);
+        $this->assertSame('stripe', $props['versions']['changes']['pricesource']);
     }
 
     public function testRequestedNativeTabRemainsInsideTheArea(): void
     {
-        $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(request: [
-            'method' => 'GET',
-            'query' => ['tab' => 'settings'],
-            'url' => 'https://kirby-stripe-checkout.test/panel/stripe-checkout?tab=settings',
+        $this->restartWithPermissions([
+            'orders.read' => true,
+            'settings.read' => true,
         ]);
-        $this->kirby = $this->environment->app();
-        $view = $this->view();
-        /** @var array{tab: array{name: string, link: string}, prev: mixed, next: mixed} $props */
-        $props = $view['props'];
+        $response = $this->panelRequest('stripe-checkout');
+        /** @var array{view: array{props: array{tab: array{name: string, link: string}, prev: mixed, next: mixed}}} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $props = $body['view']['props'];
 
         $this->assertSame('settings', $props['tab']['name']);
         $this->assertSame(
-            Panel::url('stripe-checkout') . '?tab=settings',
+            $this->kirby->panel()->url('stripe-checkout') . '?tab=settings',
             $props['tab']['link'],
         );
         $this->assertNull($props['prev']);
@@ -435,9 +420,6 @@ final class PanelAreaTest extends KirbyTestCase
         $priceSource = $page->content()->get('priceSource');
         $currency = $page->content()->get('currency');
         $shipping = $page->content()->get('defaultRequiresShipping');
-        $this->assertInstanceOf(Field::class, $priceSource);
-        $this->assertInstanceOf(Field::class, $currency);
-        $this->assertInstanceOf(Field::class, $shipping);
         $this->assertSame('stripe', $priceSource->value());
         $this->assertSame('EUR', $currency->value());
         $this->assertSame('no', $shipping->value());
@@ -490,11 +472,10 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertSame('k-error-view', $view['component']);
         $this->assertStringContainsString('unexpected model or location', $props['error']);
         $marker = $page->content()->get('marker');
-        $this->assertInstanceOf(Field::class, $marker);
         $this->assertSame('preserved', $marker->value());
     }
 
-    public function testPhpLockIsVisibleInTheNativeAreaView(): void
+    public function testPhpOverridesDisableFieldsAndKeepTheirOriginalHelp(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(options: [
@@ -521,25 +502,12 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertSame('no', $props['versions']['latest']->defaultrequiresshipping);
         $this->assertTrue($props['versions']['latest']->phonenumbercollection);
         $this->assertNotNull($blueprint);
-        $field = $blueprint->field('priceSource');
-        $this->assertIsArray($field);
-        $this->assertTrue($field['disabled']);
-        $this->assertIsString($field['help']);
-        $this->assertStringContainsString(
-            'programmatordev.stripe-checkout.settings.priceSource',
-            $field['help'],
-        );
+        $lockedFields = ['priceSource', 'currency', 'defaultRequiresShipping', 'phoneNumberCollection'];
 
-        foreach (['currency', 'defaultRequiresShipping', 'phoneNumberCollection'] as $fieldName) {
+        foreach ($lockedFields as $fieldName) {
             $lockedField = $blueprint->field($fieldName);
-            $this->assertIsArray($lockedField);
-            $this->assertTrue($lockedField['disabled']);
-            $help = $lockedField['help'];
-            $this->assertIsString($help);
-            $this->assertStringContainsString(
-                'programmatordev.stripe-checkout.settings.' . $fieldName,
-                $help,
-            );
+            $this->assertTrue($lockedField['disabled'] ?? false);
+            $this->assertSame("programmatordev.stripe-checkout.settings.$fieldName.help", $lockedField['help'] ?? null);
         }
     }
 
@@ -647,21 +615,6 @@ final class PanelAreaTest extends KirbyTestCase
         $taxBehavior = $fields['taxBehavior'];
         $incompleteOrderRetentionDays = $fields['incompleteOrderRetentionDays'];
         $unpaidOrderRetentionDays = $fields['unpaidOrderRetentionDays'];
-        $this->assertIsArray($priceSource);
-        $this->assertIsArray($uiMode);
-        $this->assertIsArray($billingAddressCollection);
-        $this->assertIsArray($individualNameCollection);
-        $this->assertIsArray($businessNameCollection);
-        $this->assertIsArray($phoneNumberCollection);
-        $this->assertIsArray($taxIdCollection);
-        $this->assertIsArray($termsOfServiceConsent);
-        $this->assertIsArray($promotionsConsent);
-        $this->assertIsArray($customFields);
-        $this->assertIsArray($allowPromotionCodes);
-        $this->assertIsArray($automaticTax);
-        $this->assertIsArray($taxBehavior);
-        $this->assertIsArray($incompleteOrderRetentionDays);
-        $this->assertIsArray($unpaidOrderRetentionDays);
         $this->assertTrue($priceSource['required']);
         $this->assertSame('kirby', $priceSource['default']);
         $this->assertSame('hosted', $uiMode['default']);
@@ -787,8 +740,11 @@ final class PanelAreaTest extends KirbyTestCase
      * @param array<string, bool>  $permissions
      * @param array<string, mixed> $options
      */
-    private function restartWithPermissions(array $permissions, array $options = []): void
-    {
+    private function restartWithPermissions(
+        array $permissions,
+        array $options = [],
+        bool $areaAccess = true,
+    ): void {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
             options: $options,
@@ -797,7 +753,7 @@ final class PanelAreaTest extends KirbyTestCase
                 'permissions' => [
                     'access' => [
                         'panel' => true,
-                        'stripe-checkout' => true,
+                        'stripe-checkout' => $areaAccess,
                     ],
                     PluginPermissions::CATEGORY => $permissions,
                 ],
@@ -808,8 +764,24 @@ final class PanelAreaTest extends KirbyTestCase
                 'role' => 'store-manager',
             ]],
             impersonate: 'store-manager',
+            request: [
+                'method' => 'GET',
+                'query' => [
+                    '_json' => '1',
+                    'tab' => 'settings',
+                ],
+                'url' => 'https://kirby-stripe-checkout.test/panel/stripe-checkout?tab=settings',
+            ],
         );
         $this->kirby = $this->environment->app();
+    }
+
+    private function panelRequest(string $path): Response
+    {
+        $response = $this->kirby->panel()->router()?->call($path);
+        $this->assertNotNull($response);
+
+        return $response;
     }
 
     /** @return array<string, mixed> */

@@ -6,10 +6,12 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 
 use Collator;
 use Kirby\Form\Form;
+use Kirby\Toolkit\A;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutContext;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\ShippingZonesField;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
+use ProgrammatorDev\StripeCheckout\Panel\StripeCheckoutArea;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingContext;
 use ProgrammatorDev\StripeCheckout\Shipping\ShippingQuote;
@@ -123,19 +125,14 @@ final class ShippingSettingsTest extends KirbyTestCase
         $this->kirby = $this->environment->app();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $shippingZones = $page->blueprint()->field('shippingZones');
-        $help = $shippingZones['help'] ?? null;
 
         $this->assertTrue($shippingZones['disabled'] ?? false);
-        $this->assertIsString($help);
-        $this->assertStringContainsString(
-            'programmatordev.stripe-checkout.shipping.resolver',
-            $help,
-        );
+        $this->assertSame('programmatordev.stripe-checkout.settings.shippingZones.help', $shippingZones['help'] ?? null);
         $this->assertFalse($page->blueprint()->field('shippingTaxBehavior')['disabled'] ?? false);
         $this->assertFalse($page->blueprint()->field('shippingTaxCode')['disabled'] ?? false);
     }
 
-    public function testInactivePhpLockedZonesExplainBothConfigurationSources(): void
+    public function testCustomResolverPreservesPhpConfiguredZonesAndTheirHelp(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(options: [
@@ -154,18 +151,14 @@ final class ShippingSettingsTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
-        $shippingZones = $page->blueprint()->field('shippingZones');
-        $help = $shippingZones['help'] ?? null;
+        $field = Form::for($page)->field('shippingZones');
 
-        $this->assertTrue($shippingZones['disabled'] ?? false);
-        $this->assertIsString($help);
-        $this->assertStringContainsString(
-            'programmatordev.stripe-checkout.shipping.resolver',
-            $help,
-        );
-        $this->assertStringContainsString(
-            'programmatordev.stripe-checkout.settings.shippingZones',
-            $help,
+        $this->assertInstanceOf(ShippingZonesField::class, $field);
+        $this->assertTrue($field->isDisabled());
+        $this->assertSame('Rest of the world', $field->toFormValue()[0]['name']);
+        $this->assertSame(
+            'programmatordev.stripe-checkout.settings.shippingZones.help',
+            $page->blueprint()->field('shippingZones')['help'] ?? null,
         );
     }
 
@@ -236,6 +229,41 @@ final class ShippingSettingsTest extends KirbyTestCase
         $this->assertSame('Please try later.', Catalogue::translate('cart.configuration_invalid', $this->kirby));
         $this->assertTrue($page->blueprint()->field('shippingZones')['disabled'] ?? false);
         $this->assertFalse($page->blueprint()->field('currency')['disabled'] ?? false);
+    }
+
+    public function testPanelShowsLocalizedPhpListsWithPageOwnedCurrency(): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(options: [
+            'programmatordev.stripe-checkout.settings.shippingZones' => [self::fallbackZone()],
+            'programmatordev.stripe-checkout.settings.customFields' => [[
+                'key' => 'reference',
+                'label' => 'Reference',
+                'labels' => ['pt' => 'Referência'],
+                'type' => 'text',
+            ]],
+        ], languages: [
+            ['code' => 'en', 'default' => true, 'name' => 'English'],
+            ['code' => 'pt', 'name' => 'Português'],
+        ]);
+        $this->kirby = $this->environment->app();
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize()->update(['currency' => 'EUR'], 'en');
+        $page->version('changes')->save(['successdestination' => 'https://example.com/obrigado'], 'pt');
+
+        $labels = ['en' => 'Reference', 'pt' => 'Referência'];
+
+        foreach ($labels as $language => $label) {
+            $this->kirby->setCurrentLanguage($language);
+            /** @var array{versions: array<string, \stdClass>} $props */
+            $props = StripeCheckoutArea::view($this->kirby)['props'];
+            $latest = (array) $props['versions']['latest'];
+            $changes = (array) $props['versions']['changes'];
+
+            $this->assertSame('4.90', A::get($latest, 'shippingzones.0.options.0.amount'));
+            $this->assertSame($label, A::get($latest, 'customfields.0.label'));
+            $this->assertSame($latest['shippingzones'], $changes['shippingzones']);
+            $this->assertSame($latest['customfields'], $changes['customfields']);
+        }
     }
 
     public function testPageSaveRejectsCountriesAssignedToMultipleZones(): void

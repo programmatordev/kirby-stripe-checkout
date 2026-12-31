@@ -5,6 +5,9 @@ declare(strict_types=1);
 use Kirby\Cms\App;
 use Kirby\Cms\Page;
 use Kirby\Content\Field;
+use Kirby\Http\Response;
+use Kirby\Panel\Response\ViewResponse;
+use Kirby\Toolkit\A;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingCommand;
 use ProgrammatorDev\StripeCheckout\Kirby\CartRoutes;
@@ -142,6 +145,28 @@ App::plugin(
             'stripe-checkout' => [StripeCheckoutArea::class, 'definition'],
         ],
         'hooks' => [
+            'panel.route:after' => function (?string $path, Response $response): Response {
+                if (!str_starts_with($path ?? '', 'pages/') || !$response instanceof ViewResponse) {
+                    return $response;
+                }
+
+                // Direct Page views bypass the Area's PHP setting overrides.
+                // Match the Page after Kirby resolves draft aliases and checks access.
+                $view = $response->view();
+
+                if (
+                    A::get($view, 'props.id') !== StripeCheckoutPage::ID
+                    || A::get($view, 'props.blueprint') !== StripeCheckoutPage::TEMPLATE
+                ) {
+                    return $response;
+                }
+
+                $kirby = App::instance();
+                $query = $kirby->request()->query()->toArray();
+                $query['tab'] ??= 'settings';
+
+                return Response::redirect($kirby->panel()->url(StripeCheckoutPage::ID, ['query' => $query]));
+            },
             'system.loadPlugins:after' => function (): void {
                 // Kirby binds plugin hooks to the active App instance.
                 // @phpstan-ignore variable.undefined, argument.type
