@@ -127,6 +127,8 @@ An empty variant price inherits the product price. `inherit` shipping first uses
 
 Options and values can be renamed without changing their stable IDs. On multi-language sites, the default language owns IDs, combinations, availability, SKUs, prices, and shipping facts. Other languages translate only product and option names. The resolved snapshot keeps the language-specific names used for the customer flow.
 
+Open the menu next to **Add** to import a preset or delete all options. **Delete all** asks for confirmation because it also removes the generated variants and their overrides. Discard the page changes before saving to undo the removal.
+
 ### Variant presets
 
 The Settings tab can store reusable presets such as Colour and Size. Importing a preset creates an independent copy with fresh IDs in the current product. Later edits to a preset do not rewrite products that already imported it.

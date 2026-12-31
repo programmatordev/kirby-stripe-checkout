@@ -1,3 +1,27 @@
+// Kirby switches the Panel language before the new field props arrive.
+// Lock technical edits immediately and hide the previous language until both agree.
+export const structureLanguage = {
+	panelTechnicalLocked() {
+		return this.$panel.languages.length > 1 && this.$panel.language.isDefault === false;
+	},
+	technicalLocked() {
+		return this.serverTechnicalLocked || this.panelTechnicalLocked;
+	},
+	languageTransitioning() {
+		return this.$panel.languages.length > 1 && this.serverTechnicalLocked !== this.panelTechnicalLocked;
+	}
+};
+
+export function drawerFields(editor, fields, column) {
+	const subfields = editor.$helper.field.subfields(editor, fields);
+
+	if (column) {
+		subfields[column].autofocus = true;
+	}
+
+	return subfields;
+}
+
 // Kirby's Structure drawer couples navigation to deletion. Form drawer options let fixed rows keep just the arrows.
 export function drawerOptions({ index, count, translate, navigate, remove }) {
 	// A new draft has no position in the list yet.
@@ -21,6 +45,16 @@ export function drawerOptions({ index, count, translate, navigate, remove }) {
 	}
 
 	return options;
+}
+
+export function translatedRows(rows, submittedRows) {
+	// A cleared label restores inheritance. Missing rows keep their existing translation.
+	const labels = new Map(submittedRows.map(row => [row._id, row.label ?? ""]));
+
+	return rows.map(row => ({
+		...row,
+		label: labels.get(row.id) ?? row.label
+	}));
 }
 
 export function stableId() {

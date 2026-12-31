@@ -1,106 +1,56 @@
 <template>
-	<k-field v-bind="$props" class="k-stripe-checkout-options-field">
-		<template
-			v-if="languageTransitioning === false && technicalLocked === false && disabled === false"
-			#options
+	<k-stripe-checkout-synchronized-structure
+		:field="$props"
+		:locked="technicalLocked"
+		:transitioning="languageTransitioning"
+		:translation-help="$t('programmatordev.stripe-checkout.options.translationHelp')"
+		:columns="optionColumns"
+		:rows="optionRows"
+		:empty="emptyText"
+		:extra-actions="presetActions"
+		:delete-all-text="$t('programmatordev.stripe-checkout.options.removeAllWarning')"
+		@add="addOption"
+		@edit="(index, column) => openOption(localValue.options[index], column)"
+		@input="updateOptions"
+		@remove="requestRemoval"
+	>
+		<section
+			v-if="technicalLocked === false && localValue.variants.length"
+			class="k-stripe-checkout-options-field__matrix"
 		>
-			<k-button-group layout="collapsed">
-				<k-button
-					:responsive="true"
-					icon="add"
-					size="xs"
-					variant="filled"
-					@click="addOption"
-				>
-					{{ $t("programmatordev.stripe-checkout.options.addOption") }}
-				</k-button>
-				<k-button
-					v-if="presets.length"
-					icon="angle-down"
-					size="xs"
-					variant="filled"
-					:aria-label="$t('programmatordev.stripe-checkout.options.addOptions')"
-					:title="$t('programmatordev.stripe-checkout.options.addOptions')"
-					@click="$refs.addOptionMenu.toggle()"
-				/>
-				<k-dropdown
-					v-if="presets.length"
-					ref="addOptionMenu"
-					align-x="end"
-					:options="addOptionActions"
-				/>
-			</k-button-group>
-		</template>
-
-		<div
-			class="k-stripe-checkout-options-field__content"
-			:aria-busy="languageTransitioning"
-			:data-language-transitioning="languageTransitioning"
-		>
-			<k-box
-				v-if="technicalLocked"
-				theme="info"
-				:text="$t('programmatordev.stripe-checkout.options.translationHelp')"
-			/>
-
-			<k-box
-				v-if="localValue.options.length === 0"
-				theme="empty"
-				:text="emptyText"
-			/>
+			<header class="k-stripe-checkout-options-field__matrix-header">
+				<h3 class="k-label">
+					{{ $t("programmatordev.stripe-checkout.options.matrix") }}
+				</h3>
+				<span class="k-stripe-checkout-options-field__matrix-count">
+					{{ variantCountText }}
+				</span>
+			</header>
 
 			<k-table
-				v-if="localValue.options.length"
-				class="k-stripe-checkout-options-field__options-table"
-				:columns="optionColumns"
+				class="k-stripe-checkout-options-field__variants-table"
+				:columns="variantColumns"
 				:disabled="disabled"
-				:index="1"
-				:options="optionActions"
-				:rows="optionRows"
-				:sortable="technicalLocked === false && localValue.options.length > 1"
-				@cell="openOptionByRow($event.row)"
-				@input="sortOptions"
-				@option="handleOptionAction"
+				:fields="variantTableFields"
+				:index="false"
+				:options="variantActions"
+				:pagination="variantPages > 1 ? variantPagination : false"
+				:rows="variantRows"
+				:sortable="false"
+				@cell="openVariantByRow($event.row)"
+				@input="updateVariantRows"
+				@option="handleVariantAction"
+				@paginate="variantPage = $event.page"
 			/>
-
-			<section
-				v-if="technicalLocked === false && localValue.variants.length"
-				class="k-stripe-checkout-options-field__matrix"
-			>
-				<header class="k-stripe-checkout-options-field__matrix-header">
-					<h3 class="k-label">
-						{{ $t("programmatordev.stripe-checkout.options.matrix") }}
-					</h3>
-					<span class="k-stripe-checkout-options-field__matrix-count">
-						{{ variantCountText }}
-					</span>
-				</header>
-
-				<k-table
-					class="k-stripe-checkout-options-field__variants-table"
-					:columns="variantColumns"
-					:disabled="disabled"
-					:fields="variantTableFields"
-					:index="false"
-					:options="variantActions"
-					:pagination="variantPages > 1 ? variantPagination : false"
-					:rows="variantRows"
-					:sortable="false"
-					@cell="openVariantByRow($event.row)"
-					@input="updateVariantRows"
-					@option="handleVariantAction"
-					@paginate="variantPage = $event.page"
-				/>
-			</section>
-		</div>
-	</k-field>
+		</section>
+	</k-stripe-checkout-synchronized-structure>
 </template>
 
 <script>
 import { formatAmount } from "../money.js";
 import { importPreset, reconcile } from "../product-options.js";
 import { createRequestSequence } from "../request-sequence.js";
-import { drawerOptions, resolveStableId, stableId } from "../synchronized-structure.js";
+import { drawerFields, drawerOptions, resolveStableId, stableId, structureLanguage, translatedRows } from "../synchronized-structure.js";
 
 const emptyValue = () => ({ options: [], variants: [] });
 
@@ -150,7 +100,7 @@ export default {
 	emits: ["input"],
 	data() {
 		return {
-			localValue: this.clone(this.value),
+			localValue: this.$helper.object.clone(this.value),
 			localStripePriceItems: {},
 			localTaxCodeItems: {},
 			stripePriceRequests: createRequestSequence(),
@@ -160,25 +110,18 @@ export default {
 		};
 	},
 	computed: {
+		...structureLanguage,
 		taxCodeEnabled() {
 			return this.automaticTax && this.priceSource === "kirby";
 		},
-		addOptionActions() {
-			return [
-				{
-					click: () => this.addOption(),
-					icon: "add",
-					text: this.$t("programmatordev.stripe-checkout.options.addOption")
-				},
-				"-",
-				...this.presets.map(preset => ({
-					click: () => this.importPreset(preset),
-					icon: "download",
-					text: this.$t("programmatordev.stripe-checkout.options.importPreset", {
-						label: preset.label
-					})
-				}))
-			];
+		presetActions() {
+			return this.presets.map(preset => ({
+				click: () => this.importPreset(preset),
+				icon: "download",
+				text: this.$t("programmatordev.stripe-checkout.options.importPreset", {
+					label: preset.label
+				})
+			}));
 		},
 		emptyText() {
 			return this.$t(
@@ -197,40 +140,18 @@ export default {
 				},
 				values: {
 					label: this.$t("programmatordev.stripe-checkout.options.valuesLabel"),
-					type: "text"
+					type: "structure"
 				}
 			};
 		},
 		optionDrawerId() {
 			return `${this.name ?? "stripe-checkout-options"}-option`;
 		},
-		optionActions() {
-			const actions = [
-				{
-					click: "edit",
-					icon: "edit",
-					text: this.$t("edit")
-				}
-			];
-
-			if (this.technicalLocked === false && this.disabled === false) {
-				actions.push(
-					"-",
-					{
-						click: "remove",
-						icon: "trash",
-						text: this.$t("delete")
-					}
-				);
-			}
-
-			return actions;
-		},
 		optionRows() {
 			return this.localValue.options.map(option => ({
 				_id: option.id,
 				label: option.label,
-				values: option.values.map(value => value.label).join(", ")
+				values: option.values
 			}));
 		},
 		variantPages() {
@@ -285,7 +206,7 @@ export default {
 			return `${this.name ?? "stripe-checkout-options"}-variant`;
 		},
 		variantActions() {
-			return [
+			return this.disabled ? [] : [
 				{
 					click: "edit",
 					icon: "edit",
@@ -340,18 +261,6 @@ export default {
 				{ value: "yes", text: this.$t("programmatordev.stripe-checkout.options.shipping.yes") },
 				{ value: "no", text: this.$t("programmatordev.stripe-checkout.options.shipping.no") }
 			];
-		},
-		technicalLocked() {
-			// Kirby changes its global language state before refreshed field props arrive, so either signal must lock technical controls immediately.
-			return this.serverTechnicalLocked || this.panelTechnicalLocked;
-		},
-		languageTransitioning() {
-			return this.$panel.languages.length > 1 &&
-				this.serverTechnicalLocked !== this.panelTechnicalLocked;
-		},
-		panelTechnicalLocked() {
-			return this.$panel.languages.length > 1 &&
-				this.$panel.language.isDefault === false;
 		}
 	},
 	watch: {
@@ -361,7 +270,7 @@ export default {
 		value: {
 			deep: true,
 			handler(value) {
-				this.localValue = this.clone(value);
+				this.localValue = this.$helper.object.clone(value);
 				this.variantPage = 1;
 				this.$nextTick(() => this.hydrateVisibleCatalogueItems());
 			}
@@ -371,11 +280,8 @@ export default {
 		this.hydrateVisibleCatalogueItems();
 	},
 	methods: {
-		clone(value) {
-			return JSON.parse(JSON.stringify(value ?? emptyValue()));
-		},
 		emit() {
-			this.$emit("input", this.clone(this.localValue));
+			this.$emit("input", this.$helper.object.clone(this.localValue));
 		},
 		reconcile() {
 			this.localValue.variants = reconcile(
@@ -396,18 +302,19 @@ export default {
 			this.localValue.options.push(...importPreset(preset));
 			this.reconcile();
 		},
-		optionFields(option) {
+		optionFields(option, column) {
 			const fields = {
 				label: {
 					label: this.$t("programmatordev.stripe-checkout.options.optionLabel"),
 					name: "label",
-					required: true,
+					required: this.technicalLocked === false,
 					type: "text"
 				},
 				values: {
 					columns: {
 						label: {
 							label: this.$t("programmatordev.stripe-checkout.options.valueColumn"),
+							mobile: true,
 							width: "1/1"
 						}
 					},
@@ -416,7 +323,7 @@ export default {
 						label: {
 							label: this.$t("programmatordev.stripe-checkout.options.valueLabel"),
 							name: "label",
-							required: true,
+							required: this.technicalLocked === false,
 							type: "text"
 						}
 					},
@@ -438,7 +345,7 @@ export default {
 				fields.values.type = "stripe-checkout-synchronized-structure-rows";
 			}
 
-			return this.$helper.field.subfields(this, fields);
+			return drawerFields(this, fields, column);
 		},
 		optionFormValue(option) {
 			return {
@@ -467,14 +374,7 @@ export default {
 				option.values.length > 0 &&
 				option.values.every(value => typeof value.label === "string" && value.label.trim() !== "");
 		},
-		handleOptionAction(action, row) {
-			if (action === "edit") {
-				this.openOptionByRow(row);
-			} else if (action === "remove") {
-				this.requestRemoval(row._id);
-			}
-		},
-		openOption(option, replace = false) {
+		openOption(option, column, replace = false) {
 			const index = this.localValue.options.findIndex(item => item.id === option.id);
 			const valueIds = new Map(option.values.map(value => [value.id, value.id]));
 
@@ -486,13 +386,13 @@ export default {
 				},
 				props: {
 					disabled: this.disabled,
-					fields: this.optionFields(option),
+					fields: this.optionFields(option, column),
 					icon: "list-bullet",
 					options: drawerOptions({
 						index,
 						count: this.localValue.options.length,
 						translate: this.$t,
-						navigate: offset => this.openOption(this.localValue.options[index + offset], true),
+						navigate: offset => this.openOption(this.localValue.options[index + offset], null, true),
 						remove: this.technicalLocked || this.disabled ? null : () => this.requestRemoval(option.id)
 					}),
 					title: option.label || this.$t("programmatordev.stripe-checkout.options.addOption"),
@@ -501,14 +401,7 @@ export default {
 				replace
 			});
 		},
-		openOptionByRow(row) {
-			const option = this.localValue.options.find(option => option.id === row._id);
-
-			if (option) {
-				this.openOption(option);
-			}
-		},
-		sortOptions(rows) {
+		updateOptions(rows) {
 			if (this.technicalLocked || this.disabled) {
 				return;
 			}
@@ -520,14 +413,24 @@ export default {
 			this.reconcile();
 		},
 		updateOptionFromForm(option, value, valueIds) {
+			const index = this.localValue.options.findIndex(item => item.id === option.id);
+
+			if (this.technicalLocked) {
+				this.localValue.options[index] = {
+					...option,
+					label: value.label ?? "",
+					values: translatedRows(option.values, value.values)
+				};
+				this.emit();
+				return;
+			}
+
 			const updated = this.optionFromForm(option, value, valueIds);
 
 			// Keep incomplete drawer drafts local so Kirby never receives a temporarily invalid option while the merchant is still editing it.
 			if (this.optionIsComplete(updated) === false) {
 				return;
 			}
-
-			const index = this.localValue.options.findIndex(item => item.id === option.id);
 
 			if (index === -1) {
 				this.localValue.options.push(updated);
@@ -861,16 +764,8 @@ export default {
 </script>
 
 <style>
-.k-stripe-checkout-options-field__content {
-	display: grid;
-	gap: var(--spacing-4);
-}
-
-.k-stripe-checkout-options-field__content[data-language-transitioning="true"] {
-	visibility: hidden;
-}
-
 .k-stripe-checkout-options-field__matrix {
+	margin-top: var(--spacing-4);
 	display: grid;
 	gap: var(--spacing-2);
 }
@@ -884,11 +779,6 @@ export default {
 .k-stripe-checkout-options-field__matrix-count {
 	color: var(--color-text-dimmed);
 	font-size: var(--text-xs);
-}
-
-.k-stripe-checkout-options-field__options-table td.k-table-column,
-.k-stripe-checkout-options-field__variants-table td.k-table-column {
-	cursor: pointer;
 }
 
 .k-stripe-checkout-options-field__variants-table :is(th, td)[data-column-id="enabled"] {

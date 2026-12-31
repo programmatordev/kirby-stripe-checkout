@@ -665,7 +665,7 @@ return [
     'programmatordev.stripe-checkout.options.emptyWithPresets' => 'Add an option or import a preset to generate variants.',
     'programmatordev.stripe-checkout.options.translationHelp' => 'Only option and value names can be translated here. Use the default language to change the structure, prices, shipping, or availability.',
     'programmatordev.stripe-checkout.options.addOption' => 'Add option',
-    'programmatordev.stripe-checkout.options.addOptions' => 'More ways to add',
+    'programmatordev.stripe-checkout.options.removeAllWarning' => 'Delete all options and their generated variants?',
     'programmatordev.stripe-checkout.options.addValue' => 'Add value',
     'programmatordev.stripe-checkout.options.importPreset' => 'Import {label}',
     'programmatordev.stripe-checkout.options.optionLabel' => 'Option name',

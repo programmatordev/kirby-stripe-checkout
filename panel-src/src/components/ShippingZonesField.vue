@@ -1,49 +1,21 @@
 <template>
-	<k-field v-bind="$props" class="k-stripe-checkout-shipping-zones-field">
-		<template
-			v-if="languageTransitioning === false && technicalLocked === false && disabled === false"
-			#options
-		>
-			<k-button icon="add" size="xs" variant="filled" @click="add">
-				{{ $t("programmatordev.stripe-checkout.settings.shippingZones.add") }}
-			</k-button>
-		</template>
-
-		<div
-			class="k-stripe-checkout-shipping-zones-field__content"
-			:aria-busy="languageTransitioning"
-			:data-language-transitioning="languageTransitioning"
-		>
-			<k-box
-				v-if="technicalLocked"
-				theme="info"
-				:text="$t('programmatordev.stripe-checkout.settings.shippingZones.translationHelp')"
-			/>
-
-			<k-box
-				v-if="localValue.length === 0"
-				theme="empty"
-				:text="$t('programmatordev.stripe-checkout.settings.shippingZones.empty')"
-			/>
-
-			<k-table
-				v-if="localValue.length"
-				:columns="columns"
-				:disabled="disabled"
-				:index="1"
-				:options="actions"
-				:rows="rows"
-				:sortable="technicalLocked === false && disabled === false && localValue.length > 1"
-				@cell="openByRow($event.row)"
-				@input="sort"
-				@option="handleAction"
-			/>
-		</div>
-	</k-field>
+	<k-stripe-checkout-synchronized-structure
+		:field="$props"
+		:locked="technicalLocked"
+		:transitioning="languageTransitioning"
+		:translation-help="$t('programmatordev.stripe-checkout.settings.shippingZones.translationHelp')"
+		:columns="columns"
+		:rows="rows"
+		:empty="$t('programmatordev.stripe-checkout.settings.shippingZones.empty')"
+		@add="add"
+		@edit="(index, column) => open(localValue[index], column)"
+		@input="updateRows"
+		@remove="requestRemoval"
+	/>
 </template>
 
 <script>
-import { drawerOptions, resolveStableId, stableId } from "../synchronized-structure.js";
+import { drawerFields, drawerOptions, resolveStableId, stableId, structureLanguage, translatedRows } from "../synchronized-structure.js";
 
 const emptyValue = () => [];
 
@@ -79,28 +51,11 @@ export default {
 	emits: ["input"],
 	data() {
 		return {
-			localValue: this.clone(this.value)
+			localValue: this.$helper.object.clone(this.value)
 		};
 	},
 	computed: {
-		actions() {
-			// A literal copy would duplicate exclusive countries or the single fallback scope, so zones deliberately offer no duplicate action.
-			const actions = [{
-				click: "edit",
-				icon: "edit",
-				text: this.$t("edit")
-			}];
-
-			if (this.technicalLocked === false && this.disabled === false) {
-				actions.push("-", {
-					click: "remove",
-					icon: "trash",
-					text: this.$t("delete")
-				});
-			}
-
-			return actions;
-		},
+		...structureLanguage,
 		columns() {
 			return {
 				name: {
@@ -110,7 +65,7 @@ export default {
 				},
 				destinations: {
 					label: this.$t("programmatordev.stripe-checkout.settings.shippingZones.scope.label"),
-					type: "text"
+					type: "multiselect"
 				},
 				shippingOptions: {
 					label: this.$t("programmatordev.stripe-checkout.settings.shippingZones.options.label"),
@@ -121,35 +76,24 @@ export default {
 		drawerId() {
 			return `${this.name ?? "stripe-checkout-shipping-zones"}-row`;
 		},
-		languageTransitioning() {
-			return this.$panel.languages.length > 1 &&
-				this.serverTechnicalLocked !== this.panelTechnicalLocked;
-		},
-		panelTechnicalLocked() {
-			return this.$panel.languages.length > 1 &&
-				this.$panel.language.isDefault === false;
-		},
 		rows() {
 			// `k-table` reserves `row.options` for its action menu.
 			// Project the nested Structure under another key so Kirby can preview the array.
 			return this.localValue.map(row => ({
 				_id: row.id,
 				destinations: row.scope === "fallback"
-					? this.$t("programmatordev.stripe-checkout.settings.shippingZones.scope.fallback")
-					: row.countries.join(", "),
+					? [this.$t("programmatordev.stripe-checkout.settings.shippingZones.scope.fallback")]
+					: row.countries,
 				name: row.name,
 				shippingOptions: row.options
 			}));
-		},
-		technicalLocked() {
-			return this.serverTechnicalLocked || this.panelTechnicalLocked;
 		}
 	},
 	watch: {
 		value: {
 			deep: true,
 			handler(value) {
-				this.localValue = this.clone(value);
+				this.localValue = this.$helper.object.clone(value);
 			}
 		}
 	},
@@ -167,13 +111,10 @@ export default {
 				scope: "selected_countries"
 			});
 		},
-		clone(value) {
-			return JSON.parse(JSON.stringify(Array.isArray(value) ? value : []));
-		},
 		emit() {
-			this.$emit("input", this.clone(this.localValue));
+			this.$emit("input", this.$helper.object.clone(this.localValue));
 		},
-		fields(row) {
+		fields(row, column) {
 			const technicalDisabled = this.technicalLocked || this.disabled;
 			const optionFields = {
 				label: {
@@ -271,7 +212,7 @@ export default {
 					empty: this.$t("programmatordev.stripe-checkout.settings.shippingZones.options.empty"),
 					fields: optionFields,
 					label: this.$t("programmatordev.stripe-checkout.settings.shippingZones.options.label"),
-					max: 5,
+					max: this.technicalLocked ? row.options.length : 5,
 					min: this.technicalLocked ? row.options.length : 1,
 					name: "options",
 					required: true,
@@ -282,7 +223,13 @@ export default {
 				}
 			};
 
-			return this.$helper.field.subfields(this, fields);
+			if (column === "destinations") {
+				column = row.scope === "fallback" ? "scope" : "countries";
+			} else if (column === "shippingOptions") {
+				column = "options";
+			}
+
+			return drawerFields(this, fields, column);
 		},
 		availableCountryOptions(row) {
 			const assigned = new Set();
@@ -308,13 +255,6 @@ export default {
 				? ["selected_countries"]
 				: ["selected_countries", "fallback"];
 		},
-		handleAction(action, row) {
-			if (action === "edit") {
-				this.openByRow(row);
-			} else if (action === "remove") {
-				this.requestRemoval(row._id);
-			}
-		},
 		isComplete(row) {
 			if (this.technicalLocked) {
 				return true;
@@ -330,7 +270,7 @@ export default {
 					option.amount !== null && option.amount !== ""
 				);
 		},
-		open(row, replace = false) {
+		open(row, column, replace = false) {
 			const index = this.localValue.findIndex(item => item.id === row.id);
 			const optionIds = new Map(row.options.map(option => [option.id, option.id]));
 
@@ -342,13 +282,13 @@ export default {
 				},
 				props: {
 					disabled: this.disabled,
-					fields: this.fields(row),
+					fields: this.fields(row, column),
 					icon: "globe",
 					options: drawerOptions({
 						index,
 						count: this.localValue.length,
 						translate: this.$t,
-						navigate: offset => this.open(this.localValue[index + offset], true),
+						navigate: offset => this.open(this.localValue[index + offset], null, true),
 						remove: this.technicalLocked || this.disabled ? null : () => this.requestRemoval(row.id)
 					}),
 					title: row.name || this.$t("programmatordev.stripe-checkout.settings.shippingZones.add"),
@@ -356,13 +296,6 @@ export default {
 				},
 				replace
 			});
-		},
-		openByRow(tableRow) {
-			const row = this.localValue.find(item => item.id === tableRow._id);
-
-			if (row) {
-				this.open(row);
-			}
 		},
 		requestRemoval(id) {
 			if (this.technicalLocked || this.disabled) {
@@ -386,6 +319,14 @@ export default {
 		},
 		rowFromForm(row, value, optionIds) {
 			const submittedOptions = Array.isArray(value.options) ? value.options : [];
+
+			if (this.technicalLocked) {
+				return {
+					...row,
+					options: translatedRows(row.options, submittedOptions)
+				};
+			}
+
 			const options = submittedOptions.map(option => {
 				const id = resolveStableId(option._id, optionIds);
 				const existing = row.options.find(candidate => candidate.id === id) ?? {};
@@ -400,16 +341,6 @@ export default {
 					deliveryEstimate: this.deliveryEstimateFromForm(option)
 				};
 			});
-
-			if (this.technicalLocked) {
-				return {
-					...row,
-					options: row.options.map(option => ({
-						...option,
-						label: options.find(candidate => candidate.id === option.id)?.label ?? option.label
-					}))
-				};
-			}
 
 			return {
 				...row,
@@ -435,7 +366,7 @@ export default {
 				unit: option.deliveryEstimateUnit || "business_day"
 			};
 		},
-		sort(rows) {
+		updateRows(rows) {
 			if (this.technicalLocked || this.disabled) {
 				return;
 			}
@@ -481,14 +412,3 @@ export default {
 	}
 };
 </script>
-
-<style>
-.k-stripe-checkout-shipping-zones-field__content {
-	display: grid;
-	gap: var(--spacing-2);
-}
-
-.k-stripe-checkout-shipping-zones-field__content[data-language-transitioning="true"] {
-	visibility: hidden;
-}
-</style>

@@ -1,6 +1,7 @@
 import CustomFieldsField from "./components/CustomFieldsField.vue";
 import DiagnosticsSection from "./components/DiagnosticsSection.vue";
 import OptionsField from "./components/OptionsField.vue";
+import SynchronizedStructure from "./components/SynchronizedStructure.vue";
 import SynchronizedStructureRowsField from "./components/SynchronizedStructureRowsField.vue";
 import VariantValuePreview from "./components/VariantValuePreview.vue";
 import StripePriceField from "./components/StripePriceField.vue";
@@ -17,6 +18,7 @@ panel.plugin("programmatordev/stripe-checkout", {
 	components: {
 		"k-stripe-checkout-catalogue-picker-dialog": CataloguePickerDialog,
 		"k-stripe-checkout-money-field-preview": MoneyPreview,
+		"k-stripe-checkout-synchronized-structure": SynchronizedStructure,
 		// Kirby resolves this preview from the stripe-checkout-order-state column type in OrderTable.
 		"k-stripe-checkout-order-state-field-preview": OrderStatusPreview,
 		"k-stripe-checkout-variant-value-field-preview": VariantValuePreview

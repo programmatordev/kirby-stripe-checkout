@@ -18,7 +18,7 @@ function deferred() {
 function optionsField(get) {
 	const field = {
 		value: { options: [], variants: [] },
-		clone: value => structuredClone(value),
+		$helper: { object: { clone: structuredClone } },
 		endpoints: { field: "/field" },
 		priceSource: "stripe",
 		pricesReadable: true,

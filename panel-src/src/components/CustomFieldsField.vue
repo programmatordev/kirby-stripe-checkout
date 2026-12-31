@@ -1,54 +1,23 @@
 <template>
-	<k-field v-bind="$props" class="k-stripe-checkout-custom-fields-field">
-		<template
-			v-if="languageTransitioning === false && technicalLocked === false && disabled === false && localValue.length < 3"
-			#options
-		>
-			<k-button
-				icon="add"
-				size="xs"
-				variant="filled"
-				@click="add"
-			>
-				{{ $t("programmatordev.stripe-checkout.customFields.add") }}
-			</k-button>
-		</template>
-
-		<div
-			class="k-stripe-checkout-custom-fields-field__content"
-			:aria-busy="languageTransitioning"
-			:data-language-transitioning="languageTransitioning"
-		>
-			<k-box
-				v-if="technicalLocked"
-				theme="info"
-				:text="$t('programmatordev.stripe-checkout.customFields.translationHelp')"
-			/>
-
-			<k-box
-				v-if="localValue.length === 0"
-				theme="empty"
-				:text="$t('programmatordev.stripe-checkout.customFields.empty')"
-			/>
-
-			<k-table
-				v-if="localValue.length"
-				:columns="columns"
-				:disabled="disabled"
-				:index="1"
-				:options="actions"
-				:rows="rows"
-				:sortable="technicalLocked === false && disabled === false && localValue.length > 1"
-				@cell="openByRow($event.row)"
-				@input="sort"
-				@option="handleAction"
-			/>
-		</div>
-	</k-field>
+	<k-stripe-checkout-synchronized-structure
+		:field="$props"
+		:locked="technicalLocked"
+		:transitioning="languageTransitioning"
+		:translation-help="$t('programmatordev.stripe-checkout.customFields.translationHelp')"
+		:columns="columns"
+		:fields="tableFields"
+		:max="3"
+		:rows="rows"
+		:empty="$t('programmatordev.stripe-checkout.customFields.empty')"
+		@add="add"
+		@edit="(index, column) => open(localValue[index], column)"
+		@input="updateRows"
+		@remove="requestRemoval"
+	/>
 </template>
 
 <script>
-import { drawerOptions, resolveStableId, stableId } from "../synchronized-structure.js";
+import { drawerFields, drawerOptions, resolveStableId, stableId, structureLanguage, translatedRows } from "../synchronized-structure.js";
 
 const emptyValue = () => [];
 
@@ -76,30 +45,11 @@ export default {
 	emits: ["input"],
 	data() {
 		return {
-			localValue: this.clone(this.value)
+			localValue: this.$helper.object.clone(this.value)
 		};
 	},
 	computed: {
-		actions() {
-			const actions = [{
-				click: "edit",
-				icon: "edit",
-				text: this.$t("edit")
-			}];
-
-			if (this.technicalLocked === false && this.disabled === false) {
-				actions.push(
-					"-",
-					{
-						click: "remove",
-						icon: "trash",
-						text: this.$t("delete")
-					}
-				);
-			}
-
-			return actions;
-		},
+		...structureLanguage,
 		columns() {
 			return {
 				label: {
@@ -113,41 +63,35 @@ export default {
 				},
 				required: {
 					label: this.$t("programmatordev.stripe-checkout.customFields.required.label"),
-					type: "text"
+					type: "toggle"
+				}
+			};
+		},
+		tableFields() {
+			return {
+				required: {
+					disabled: this.technicalLocked,
+					text: [this.$t("no"), this.$t("yes")]
 				}
 			};
 		},
 		drawerId() {
 			return `${this.name ?? "stripe-checkout-custom-fields"}-row`;
 		},
-		languageTransitioning() {
-			// Kirby changes global language state before refreshed field props arrive; hide the stale language briefly instead of exposing it.
-			return this.$panel.languages.length > 1 &&
-				this.serverTechnicalLocked !== this.panelTechnicalLocked;
-		},
-		panelTechnicalLocked() {
-			return this.$panel.languages.length > 1 &&
-				this.$panel.language.isDefault === false;
-		},
 		rows() {
 			return this.localValue.map(row => ({
 				_id: row.id,
 				label: row.label,
-				required: row.required
-					? this.$t("yes")
-					: this.$t("no"),
+				required: row.required,
 				type: this.typeLabel(row.type)
 			}));
-		},
-		technicalLocked() {
-			return this.serverTechnicalLocked || this.panelTechnicalLocked;
 		}
 	},
 	watch: {
 		value: {
 			deep: true,
 			handler(value) {
-				this.localValue = this.clone(value);
+				this.localValue = this.$helper.object.clone(value);
 			}
 		}
 	},
@@ -171,13 +115,10 @@ export default {
 				type: "text"
 			});
 		},
-		clone(value) {
-			return JSON.parse(JSON.stringify(Array.isArray(value) ? value : []));
-		},
 		emit() {
-			this.$emit("input", this.clone(this.localValue));
+			this.$emit("input", this.$helper.object.clone(this.localValue));
 		},
-		fields(row) {
+		fields(row, column) {
 			const technicalDisabled = this.technicalLocked || this.disabled;
 			const dropdownOptions = {
 				columns: {
@@ -265,14 +206,7 @@ export default {
 				options: dropdownOptions
 			};
 
-			return this.$helper.field.subfields(this, fields);
-		},
-		handleAction(action, row) {
-			if (action === "edit") {
-				this.openByRow(row);
-			} else if (action === "remove") {
-				this.requestRemoval(row._id);
-			}
+			return drawerFields(this, fields, column);
 		},
 		isComplete(row) {
 			if (this.technicalLocked) {
@@ -322,7 +256,7 @@ export default {
 				}
 			};
 		},
-		open(row, replace = false) {
+		open(row, column, replace = false) {
 			const index = this.localValue.findIndex(item => item.id === row.id);
 			const optionIds = new Map(row.options.map(option => [option.id, option.id]));
 
@@ -334,13 +268,13 @@ export default {
 				},
 				props: {
 					disabled: this.disabled,
-					fields: this.fields(row),
+					fields: this.fields(row, column),
 					icon: "list-bullet",
 					options: drawerOptions({
 						index,
 						count: this.localValue.length,
 						translate: this.$t,
-						navigate: offset => this.open(this.localValue[index + offset], true),
+						navigate: offset => this.open(this.localValue[index + offset], null, true),
 						remove: this.technicalLocked || this.disabled ? null : () => this.requestRemoval(row.id)
 					}),
 					title: row.label || this.$t("programmatordev.stripe-checkout.customFields.add"),
@@ -348,13 +282,6 @@ export default {
 				},
 				replace
 			});
-		},
-		openByRow(tableRow) {
-			const row = this.localValue.find(item => item.id === tableRow._id);
-
-			if (row) {
-				this.open(row);
-			}
 		},
 		requestRemoval(id) {
 			if (this.technicalLocked || this.disabled) {
@@ -376,13 +303,18 @@ export default {
 				}
 			});
 		},
-		sort(rows) {
+		updateRows(rows) {
 			if (this.technicalLocked || this.disabled) {
 				return;
 			}
 
+			// Kirby emits preview rows for both reordering and inline toggles.
+			// Only the order and Required flag can change here. Keep the original keys, types and dropdown choices.
 			const current = new Map(this.localValue.map(row => [row.id, row]));
-			this.localValue = rows.map(row => current.get(row._id)).filter(Boolean);
+			this.localValue = rows.map(row => ({
+				...current.get(row._id),
+				required: row.required
+			}));
 			this.emit();
 		},
 		toFormValue(row) {
@@ -407,6 +339,15 @@ export default {
 		},
 		rowFromForm(row, value, optionIds) {
 			const submittedOptions = Array.isArray(value.options) ? value.options : [];
+
+			if (this.technicalLocked) {
+				return {
+					...row,
+					label: value.label ?? "",
+					options: translatedRows(row.options, submittedOptions)
+				};
+			}
+
 			const type = value.type ?? row.type;
 			const lengthSuffix = type.charAt(0).toUpperCase() + type.slice(1);
 			const options = submittedOptions.map(option => ({
@@ -415,29 +356,16 @@ export default {
 				value: option.value ?? ""
 			}));
 
-			return this.technicalLocked
-				? {
-					...row,
-					label: value.label ?? "",
-					options: row.options.map(option => ({
-						...option,
-						label: options.find(candidate => candidate.id === option.id)?.label ?? option.label
-					}))
-				}
-				: {
-					...row,
-					defaultValue: value.defaultValue || null,
-					label: value.label ?? "",
-					maximumLength: type === "dropdown"
-						? null
-						: value[`maximumLength${lengthSuffix}`] || null,
-					minimumLength: type === "dropdown"
-						? null
-						: value[`minimumLength${lengthSuffix}`] || null,
-					options: type === "dropdown" ? options : [],
-					required: value.required === true,
-					type
-				};
+			return {
+				...row,
+				defaultValue: value.defaultValue || null,
+				label: value.label ?? "",
+				maximumLength: type === "dropdown" ? null : value[`maximumLength${lengthSuffix}`] || null,
+				minimumLength: type === "dropdown" ? null : value[`minimumLength${lengthSuffix}`] || null,
+				options: type === "dropdown" ? options : [],
+				required: value.required === true,
+				type
+			};
 		},
 		updateFromForm(row, updated) {
 			// Avoid sending incomplete new drawer rows into Kirby's live form.
@@ -458,14 +386,3 @@ export default {
 	}
 };
 </script>
-
-<style>
-.k-stripe-checkout-custom-fields-field__content {
-	display: grid;
-	gap: var(--spacing-2);
-}
-
-.k-stripe-checkout-custom-fields-field__content[data-language-transitioning="true"] {
-	visibility: hidden;
-}
-</style>
