@@ -1263,19 +1263,6 @@ final class OperationalRequestsTest extends KirbyTestCase
         yield 'live' => [CredentialMode::Live, 'https://dashboard.stripe.com/checkout/sessions/cs_dashboard%2Freference'];
     }
 
-    public function testSiteReaderWithoutAreaAccessKeepsOnlyTheDashboardLink(): void
-    {
-        $this->restartRequest([
-            'orders.read' => true,
-            'orders.reconcile' => true,
-        ], hasAreaAccess: false);
-        $this->createOpenOrder(new DateTimeImmutable());
-
-        $buttons = $this->orderButtons();
-        $this->assertSame(['Open in Stripe'], array_keys($buttons));
-        $this->assertSame('https://dashboard.stripe.com/test/checkout/sessions/cs_webhook', $buttons['Open in Stripe']['link']);
-    }
-
     public function testFailedLifecycleDeliveryExposesRetryButton(): void
     {
         $this->prepareRetryDialog();
@@ -1406,6 +1393,7 @@ final class OperationalRequestsTest extends KirbyTestCase
                 'permissions' => [
                     'access' => [
                         'panel' => true,
+                        'site' => false,
                         'stripe-checkout' => $hasAreaAccess,
                     ],
                     PluginPermissions::CATEGORY => $permissions,

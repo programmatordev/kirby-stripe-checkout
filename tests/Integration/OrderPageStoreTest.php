@@ -120,6 +120,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             roles: [[
                 'name' => 'reader',
                 'permissions' => [
+                    'access' => ['site' => false],
                     'programmatordev.stripe-checkout' => ['orders.read' => true],
                     'users' => ['list' => false],
                 ],
@@ -626,18 +627,27 @@ final class OrderPageStoreTest extends KirbyTestCase
     }
 
     #[DataProvider('orderViewPermissions')]
-    public function testOrderViewRetainsNativeSiteAndOrderPermissions(bool $siteAccess, bool $readOrders, int $status): void
-    {
+    public function testOrderViewRequiresStripeCheckoutAccessAndOrderReadPermission(
+        bool $siteAccess,
+        bool $areaAccess,
+        bool $readOrders,
+        int $orderViewStatus,
+        int $nativePageStatus,
+    ): void {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
+            options: ['api.allowImpersonation' => true],
             roles: [[
                 'name' => 'editor',
                 'permissions' => [
                     'access' => [
                         'site' => $siteAccess,
-                        'stripe-checkout' => false,
+                        'stripe-checkout' => $areaAccess,
                     ],
-                    'programmatordev.stripe-checkout' => ['orders.read' => $readOrders],
+                    'programmatordev.stripe-checkout' => [
+                        'orders.read' => $readOrders,
+                        'orders.update' => true,
+                    ],
                 ],
             ]],
             users: [[
@@ -655,16 +665,24 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertNotNull($router);
         $response = $router->call('stripe-checkout/orders/' . $page->slug());
         $this->assertNotNull($response);
-        $this->assertSame($status, $response->code());
+        $this->assertSame($orderViewStatus, $response->code());
 
-        if ($status !== 200) {
-            $this->assertSame($status, $router->call($page->panel()->path())?->code());
+        $pagePath = $page->panel()->path();
+        $this->assertSame($nativePageStatus, $router->call($pagePath)?->code());
+
+        if ($orderViewStatus !== 200) {
+            $order = (new OrderPageStore($kirby))->requirePage($page->id());
+            $this->assertFalse($order->guards()->isAvailable('update'));
+            $this->expectException(NotFoundException::class);
+            $kirby->api()->call($pagePath, 'GET');
+
             return;
         }
 
-        /** @var array{view: array{breadcrumb: list<array{label: string}>, props: array{versions: array<string, array<string, mixed>>}}} $body */
+        /** @var array{view: array{id: string, breadcrumb: list<array{label: string}>, props: array{versions: array<string, array<string, mixed>>}}} $body */
         $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
-        $this->assertSame([$page->title()->toString()], array_column($body['view']['breadcrumb'], 'label'));
+        $this->assertSame('stripe-checkout', $body['view']['id']);
+        $this->assertSame(['Orders', $page->title()->toString()], array_column($body['view']['breadcrumb'], 'label'));
 
         foreach ($body['view']['props']['versions'] as $values) {
             $this->assertNotEmpty($values['ordervieworderitems']);
@@ -672,12 +690,14 @@ final class OrderPageStoreTest extends KirbyTestCase
         }
     }
 
-    /** @return iterable<string, array{bool, bool, int}> */
+    /** @return iterable<string, array{bool, bool, bool, int, int}> */
     public static function orderViewPermissions(): iterable
     {
-        yield 'Site reader without plugin Area access' => [true, true, 200];
-        yield 'Site access denied' => [false, true, 403];
-        yield 'Order access denied' => [true, false, 404];
+        yield 'Shop operator without Site access' => [false, true, true, 200, 403];
+        yield 'Both Areas accessible' => [true, true, true, 200, 302];
+        yield 'Site access alone cannot open Orders' => [true, false, true, 403, 404];
+        yield 'Neither Area accessible' => [false, false, true, 403, 403];
+        yield 'Order read permission denied' => [true, true, false, 404, 404];
     }
 
     public function testUserQueriesDoNotDiscloseOtherUsersOrGuestOrders(): void

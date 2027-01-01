@@ -21,42 +21,26 @@ final class OrderViewController extends PageViewController
 {
     public const PATH = 'stripe-checkout/orders/';
 
-    /** @return array<mixed> */
-    public static function view(string $orderId): array
+    public static function factory(string $id): static
     {
-        $id = OrderSchema::ORDERS_PAGE_ID . '/' . $orderId;
-        $orderPage = Find::page($id);
+        $pageId = OrderSchema::ORDERS_PAGE_ID . '/' . $id;
+        $orderPage = Find::page($pageId);
 
         // Find::page() decodes nested paths, but this route accepts only a single Order slug.
-        if (!$orderPage instanceof OrderPage || $orderPage->id() !== $id) {
+        if (!$orderPage instanceof OrderPage || $orderPage->id() !== $pageId) {
             throw new NotFoundException(key: 'page.notFound');
         }
 
-        $view = (new self($orderPage))->load();
-        $panel = $orderPage->kirby()->panel();
-
-        // A Site reader can have access to the Order without access to the plugin's index.
-        $area = $panel->areas()->get('stripe-checkout');
-
-        if ($area === null || !$panel->access()->area('stripe-checkout')) {
-            return $view->render();
-        }
-
-        array_unshift($view->breadcrumb, [
-            'label' => self::i18n(Catalogue::PREFIX . 'tabs.orders'),
-            'link' => StripeCheckoutViewController::url('orders'),
-        ]);
-
-        return [
-            ...$area->view(),
-            ...$view->render(),
-        ];
+        return new static($orderPage);
     }
 
     /** @return list<array{label: string, link: string}> */
     public function breadcrumb(): array
     {
         return [[
+            'label' => self::i18n(Catalogue::PREFIX . 'tabs.orders'),
+            'link' => StripeCheckoutViewController::url('orders'),
+        ], [
             'label' => $this->title(),
             'link' => self::url($this->model),
         ]];

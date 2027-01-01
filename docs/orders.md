@@ -62,7 +62,11 @@ if ($order !== null) {
 }
 ```
 
-Panel roles require `orders.read` to view orders, and both `orders.read` and `orders.update` to edit custom fields. Both permissions are under `programmatordev.stripe-checkout` and disabled by default for non-admin roles. Canonical facts are stored only in the default language; custom fields can use Kirby translations. Payment changes are not ordinary custom-field edits and do not trigger generic Page update hooks.
+Panel roles need [Stripe Checkout area access](panel.md#permissions) and `orders.read` to view orders. Editing custom fields also requires `orders.update` and Kirby's Page update permission. Both plugin permissions are under `programmatordev.stripe-checkout` and disabled by default for non-admin roles.
+
+The bundled Order editor works without Site access. If you add fields that open server-side Page dialogs, such as a user picker, Kirby requires Site access to open those dialogs.
+
+Canonical facts are stored only in the default language. Custom fields can use Kirby translations. Payment changes are separate from custom-field edits and do not trigger generic Page update hooks.
 
 Unsaved Panel edits keep the latest protected order values. If the order state changes while someone is editing a note, saving the note preserves the newer state. Read-only values in Kirby's editing version are not treated as requested changes; explicit attempts to change protected fields through `$order->update()` are rejected. Kirby's normal editor locks still apply.
 

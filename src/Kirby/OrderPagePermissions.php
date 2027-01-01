@@ -11,15 +11,18 @@ final class OrderPagePermissions extends PagePermissions
 {
     public function setting(string $action, ?bool $default = null): ?bool
     {
-        // Use the Guard's user so plugin and native permissions agree during impersonation.
+        // Native Page URLs and the Page API bypass the Stripe Checkout Area router.
+        // Use the Guard's user so both paths respect the same role during impersonation.
         $permissions = $this->user->role()->permissions();
+        $canRead = $permissions->for('access', StripeCheckoutPage::ID)
+            && $permissions->for(PluginPermissions::CATEGORY, 'orders.read');
 
         // Kirby maps publishing to changeStatus. Resolve protected actions before its blanket grant to the internal user.
         return match ($action) {
             'create' => $this->user->isKirby(),
-            'read', 'access', 'list' => $permissions->for(PluginPermissions::CATEGORY, 'orders.read'),
+            'read', 'access', 'list' => $canRead,
             'update' => $this->model instanceof OrderPage
-                && $permissions->for(PluginPermissions::CATEGORY, 'orders.read')
+                && $canRead
                 && $permissions->for(PluginPermissions::CATEGORY, 'orders.update')
                 && parent::setting($action, $default),
             'delete' => $this->model instanceof OrderPage

@@ -140,15 +140,6 @@ App::plugin(
             'housekeeping.run' => false,
         ],
         'areas' => [
-            // Orders retain the same Site access check as Kirby's native Page route.
-            'site' => [
-                'views' => [
-                    'stripe-checkout.order' => [
-                        'pattern' => OrderViewController::PATH . '(:any)',
-                        'action' => OrderViewController::view(...),
-                    ],
-                ],
-            ],
             'stripe-checkout' => [StripeCheckoutArea::class, 'definition'],
         ],
         'hooks' => [

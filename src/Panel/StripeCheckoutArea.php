@@ -108,12 +108,18 @@ final class StripeCheckoutArea
             ],
             'menu' => static fn(): bool => self::canRead($kirby),
             'requests' => OperationalRequests::definition($kirby),
-            'views' => [[
-                'pattern' => 'stripe-checkout',
-                'action' => function () use ($kirby): array {
-                    return StripeCheckoutArea::view($kirby);
-                },
-            ]],
+            'views' => [
+                [
+                    'pattern' => 'stripe-checkout',
+                    'action' => function () use ($kirby): array {
+                        return StripeCheckoutArea::view($kirby);
+                    },
+                ],
+                [
+                    'pattern' => OrderViewController::PATH . '(:any)',
+                    'action' => OrderViewController::class,
+                ],
+            ],
         ];
     }
 

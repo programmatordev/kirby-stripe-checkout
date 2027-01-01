@@ -81,17 +81,10 @@ final class OrderPagePanel extends Page
     public function buttonData(): array
     {
         $order = $this->orderData();
-        $data = ['stripeDashboardUrl' => self::stripeDashboardUrlFor($order)];
-
-        // Kirby collects buttons from every Area, but checks Area access when opening a dialog.
-        if (!$this->model->kirby()->panel()->access()->area('stripe-checkout')) {
-            return $data;
-        }
-
         $now = new DateTimeImmutable();
 
         return [
-            ...$data,
+            'stripeDashboardUrl' => self::stripeDashboardUrlFor($order),
             'hasRetryableLifecycleDelivery' => self::hasRetryableLifecycleDelivery($order, $now),
             'isManuallyDeletable' => RetentionPolicy::isManuallyEligible($order, $now),
             'orderId' => $this->model->slug(),
