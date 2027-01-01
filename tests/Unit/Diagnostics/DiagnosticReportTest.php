@@ -46,6 +46,19 @@ final class DiagnosticReportTest extends TestCase
         );
     }
 
+    public function testWarningsTakePrecedenceOverUnverifiedChecksUntilACheckFails(): void
+    {
+        $checkedAt = new DateTimeImmutable('2026-10-23T10:15:00Z');
+        $checks = [
+            new DiagnosticCheck('provider', DiagnosticStatus::NotVerifiable, 'provider.permissionDenied'),
+            new DiagnosticCheck('webhook', DiagnosticStatus::Warning, 'webhook.missing'),
+        ];
+        $this->assertSame(DiagnosticStatus::Warning, (new DiagnosticReport($checkedAt, $checks))->status());
+
+        $checks[] = new DiagnosticCheck('configuration', DiagnosticStatus::Fail, 'configuration.invalid');
+        $this->assertSame(DiagnosticStatus::Fail, (new DiagnosticReport($checkedAt, $checks))->status());
+    }
+
     public function testRejectsAPersistedOverallStatusThatDoesNotMatchItsChecks(): void
     {
         $this->expectException(InvalidArgumentException::class);

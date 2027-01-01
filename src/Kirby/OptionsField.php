@@ -64,7 +64,11 @@ final class OptionsField extends InputField
 
         $automaticTax = $settings?->automaticTax() ?? false;
         $technicalLocked = $this->technicalLocked();
-        $canImportPresets = $settings !== null && $technicalLocked === false && $this->isDisabled() === false;
+        // Kirby applies the model's update permission to the disabled flag after serializing these props.
+        $canImportPresets = $settings !== null
+            && $technicalLocked === false
+            && $this->isDisabled() === false
+            && $this->model()->guards()->isAvailable('update');
         $taxCodesReadable = PluginPermissions::allows($this->kirby(), 'taxCodes.read');
         $priceSource = $this->priceSource !== null && $this->priceSource !== ''
             ? PriceSource::from($this->priceSource)

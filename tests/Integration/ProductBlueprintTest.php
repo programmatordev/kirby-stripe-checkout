@@ -9,6 +9,7 @@ use Kirby\Blueprint\Blueprint;
 use Kirby\Data\Yaml;
 use Kirby\Form\Field\SelectField;
 use Kirby\Form\Form;
+use PHPUnit\Framework\Attributes\TestWith;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
@@ -218,6 +219,61 @@ final class ProductBlueprintTest extends KirbyTestCase
         $product = $this->kirby->site()->createChild(['slug' => 'product', 'template' => 'product']);
         $options = Form::for($product)->toProps()['options'];
         $this->assertSame($presets, $options['productOptionPresets']);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testOnlyProductEditorsReceivePresetsWithoutSettingsAccess(bool $canUpdate): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            roles: [[
+                'name' => 'catalogue',
+                'permissions' => [
+                    'access' => [
+                        'panel' => true,
+                        'stripe-checkout' => false,
+                    ],
+                    'pages' => ['update' => $canUpdate],
+                ],
+            ]],
+            users: [[
+                'id' => 'catalogue',
+                'email' => 'catalogue@example.com',
+                'role' => 'catalogue',
+            ]],
+            request: [
+                'method' => 'GET',
+                'query' => ['_json' => '1'],
+                'url' => 'https://kirby-stripe-checkout.test/panel/pages/product?_json=1',
+            ],
+        );
+        $this->kirby = $this->environment->app();
+        $presets = [[
+            'label' => 'Colour',
+            'values' => ['Red', 'Blue'],
+        ]];
+        $settingsPage = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        Changes::publish($settingsPage, [
+            'currency' => 'EUR',
+            'defaultRequiresShipping' => 'no',
+            'productOptionPresets' => $presets,
+        ]);
+        $this->writeProductBlueprint();
+        $this->kirby->site()->createChild([
+            'slug' => 'product',
+            'template' => 'product',
+        ]);
+        $this->kirby->impersonate('catalogue');
+
+        $response = $this->kirby->panel()->router()?->call('pages/product');
+        $this->assertNotNull($response);
+        $this->assertSame(200, $response->code());
+        /** @var array{view: array{props: array{tab: array{columns: array<array{fields: array<string, mixed>}>}}}} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $fields = array_merge(...array_column($body['view']['props']['tab']['columns'], 'fields'));
+        $this->assertIsArray($fields['options']);
+        $this->assertSame($canUpdate ? $presets : [], $fields['options']['productOptionPresets']);
     }
 
     public function testAnInvalidPresetDoesNotDisableProductEditingOrOtherPresets(): void

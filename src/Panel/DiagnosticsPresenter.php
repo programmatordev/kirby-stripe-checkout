@@ -150,7 +150,7 @@ final class DiagnosticsPresenter
         $sections[] = self::section(
             name: 'stripe',
             items: $stripeItems,
-            action: self::remoteDiagnosticsAction($kirby, $isStripeServerConfigured),
+            action: self::remoteDiagnosticsAction($isStripeServerConfigured),
         );
         $sections[] = self::section(
             name: 'operations',
@@ -296,7 +296,7 @@ final class DiagnosticsPresenter
     }
 
     /** @return DiagnosticAction */
-    private static function remoteDiagnosticsAction(App $kirby, bool $isStripeServerConfigured): array
+    private static function remoteDiagnosticsAction(bool $isStripeServerConfigured): array
     {
         $disabled = $isStripeServerConfigured === false;
 
@@ -408,12 +408,7 @@ final class DiagnosticsPresenter
             $checks,
         );
 
-        return match (true) {
-            in_array(DiagnosticStatus::Fail, $diagnosticStatuses, true) => DiagnosticStatus::Fail,
-            in_array(DiagnosticStatus::Warning, $diagnosticStatuses, true) => DiagnosticStatus::Warning,
-            in_array(DiagnosticStatus::NotVerifiable, $diagnosticStatuses, true) => DiagnosticStatus::NotVerifiable,
-            default => DiagnosticStatus::Pass,
-        };
+        return DiagnosticStatus::combine($diagnosticStatuses);
     }
 
     private static function issueLabel(int $issueCount): string
@@ -431,8 +426,7 @@ final class DiagnosticsPresenter
     {
         return count(array_filter(
             $checks,
-            static fn(?DiagnosticCheck $diagnosticCheck): bool => $diagnosticCheck?->status() === DiagnosticStatus::Fail
-                || $diagnosticCheck?->status() === DiagnosticStatus::Warning,
+            static fn(?DiagnosticCheck $diagnosticCheck): bool => $diagnosticCheck !== null && self::needsAttention($diagnosticCheck),
         ));
     }
 

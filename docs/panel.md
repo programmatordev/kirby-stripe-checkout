@@ -35,7 +35,9 @@ permissions:
     housekeeping.run: true
 ```
 
-With Area access, any of `orders.read`, `settings.read` or `diagnostics.read` opens the corresponding tabs. Only Settings readers receive the saved and pending Settings values or can access the Settings Page through Kirby's API. Editing also requires `settings.update`. Opening the Settings Page directly in the Panel takes the reader to the Area so PHP overrides are visible there too.
+With Area access, any of `orders.read`, `settings.read` or `diagnostics.read` opens the corresponding tabs. Only Settings readers receive the saved and pending versions of the Settings Page or can access it through Kirby's API. Editing also requires `settings.update`. Opening the Settings Page directly in the Panel takes the reader to the Area so PHP overrides are visible there too.
+
+Product editors can import saved option preset names and values without Settings access. Read-only Product views and secondary languages omit the presets.
 
 `prices.read` allows a role to search and explicitly refresh the read-only Stripe Price catalogue from product fields. Page-update permission still controls whether the selected scalar Price ID can be saved.
 

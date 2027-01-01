@@ -231,7 +231,7 @@ final class ShippingSettingsTest extends KirbyTestCase
         $this->assertFalse($page->blueprint()->field('currency')['disabled'] ?? false);
     }
 
-    public function testPanelShowsLocalizedPhpListsWithPageOwnedCurrency(): void
+    public function testPanelShowsLocalizedPhpListsWithPageOwnedShippingDefaults(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(options: [
@@ -247,7 +247,11 @@ final class ShippingSettingsTest extends KirbyTestCase
             ['code' => 'pt', 'name' => 'Português'],
         ]);
         $this->kirby = $this->environment->app();
-        $page = (new StripeCheckoutPageStore($this->kirby))->initialize()->update(['currency' => 'EUR'], 'en');
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize()->update([
+            'currency' => 'EUR',
+            'shippingTaxBehavior' => 'exclusive',
+            'shippingTaxCode' => 'shipping',
+        ], 'en');
         $page->version('changes')->save(['successdestination' => 'https://example.com/obrigado'], 'pt');
 
         $labels = ['en' => 'Reference', 'pt' => 'Referência'];
@@ -260,6 +264,8 @@ final class ShippingSettingsTest extends KirbyTestCase
             $changes = (array) $props['versions']['changes'];
 
             $this->assertSame('4.90', A::get($latest, 'shippingzones.0.options.0.amount'));
+            $this->assertSame('exclusive', A::get($latest, 'shippingzones.0.options.0.taxBehavior'));
+            $this->assertSame('txcd_92010001', A::get($latest, 'shippingzones.0.options.0.taxCode'));
             $this->assertSame($label, A::get($latest, 'customfields.0.label'));
             $this->assertSame($latest['shippingzones'], $changes['shippingzones']);
             $this->assertSame($latest['customfields'], $changes['customfields']);

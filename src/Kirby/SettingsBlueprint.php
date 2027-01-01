@@ -119,9 +119,8 @@ final class SettingsBlueprint
         }
 
         try {
-            // PHP shipping zones can use the currency saved in the default language.
             $pageSettings = $shippingZonesLocked
-                ? (new StripeCheckoutPageStore($kirby))->checkoutSettings()
+                ? (new StripeCheckoutPageStore($kirby))->shippingZoneDefaults()
                 : null;
             $settings = $resolver->settings($options, $pageSettings);
         } catch (ConfigurationException) {

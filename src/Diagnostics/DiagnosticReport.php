@@ -58,12 +58,7 @@ final readonly class DiagnosticReport
             $this->checks,
         );
 
-        return match (true) {
-            in_array(DiagnosticStatus::Fail, $statuses, true) => DiagnosticStatus::Fail,
-            in_array(DiagnosticStatus::Warning, $statuses, true) => DiagnosticStatus::Warning,
-            in_array(DiagnosticStatus::NotVerifiable, $statuses, true) => DiagnosticStatus::NotVerifiable,
-            default => DiagnosticStatus::Pass,
-        };
+        return DiagnosticStatus::combine($statuses);
     }
 
     /** @return array{checkedAt: string, status: string, checks: list<array{code: string, status: string, messageKey: string, context: array<string, string>, affectedOperations: list<string>}>} */

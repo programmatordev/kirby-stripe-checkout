@@ -94,6 +94,18 @@ final class StripeCheckoutPageStore
         );
     }
 
+    /** Read only what PHP-defined zones inherit so unrelated invalid Page fields cannot hide them in the Panel. */
+    public function shippingZoneDefaults(): ?PageSettings
+    {
+        $page = $this->page();
+
+        return $page === null ? null : new PageSettings(
+            currency: $this->fieldValue($page, 'currency'),
+            shippingTaxBehavior: $this->fieldValue($page, 'shippingTaxBehavior'),
+            shippingTaxCode: $this->fieldValue($page, 'shippingTaxCode'),
+        );
+    }
+
     public function settings(): ?PageSettings
     {
         $page = $this->page();
