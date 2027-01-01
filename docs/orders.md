@@ -27,19 +27,26 @@ Reads do not contact Stripe, open a cart session, create missing content, or run
 
 ## Extend the order editor
 
-Add `site/blueprints/pages/stripe-checkout-order.yml`:
+Create `site/blueprints/pages/stripe-checkout-order.yml` to extend the bundled editor. Define fields at the root and reference them by name in the layout. This example adds an Internal notes tab and changes the label of an existing Technical field.
 
 ```yaml
 extends: programmatordev/stripe-checkout/pages/order
+
+fields:
+  internalNote:
+    label: Note
+    type: textarea
+  stripeCheckoutSessionId:
+    label: Checkout Session ID
 
 tabs:
   project:
     label: Internal notes
     fields:
-      internalNote:
-        label: Note
-        type: textarea
+      - internalNote
 ```
+
+To add the note to an existing tab instead, reference it in `tabs.overview.columns.details.fields`, `tabs.payment.fields` or `tabs.technical.fields`. Kirby appends additions to Payment and Technical after the bundled fields. Place each field only once. To customize a bundled field, override its properties under the root `fields` key and leave its existing placement intact.
 
 You can also replace the blueprint. This changes presentation, not protection: UUID, order number, states, totals, provider references, timestamps and snapshots remain plugin-owned. Changing the slug, template, status, title or parent, duplicating an order, and ordinary deletion are blocked, including for admins. Keep the plugin's Page models registered.
 

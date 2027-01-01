@@ -4,12 +4,8 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
-use BackedEnum;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
-use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
-use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
-use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
 
 /** @internal Default, extendable native editor for the canonical order projection. */
 final class OrderBlueprint
@@ -17,49 +13,53 @@ final class OrderBlueprint
     /** @return array<string, mixed> */
     public static function load(): array
     {
-        $paymentSections = [
-            'payment' => [
-                OrderPagePanel::handle('financialStatusReports'),
-                self::headline('payment'),
-                OrderPagePanel::handle('paymentNotRequiredInfo'),
-                OrderPagePanel::handle('paymentUnavailableInfo'),
-                OrderPagePanel::handle('formattedPaymentAmount'),
-                OrderPagePanel::handle('formattedPaymentAmountReceived'),
-                OrderPagePanel::handle('formattedPaymentAmountCaptured'),
-                OrderPagePanel::handle('paymentMethod'),
-                OrderPagePanel::handle('paymentPaidAt'),
-                OrderPagePanel::handle('paymentFailedAt'),
-                OrderPagePanel::handle('paymentFailureMessage'),
-                OrderPagePanel::handle('hasPaymentAmount'),
-                OrderPagePanel::handle('hasPaymentAmountReceived'),
-                OrderPagePanel::handle('hasPaymentAmountCaptured'),
-                OrderPagePanel::handle('hasPaymentMethod'),
-            ],
-            'refunds' => [
-                self::headline('refunds'),
-                OrderPagePanel::handle('refundsEmptyInfo'),
-                OrderPagePanel::handle('refundSummaries'),
-                OrderPagePanel::handle('hasRefunds'),
-            ],
-            'disputes' => [
-                self::headline('disputes'),
-                OrderPagePanel::handle('disputesEmptyInfo'),
-                OrderPagePanel::handle('disputeSummaries'),
-                OrderPagePanel::handle('hasDisputes'),
-            ],
-        ];
-        $tabs = [
-            'overview' => self::overviewTab(),
-            'payment' => self::paymentTab($paymentSections),
-            'technical' => self::technicalTab(),
-        ];
+        $overview = self::overviewFields();
+        $payment = self::paymentFields();
+        $technical = self::technicalFields();
 
         return [
             'title' => 'programmatordev.stripe-checkout.orders.order',
             'icon' => 'cart',
             'buttons' => ['stripeCheckoutOrderSync', 'stripeCheckoutOrderRetryLifecycleDelivery', 'stripeCheckoutOrderOpenInStripe', 'stripeCheckoutOrderDelete'],
             'options' => array_fill_keys(['create', 'changeSlug', 'changeStatus', 'changeTemplate', 'changeTitle', 'delete', 'duplicate', 'move', 'sort', 'preview'], false),
-            'tabs' => $tabs,
+            'fields' => [...$overview, ...$payment, ...$technical],
+            'tabs' => [
+                'overview' => [
+                    'label' => 'programmatordev.stripe-checkout.orders.tabs.overview',
+                    // Direct tab fields would replace any columns a project adds alongside details.
+                    'columns' => [
+                        'details' => [
+                            'width' => '1/1',
+                            'fields' => self::fieldGroup('overview', $overview),
+                        ],
+                    ],
+                ],
+                'payment' => [
+                    'label' => 'programmatordev.stripe-checkout.orders.tabs.payment',
+                    'fields' => self::fieldGroup('payment', $payment),
+                ],
+                'technical' => [
+                    'label' => 'programmatordev.stripe-checkout.orders.tabs.technical',
+                    'fields' => self::fieldGroup('technical', $technical),
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Kirby replaces plain lists when extending a blueprint.
+     * A named group lets projects add fields alongside the bundled ones in the same grid.
+     *
+     * @param array<string, mixed> $fields
+     * @return array<string, mixed>
+     */
+    private static function fieldGroup(string $tab, array $fields): array
+    {
+        return [
+            OrderPagePanel::handle($tab . 'Group') => [
+                'type' => 'group',
+                'fields' => array_keys($fields),
+            ],
         ];
     }
 
@@ -111,15 +111,8 @@ final class OrderBlueprint
         }
 
         $field = self::presentationField($handle) ?? match ($handle) {
-            'checkoutStatus' => self::statusField(CheckoutStatus::cases(), 'checkout'),
-            'paymentStatus' => self::statusField(PaymentStatus::cases(), 'payment'),
-            'refundStatus' => self::statusField(RefundStatus::cases(), 'refundFilter'),
-            'disputeStatus' => self::statusField(DisputeStatus::cases(), 'disputeFilter'),
             'lineItems' => self::lineItemsField(),
-            'customer' => self::customerField(),
-            'billingAddress', 'shippingAddress' => self::addressField(),
             'customFields' => self::customFieldsField(),
-            'consent' => self::consentField(),
             'discounts' => self::discountsField(),
             'tax' => self::taxField(),
             'shipping' => self::shippingField(),
@@ -129,9 +122,7 @@ final class OrderBlueprint
             'initiatingLineItems' => self::initiatingLineItemsField(),
             'stripeShippingRateIds' => ['type' => 'tags'],
             'events' => self::eventsField(),
-            default => [
-                'type' => in_array($handle, OrderSchema::SNAPSHOTS, true) ? 'textarea' : 'text',
-            ],
+            default => ['type' => 'text'],
         };
         $label = self::presentationLabel($handle) ?? $handle;
         $field = [
@@ -143,21 +134,6 @@ final class OrderBlueprint
 
         if (($help = self::help($handle)) !== null && isset($field['help']) === false) {
             $field['help'] = $help;
-        }
-
-        $width = match (true) {
-            in_array($handle, [
-                'createdAt',
-                'updatedAt',
-                'checkoutCompletedAt',
-                'paidAt',
-                'paymentFailedAt',
-            ], true) => '1/4',
-            default => null,
-        };
-
-        if ($width !== null) {
-            $field['width'] = $width;
         }
 
         $when = match ($handle) {
@@ -265,14 +241,6 @@ final class OrderBlueprint
             $field['when'] = $when;
         }
 
-        if (in_array($handle, OrderSchema::TIMESTAMPS, true)) {
-            $field = [...$field, ...self::dateProperties()];
-        }
-
-        if (in_array($handle, OrderSchema::FLAGS, true)) {
-            $field['type'] = 'toggle';
-        }
-
         return $field;
     }
 
@@ -295,7 +263,7 @@ final class OrderBlueprint
             'customerSummary' => self::customerSummaryField(),
             'customerAccount' => [
                 'max' => 1,
-                'type' => 'users',
+                'type' => 'userpicker',
             ],
             'billingAddressSummary' => self::billingAddressSummaryField(),
             'shippingAddressSummary' => self::addressSummaryField(),
@@ -532,57 +500,40 @@ final class OrderBlueprint
     }
 
     /** @return array<string, mixed> */
-    private static function overviewTab(): array
+    private static function paymentFields(): array
     {
-        return [
-            'label' => 'programmatordev.stripe-checkout.orders.tabs.overview',
-            'columns' => [
-                'details' => [
-                    'width' => '1/1',
-                    'fields' => self::overviewFields(),
-                ],
-            ],
+        $handles = [
+            OrderPagePanel::handle('financialStatusReports'),
+            self::headline('payment'),
+            OrderPagePanel::handle('paymentNotRequiredInfo'),
+            OrderPagePanel::handle('paymentUnavailableInfo'),
+            OrderPagePanel::handle('formattedPaymentAmount'),
+            OrderPagePanel::handle('formattedPaymentAmountReceived'),
+            OrderPagePanel::handle('formattedPaymentAmountCaptured'),
+            OrderPagePanel::handle('paymentMethod'),
+            OrderPagePanel::handle('paymentPaidAt'),
+            OrderPagePanel::handle('paymentFailedAt'),
+            OrderPagePanel::handle('paymentFailureMessage'),
+            OrderPagePanel::handle('hasPaymentAmount'),
+            OrderPagePanel::handle('hasPaymentAmountReceived'),
+            OrderPagePanel::handle('hasPaymentAmountCaptured'),
+            OrderPagePanel::handle('hasPaymentMethod'),
+            self::headline('refunds'),
+            OrderPagePanel::handle('refundsEmptyInfo'),
+            OrderPagePanel::handle('refundSummaries'),
+            OrderPagePanel::handle('hasRefunds'),
+            self::headline('disputes'),
+            OrderPagePanel::handle('disputesEmptyInfo'),
+            OrderPagePanel::handle('disputeSummaries'),
+            OrderPagePanel::handle('hasDisputes'),
         ];
-    }
+        $fields = [];
 
-    /**
-     * One native field section preserves Kirby's spacing between the Payment,
-     * Refunds and Disputes headline fields.
-     *
-     * @param array<string, list<string>> $sections
-     * @return array<string, mixed>
-     */
-    private static function paymentTab(array $sections): array
-    {
-        $handles = [];
-
-        foreach ($sections as $sectionHandles) {
-            $handles = [...$handles, ...$sectionHandles];
+        foreach ($handles as $handle) {
+            $fields[$handle] = self::field($handle);
         }
 
-        return [
-            'label' => 'programmatordev.stripe-checkout.orders.tabs.payment',
-            'sections' => [
-                'details' => [
-                    'type' => 'fields',
-                    'fields' => self::fields($handles),
-                ],
-            ],
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    private static function technicalTab(): array
-    {
-        return [
-            'label' => 'programmatordev.stripe-checkout.orders.tabs.technical',
-            'sections' => [
-                'technicalDetails' => [
-                    'type' => 'fields',
-                    'fields' => self::technicalFields(),
-                ],
-            ],
-        ];
+        return $fields;
     }
 
     /**
@@ -898,41 +849,6 @@ final class OrderBlueprint
         ];
     }
 
-    /**
-     * @param list<string> $handles
-     * @return array<string, mixed>
-     */
-    private static function fields(array $handles): array
-    {
-        $fields = [];
-
-        foreach ($handles as $handle) {
-            $fields[$handle] = self::field($handle);
-        }
-
-        return $fields;
-    }
-
-    /**
-     * @param list<BackedEnum> $cases
-     * @return array<string, mixed>
-     */
-    private static function statusField(array $cases, string $translationGroup): array
-    {
-        $options = [];
-
-        foreach ($cases as $case) {
-            $options[(string) $case->value] = [
-                '*' => 'programmatordev.stripe-checkout.orders.index.option.' . $translationGroup . '.' . $case->value,
-            ];
-        }
-
-        return [
-            'type' => 'select',
-            'options' => $options,
-        ];
-    }
-
     /** @return array<string, mixed> */
     private static function lineItemsField(): array
     {
@@ -1078,7 +994,9 @@ final class OrderBlueprint
     /** @return array<string, mixed> */
     private static function customerSummaryField(): array
     {
-        $field = self::customerField();
+        $field = self::objectField(['email', 'individualName', 'businessName', 'phone']);
+        $field['fields']['email']['type'] = 'email';
+        $field['fields']['phone']['type'] = 'tel';
         $field['label'] = false;
 
         foreach ($field['fields'] as $name => $member) {
@@ -1103,7 +1021,7 @@ final class OrderBlueprint
     /** @return array<string, mixed> */
     private static function addressSummaryField(): array
     {
-        $field = self::addressField();
+        $field = self::objectField(['name', 'country', 'line1', 'line2', 'postalCode', 'city', 'state']);
 
         foreach ($field['fields'] as $name => $member) {
             $field['fields'][$name] = [
@@ -1116,22 +1034,6 @@ final class OrderBlueprint
         }
 
         return $field;
-    }
-
-    /** @return array{type: 'object', fields: array<string, array<string, mixed>>} */
-    private static function customerField(): array
-    {
-        $field = self::objectField(['email', 'individualName', 'businessName', 'phone']);
-        $field['fields']['email']['type'] = 'email';
-        $field['fields']['phone']['type'] = 'tel';
-
-        return $field;
-    }
-
-    /** @return array{type: 'object', fields: array<string, array<string, mixed>>} */
-    private static function addressField(): array
-    {
-        return self::objectField(['name', 'country', 'line1', 'line2', 'postalCode', 'city', 'state']);
     }
 
     /** @return array<string, mixed> */
@@ -1150,12 +1052,6 @@ final class OrderBlueprint
                 'answered' => 'toggle',
             ],
         );
-    }
-
-    /** @return array<string, mixed> */
-    private static function consentField(): array
-    {
-        return self::objectField(['termsOfService', 'promotions']);
     }
 
     /** @return array<string, mixed> */
@@ -1604,22 +1500,6 @@ final class OrderBlueprint
         return [
             ...self::member($name),
             ...$field,
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    private static function dateProperties(): array
-    {
-        return [
-            'type' => 'date',
-            'time' => [
-                'display' => 'HH:mm:ss',
-                // Kirby otherwise rounds date/time values to its default five-minute step.
-                'step' => [
-                    'unit' => 'second',
-                    'size' => 1,
-                ],
-            ],
         ];
     }
 }

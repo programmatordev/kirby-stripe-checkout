@@ -1396,19 +1396,17 @@ final class OrderPageStoreTest extends KirbyTestCase
             beforeApp: static function (TestWorkspace $workspace): void {
                 $workspace->writePageBlueprint('stripe-checkout-order', [
                     'extends' => 'programmatordev/stripe-checkout/pages/order',
+                    'fields' => [
+                        'note' => [
+                            'type' => 'textarea',
+                            'default' => 'New order',
+                        ],
+                        'stripeCheckoutSessionId' => ['default' => 'cs_blueprint_default'],
+                    ],
                     'tabs' => [
                         'project' => [
                             'label' => 'Project',
-                            'fields' => ['note' => [
-                                'type' => 'textarea',
-                                'default' => 'New order',
-                            ]],
-                        ],
-                        'technical' => [
-                            'fields' => ['stripeCheckoutSessionId' => [
-                                'type' => 'text',
-                                'default' => 'cs_blueprint_default',
-                            ]],
+                            'fields' => ['note'],
                         ],
                     ],
                 ]);
@@ -1418,6 +1416,10 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->kirby->setCurrentLanguage('pt');
         $page = $this->createOrder();
         $pageUuid = self::uuidString($page);
+        $sessionIdField = $page->blueprint()->field('stripeCheckoutSessionId');
+        $this->assertSame('cs_blueprint_default', $sessionIdField['default'] ?? null);
+        $this->assertTrue($sessionIdField['disabled'] ?? false);
+        $this->assertFalse($sessionIdField['translate'] ?? true);
         $this->assertSame('pt', $this->value($page, 'languageCode'));
         $this->assertSame('New order', $this->value($page, 'note'));
         $this->assertNull($this->value($page, 'stripeCheckoutSessionId'));
