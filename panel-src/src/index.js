@@ -11,9 +11,9 @@ import CataloguePickerDialog from "./components/CataloguePickerDialog.vue";
 import PresetPickerDialog from "./components/PresetPickerDialog.vue";
 import MoneyPreview from "./components/MoneyPreview.vue";
 import OrdersSection from "./components/OrdersSection.vue";
-import OrderStatusField from "./components/OrderStatusField.vue";
 import OrderStatusPreview from "./components/OrderStatusPreview.vue";
 import OverviewSection from "./components/OverviewSection.vue";
+import "./stripe-checkout.css";
 
 panel.plugin("programmatordev/stripe-checkout", {
 	components: {
@@ -30,7 +30,6 @@ panel.plugin("programmatordev/stripe-checkout", {
 		"stripe-checkout-diagnostics": DiagnosticsField,
 		"stripe-checkout-synchronized-structure-rows": SynchronizedStructureRowsField,
 		"stripe-checkout-options": OptionsField,
-		"stripe-checkout-order-status": OrderStatusField,
 		"stripe-checkout-price": StripePriceField,
 		"stripe-checkout-shipping-zones": ShippingZonesField,
 		"stripe-checkout-tax-code": TaxCodeField

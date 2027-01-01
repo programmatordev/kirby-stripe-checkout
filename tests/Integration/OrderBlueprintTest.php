@@ -97,9 +97,7 @@ final class OrderBlueprintTest extends KirbyTestCase
         $blueprint = $this->blueprint();
         $paymentFields = self::tabFields($blueprint, 'payment');
 
-        $financialStatuses = $paymentFields[OrderPagePanel::handle('financialStatusReports')];
-        $this->assertSame('stripe-checkout-order-status', $financialStatuses['type'] ?? null);
-        $this->assertSame('page.panel.financialStatusReports', $financialStatuses['reports'] ?? null);
+        $this->assertSame('stats', $paymentFields[OrderPagePanel::handle('financialStatusReports')]['type'] ?? null);
         $this->assertSame(
             ['paymentStatus' => 'no_payment_required'],
             $paymentFields[OrderPagePanel::handle('paymentNotRequiredInfo')]['when'] ?? null,
@@ -232,9 +230,7 @@ final class OrderBlueprintTest extends KirbyTestCase
 
         $completeCondition = ['checkoutStatus' => 'complete'];
 
-        $statuses = $fields[OrderPagePanel::handle('statusReports')];
-        $this->assertSame('stripe-checkout-order-status', $statuses['type'] ?? null);
-        $this->assertSame('page.panel.statusReports', $statuses['reports'] ?? null);
+        $this->assertSame('stats', $fields[OrderPagePanel::handle('statusReports')]['type'] ?? null);
 
         foreach (['formattedSubtotal', 'formattedDiscountTotal', 'formattedShippingTotal', 'formattedTaxTotal'] as $name) {
             $amount = $fields[OrderPagePanel::handle($name)];
@@ -377,6 +373,7 @@ final class OrderBlueprintTest extends KirbyTestCase
     {
         $blueprint = $this->blueprint();
         $fields = self::tabFields($blueprint, 'technical');
+        $this->assertArrayNotHasKey(OrderPagePanel::handle('formattedLastEventAt'), $fields);
         $this->assertSame('structure', $fields['events']['type'] ?? null);
         $lifecycleDeliveries = $fields[OrderPagePanel::handle('lifecycleDeliveries')];
         $this->assertSame('structure', $lifecycleDeliveries['type'] ?? null);

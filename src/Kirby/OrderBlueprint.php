@@ -247,12 +247,15 @@ final class OrderBlueprint
     /** @return array<string, mixed>|null */
     private static function presentationField(string $handle): ?array
     {
-        return match (OrderPagePanel::name($handle)) {
-            'financialStatusReports' => [
-                'label' => false,
-                'reports' => 'page.panel.financialStatusReports',
+        $name = OrderPagePanel::name($handle);
+
+        return match ($name) {
+            'statusReports', 'financialStatusReports' => [
+                // An empty string keeps Kirby from generating a heading from the field name.
+                'label' => '',
+                'reports' => 'page.panel.' . $name,
                 'size' => 'medium',
-                'type' => 'stripe-checkout-order-status',
+                'type' => 'stats',
                 'width' => '1/1',
             ],
             'orderItems' => self::orderItemsField(),
@@ -680,7 +683,6 @@ final class OrderBlueprint
             'checkoutExpiredAt',
             'refundUpdatedAt',
             'disputeUpdatedAt',
-            'lastEventAt',
         ] as $name) {
             $handle = OrderPagePanel::handle('formatted' . ucfirst($name));
             $fields[$handle] = self::fieldAtWidth($handle, '1/3');
@@ -703,14 +705,8 @@ final class OrderBlueprint
      */
     private static function overviewFields(): array
     {
-        $fields = [];
-
-        $fields[OrderPagePanel::handle('statusReports')] = [
-            'type' => 'stripe-checkout-order-status',
-            'reports' => 'page.panel.statusReports',
-            'size' => 'medium',
-            'width' => '1/1',
-        ];
+        $statusReports = OrderPagePanel::handle('statusReports');
+        $fields = [$statusReports => self::field($statusReports)];
 
         foreach (self::checkoutStateInfoFields() as $handle => $checkoutStatus) {
             $fields[$handle] = self::fieldAtWidth($handle, '1/1');

@@ -18,6 +18,8 @@ use Kirby\Exception\NotFoundException;
 use Kirby\Exception\PermissionException;
 use Kirby\Filesystem\Dir;
 use Kirby\Filesystem\F;
+use Kirby\Form\Field\StatsField;
+use Kirby\Form\Fields;
 use Kirby\Form\Form;
 use Kirby\Toolkit\I18n;
 use Kirby\Uuid\Uri;
@@ -522,6 +524,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertIsArray($technicalTaxEntry);
         $this->assertSame('€4.00', $technicalTaxEntry['amount'] ?? null);
         $this->assertSame('€32.00', $technicalTaxEntry['taxableamount'] ?? null);
+        $this->assertSame(OrderData::timestamp($eventAttemptedAt), $this->value($page, 'lastEventAt'));
         $technicalEvents = $values['events'] ?? null;
         $this->assertIsArray($technicalEvents);
         $technicalEvent = $technicalEvents[0] ?? null;
@@ -1140,13 +1143,22 @@ final class OrderPageStoreTest extends KirbyTestCase
         ]);
         $panel = $page->panel();
         $this->assertInstanceOf(OrderPagePanel::class, $panel);
-        $reports = $panel->statusReports();
-        $financialReports = $panel->financialStatusReports();
-
-        $this->assertCount(3, $financialReports);
-        $this->assertSame('Paid', $financialReports[0]['label']);
-        $this->assertSame('Refund requires action', $financialReports[1]['label']);
-        $this->assertSame('Needs response', $financialReports[2]['label']);
+        $fields = Fields::for($page, 'current');
+        $overviewStats = $fields->field('orderviewstatusreports');
+        $paymentStats = $fields->field('orderviewfinancialstatusreports');
+        $this->assertInstanceOf(StatsField::class, $overviewStats);
+        $this->assertInstanceOf(StatsField::class, $paymentStats);
+        $this->assertSame('', $overviewStats->props()['label']);
+        $this->assertSame('', $paymentStats->props()['label']);
+        $this->assertSame(
+            ['Complete', 'Paid', 'Refund requires action', 'Needs response'],
+            array_column($overviewStats->reports(), 'label'),
+        );
+        $this->assertSame(
+            ['Paid', 'Refund requires action', 'Needs response'],
+            array_column($paymentStats->reports(), 'label'),
+        );
+        $this->assertSame(['positive', 'positive', 'negative', 'negative'], array_column($overviewStats->reports(), 'theme'));
 
         $values = $page->panel()->versions()['latest'] ?? null;
         $this->assertIsArray($values);
@@ -1205,10 +1217,6 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('–', OrderData::map($disputeSummaries[1] ?? null)['evidencedueby'] ?? null);
         $this->assertSame('', OrderData::map($technicalDisputes[1] ?? null)['evidencedueby'] ?? null);
 
-        $this->assertSame('Refund requires action', $reports[2]['label']);
-        $this->assertSame('negative', $reports[2]['theme']);
-        $this->assertSame('Needs response', $reports[3]['label']);
-        $this->assertSame('negative', $reports[3]['theme']);
         $this->assertSame(
             'Refunds requiring action in Stripe: €16.00. Review the Payment tab',
             $panel->refundRequiresActionNotice(),

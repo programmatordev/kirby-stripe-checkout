@@ -378,7 +378,6 @@ return [
     'programmatordev.stripe-checkout.orders.fields.paymentFailure' => 'Motivo da falha',
     'programmatordev.stripe-checkout.orders.fields.refundUpdatedAt' => 'Reembolso atualizado em',
     'programmatordev.stripe-checkout.orders.fields.disputeUpdatedAt' => 'Disputa atualizada em',
-    'programmatordev.stripe-checkout.orders.fields.lastEventAt' => 'Último evento em',
     'programmatordev.stripe-checkout.orders.fields.stripeLineItemId' => 'ID do artigo Stripe',
     'programmatordev.stripe-checkout.orders.fields.initiatingIndex' => 'Índice do artigo original',
     'programmatordev.stripe-checkout.orders.fields.description' => 'Descrição',

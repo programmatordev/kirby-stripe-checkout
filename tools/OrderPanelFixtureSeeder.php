@@ -747,7 +747,6 @@ final class OrderPanelFixtureSeeder
     {
         return $this->orderPageStore->update($orderPage->uuid()->toString(), function (array $data) use ($orderPage): array {
             $completedAt = OrderData::date($data['createdAt'])->modify('+5 minutes');
-            $lastEventAt = $completedAt->modify('+15 minutes');
             $discount = $this->discount();
             $total = '80.76';
 
@@ -763,7 +762,6 @@ final class OrderPanelFixtureSeeder
                 'stripeShippingRateId' => $this->shippingRateId($orderPage->slug()),
                 'checkoutCompletedAt' => OrderData::timestamp($completedAt),
                 'paidAt' => OrderData::timestamp($completedAt),
-                'lastEventAt' => OrderData::timestamp($lastEventAt),
                 'discountTotal' => '5.00',
                 'shippingTotal' => '7.50',
                 'taxTotal' => '10.26',
@@ -860,7 +858,7 @@ final class OrderPanelFixtureSeeder
                         'resourceId' => $this->sessionId($orderPage),
                         'status' => 'failed',
                         'attempts' => 2,
-                        'lastAttemptAt' => OrderData::timestamp($lastEventAt),
+                        'lastAttemptAt' => OrderData::timestamp($completedAt->modify('+15 minutes')),
                         'errorCode' => CheckoutErrorCode::RECONCILIATION_CONFLICT,
                     ],
                 ],

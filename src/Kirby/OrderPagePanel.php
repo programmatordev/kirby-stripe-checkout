@@ -371,7 +371,6 @@ final class OrderPagePanel extends Page
             self::handle('formattedCheckoutExpiredAt') => self::formattedDate($order['checkoutExpiredAt'] ?? null, $panelLocale),
             self::handle('formattedRefundUpdatedAt') => self::formattedDate($order['refundUpdatedAt'] ?? null, $panelLocale),
             self::handle('formattedDisputeUpdatedAt') => self::formattedDate($order['disputeUpdatedAt'] ?? null, $panelLocale),
-            self::handle('formattedLastEventAt') => self::formattedDate($order['lastEventAt'] ?? null, $panelLocale),
             self::handle('formattedPaymentAmount') => self::formattedAmount($paymentAmount, $paymentCurrency, $panelLocale, $moneyFormatter),
             self::handle('formattedPaymentAmountReceived') => self::formattedAmount($paymentAmountReceived, $paymentCurrency, $panelLocale, $moneyFormatter),
             self::handle('formattedPaymentAmountCaptured') => self::formattedAmount($paymentAmountCaptured, $paymentCurrency, $panelLocale, $moneyFormatter),

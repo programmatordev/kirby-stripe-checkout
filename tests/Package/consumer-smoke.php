@@ -16,7 +16,6 @@ use ProgrammatorDev\StripeCheckout\Kirby\CustomFieldsField;
 use ProgrammatorDev\StripeCheckout\Kirby\OptionsField;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrdersPage;
-use ProgrammatorDev\StripeCheckout\Kirby\OrderStatusField;
 use ProgrammatorDev\StripeCheckout\Kirby\SettingsBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\ShippingZonesField;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPage;
@@ -179,7 +178,6 @@ try {
     $expectedFields = [
         'stripe-checkout-custom-fields' => CustomFieldsField::class,
         'stripe-checkout-options' => OptionsField::class,
-        'stripe-checkout-order-status' => OrderStatusField::class,
         'stripe-checkout-price' => StripePriceField::class,
         'stripe-checkout-shipping-zones' => ShippingZonesField::class,
         'stripe-checkout-tax-code' => TaxCodeField::class,

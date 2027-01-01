@@ -22,8 +22,12 @@ export default {
 </script>
 
 <style>
-.k-stripe-checkout-order-state-preview .k-tag[data-theme] {
-	--tag-color-back: var(--theme-color-back);
-	--tag-color-text: var(--theme-color-text-highlight);
+/* Keep refund and dispute indicators visible instead of collapsing them into a count. */
+.k-stripe-checkout-order-state-preview.k-tags {
+	flex-wrap: wrap;
+}
+
+.k-stripe-checkout-order-state-preview > li {
+	min-width: 0;
 }
 </style>

@@ -1,0 +1,6 @@
+/* Match Kirby's System view, where the themed status appears in the label. */
+.k-page-view[data-template="stripe-checkout-order"]
+	:is(.k-field-name-orderviewstatusreports, .k-field-name-orderviewfinancialstatusreports)
+	.k-stat-label {
+	color: var(--theme-color-text, currentColor);
+}

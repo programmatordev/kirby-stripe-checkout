@@ -378,7 +378,6 @@ return [
     'programmatordev.stripe-checkout.orders.fields.paymentFailure' => 'Failure reason',
     'programmatordev.stripe-checkout.orders.fields.refundUpdatedAt' => 'Refund updated at',
     'programmatordev.stripe-checkout.orders.fields.disputeUpdatedAt' => 'Dispute updated at',
-    'programmatordev.stripe-checkout.orders.fields.lastEventAt' => 'Last event at',
     'programmatordev.stripe-checkout.orders.fields.stripeLineItemId' => 'Stripe line item ID',
     'programmatordev.stripe-checkout.orders.fields.initiatingIndex' => 'Original item index',
     'programmatordev.stripe-checkout.orders.fields.description' => 'Description',
