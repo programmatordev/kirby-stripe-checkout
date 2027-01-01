@@ -3,7 +3,6 @@
 		:field="$props"
 		:locked="technicalLocked"
 		:transitioning="languageTransitioning"
-		:translation-help="$t('programmatordev.stripe-checkout.settings.shippingZones.translationHelp')"
 		:columns="columns"
 		:rows="rows"
 		:empty="$t('programmatordev.stripe-checkout.settings.shippingZones.empty')"

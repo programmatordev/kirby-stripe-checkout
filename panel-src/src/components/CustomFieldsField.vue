@@ -3,7 +3,6 @@
 		:field="$props"
 		:locked="technicalLocked"
 		:transitioning="languageTransitioning"
-		:translation-help="$t('programmatordev.stripe-checkout.customFields.translationHelp')"
 		:columns="columns"
 		:fields="tableFields"
 		:max="3"

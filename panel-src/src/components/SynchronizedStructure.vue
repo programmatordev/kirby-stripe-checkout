@@ -27,7 +27,6 @@
 			class="k-stripe-checkout-synchronized-structure"
 			:aria-busy="transitioning"
 		>
-			<k-box v-if="locked && translationHelp" theme="info" :text="translationHelp" />
 			<k-validator :count="rows.length" :max="max" :required="field.required">
 				<k-empty v-if="!rows.length" icon="list-bullet" v-on="canAdd ? { click: () => $emit('add') } : {}">
 					{{ empty }}
@@ -73,7 +72,6 @@ export default {
 		empty: String,
 		locked: Boolean,
 		transitioning: Boolean,
-		translationHelp: String,
 		max: Number,
 		extraActions: Array,
 		deleteAllText: String
@@ -134,10 +132,6 @@ export default {
 </script>
 
 <style>
-.k-stripe-checkout-synchronized-structure > .k-box {
-	margin-bottom: var(--spacing-2);
-}
-
 .k-stripe-checkout-synchronized-structure[aria-busy="true"] {
 	visibility: hidden;
 }
