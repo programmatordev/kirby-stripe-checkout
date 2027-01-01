@@ -131,7 +131,6 @@ return [
     'programmatordev.stripe-checkout.orders.actions.syncFailure' => 'The order could not be synced with Stripe.',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDelivery' => 'Retry failed hook',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliveryUnavailable' => 'No failed lifecycle hook delivery is currently eligible for retry.',
-    'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliveryTarget' => 'Failed hook delivery',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliverySelect' => 'Select a failed hook delivery',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliveryConfirm' => 'Retrying a hook delivery runs its Kirby listeners again. Listeners that succeeded before another listener failed may run again. Connected workflows must deduplicate with the delivery ID.',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliverySucceeded' => 'The lifecycle hook was delivered.',

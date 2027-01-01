@@ -22,6 +22,7 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
+use ProgrammatorDev\StripeCheckout\Translation\LocaleResolver;
 
 /**
  * Exposes the protected Stripe Checkout Page through a permission-aware Panel area.
@@ -30,6 +31,7 @@ use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
  */
 final class StripeCheckoutArea
 {
+    private const HTTP_BAD_REQUEST = 400;
     private const HTTP_CONFLICT = 409;
 
     /** @return array<string, mixed> */
@@ -100,13 +102,7 @@ final class StripeCheckoutArea
                         return StripeCheckoutArea::retryLifecycleDeliveryDialog($kirby, $orderId);
                     },
                     'submit' => function (string $orderId) use ($kirby): array {
-                        $deliveryId = $kirby->request()->get('deliveryId');
-
-                        return StripeCheckoutArea::submitLifecycleDeliveryRetryDialog(
-                            kirby: $kirby,
-                            orderId: $orderId,
-                            deliveryId: is_string($deliveryId) ? $deliveryId : '',
-                        );
+                        return StripeCheckoutArea::submitLifecycleDeliveryRetryDialog($kirby, $orderId);
                     },
                 ],
             ],
@@ -467,53 +463,47 @@ final class StripeCheckoutArea
     {
         PluginPermissions::require($kirby, 'orders.read');
         PluginPermissions::require($kirby, 'lifecycle.retry');
-        $options = self::retryableLifecycleDeliveryOptions($kirby, $orderId);
+        $items = self::retryableLifecycleDeliveryItems($kirby, $orderId);
 
-        if ($options === []) {
+        if ($items === []) {
             throw new KirbyException(
                 message: self::translate('orders.actions.retryLifecycleDeliveryUnavailable'),
                 httpCode: self::HTTP_CONFLICT,
             );
         }
 
-        // Kirby's native Structure field has no supported per-row action extension.
-        // A native form dialog keeps the target explicit without custom Panel JavaScript.
         return [
-            'component' => 'k-form-dialog',
+            'component' => 'k-model-picker-dialog',
             'props' => [
-                'fields' => [
-                    'warning' => [
-                        'text' => self::translate('orders.actions.retryLifecycleDeliveryConfirm'),
-                        'theme' => 'notice',
-                        'type' => 'info',
-                    ],
-                    'deliveryId' => [
-                        'label' => self::translate('orders.actions.retryLifecycleDeliveryTarget'),
-                        'type' => 'select',
-                        'required' => true,
-                        'options' => $options,
-                        'placeholder' => self::translate('orders.actions.retryLifecycleDeliverySelect'),
-                    ],
-                ],
-                'size' => 'medium',
+                'hasSearch' => false,
+                'help' => self::translate('orders.actions.retryLifecycleDeliveryConfirm'),
+                'items' => $items,
+                'multiple' => false,
+                'size' => 'large',
                 'submitButton' => [
                     'icon' => 'refresh',
                     'text' => self::translate('orders.actions.retryLifecycleDelivery'),
                 ],
                 'theme' => 'notice',
-                'value' => [
-                    'deliveryId' => count($options) === 1 ? $options[0]['value'] : null,
-                ],
+                'value' => count($items) === 1 ? [$items[0]['id']] : [],
             ],
         ];
     }
 
     /** @return array<string, mixed> */
-    public static function submitLifecycleDeliveryRetryDialog(App $kirby, string $orderId, string $deliveryId): array
+    public static function submitLifecycleDeliveryRetryDialog(App $kirby, string $orderId): array
     {
-        // Keep retry admission, delivery and outcome persistence in the existing operation.
-        // This adapter only maps its shared response envelope to Kirby's native dialog result.
-        $response = OperationalRequests::retryFailedDelivery($kirby, $orderId, $deliveryId);
+        // Kirby submits an ID list even in single-selection mode and allows an empty selection.
+        $ids = $kirby->request()->get('ids');
+
+        if (is_array($ids) === false || count($ids) !== 1 || is_string($ids[0] ?? null) === false) {
+            throw new KirbyException(
+                message: self::translate('orders.actions.retryLifecycleDeliverySelect'),
+                httpCode: self::HTTP_BAD_REQUEST,
+            );
+        }
+
+        $response = OperationalRequests::retryFailedDelivery($kirby, $orderId, $ids[0]);
 
         if ($response['status'] === 'success') {
             return [
@@ -531,8 +521,8 @@ final class StripeCheckoutArea
         );
     }
 
-    /** @return list<array{value: string, text: string}> */
-    private static function retryableLifecycleDeliveryOptions(App $kirby, string $orderId): array
+    /** @return list<array{id: string, text: string, info: string}> */
+    private static function retryableLifecycleDeliveryItems(App $kirby, string $orderId): array
     {
         try {
             $orderPageUuid = OrderData::pageUuid($orderId);
@@ -549,7 +539,8 @@ final class StripeCheckoutArea
         /** @var list<array<string, mixed>> $lifecycleDeliveries */
         $lifecycleDeliveries = $data['lifecycleDeliveries'];
         $attemptedAt = new DateTimeImmutable();
-        $options = [];
+        $panelLocale = (new LocaleResolver($kirby))->panel();
+        $items = [];
 
         foreach ($lifecycleDeliveries as $lifecycleDelivery) {
             if (HookDeliveryLedger::isFailedRetryEligible($lifecycleDelivery, $attemptedAt) === false) {
@@ -558,13 +549,15 @@ final class StripeCheckoutArea
 
             /** @var array{deliveryId: string, type: string} $event */
             $event = $lifecycleDelivery['event'];
-            $options[] = [
-                'value' => $event['deliveryId'],
-                'text' => $event['type'] . ' — ' . $event['deliveryId'],
+            $lastAttemptAt = OrderData::date($lifecycleDelivery['lastAttemptAt']);
+            $items[] = [
+                'id' => $event['deliveryId'],
+                'text' => $event['type'] . ' (' . PanelDateFormatter::format($lastAttemptAt, $panelLocale) . ')',
+                'info' => $event['deliveryId'],
             ];
         }
 
-        return $options;
+        return $items;
     }
 
     private static function hasStripeCheckoutSession(App $kirby, string $orderId): bool

@@ -131,7 +131,6 @@ return [
     'programmatordev.stripe-checkout.orders.actions.syncFailure' => 'Não foi possível sincronizar a encomenda com o Stripe.',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDelivery' => 'Repetir hook falhado',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliveryUnavailable' => 'Nenhuma entrega falhada de um hook do ciclo de vida pode ser repetida neste momento.',
-    'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliveryTarget' => 'Entrega falhada de hook',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliverySelect' => 'Selecione uma entrega falhada de hook',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliveryConfirm' => 'Repetir uma entrega de hook executa novamente os seus listeners do Kirby. Os listeners que tiveram sucesso antes da falha de outro listener podem voltar a ser executados. Os fluxos de trabalho ligados devem eliminar duplicados através do ID da entrega.',
     'programmatordev.stripe-checkout.orders.actions.retryLifecycleDeliverySucceeded' => 'O hook do ciclo de vida foi entregue.',

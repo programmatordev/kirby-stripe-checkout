@@ -23,6 +23,7 @@ use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticStatus;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingErrorCode;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingRunLock;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingStateStore;
+use ProgrammatorDev\StripeCheckout\Kirby\OrderHookDispatcher;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
@@ -52,6 +53,12 @@ use RuntimeException;
 use Stripe\ApiRequestor;
 use Stripe\Util\ApiVersion;
 
+/**
+ * @phpstan-type RetryPicker array{
+ *     component: string,
+ *     props: array{items: list<array{id: string, text: string, info: string}>, multiple: bool, value: list<string>, help: string}
+ * }
+ */
 final class OperationalRequestsTest extends KirbyTestCase
 {
     private const DELETION_PATTERN = 'stripe-checkout/orders/(:any)';
@@ -160,26 +167,21 @@ final class OperationalRequestsTest extends KirbyTestCase
     public function testFailedLifecycleDeliveryExposesKirbysNativeRetryDialog(): void
     {
         $deliveryId = $this->prepareRetryDialog();
+        $lastAttemptAt = new DateTimeImmutable('+1 hour');
+        (new OrderHookDispatcher($this->kirby))->retryFailed(self::ORDER_PAGE_UUID, $deliveryId, $lastAttemptAt);
 
-        $response = $this->panelRequest('dialogs/stripe-checkout/orders/' . self::ORDER_ID . '/deliveries/retry');
-
-        $this->assertSame(200, $response->code(), $response->body());
-        /** @var array{dialog: array{component: string, props: array{fields: array{warning: array{text: string, theme: string, type: string}, deliveryId: array{options: list<array{value: string, text: string}>}}, size: string, theme: string, value: array{deliveryId: string}}}} $body */
-        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
-        $dialog = $body['dialog'];
-        $this->assertSame('k-form-dialog', $dialog['component']);
-        $this->assertSame('medium', $dialog['props']['size']);
-        $this->assertSame('notice', $dialog['props']['theme']);
-        $this->assertSame($deliveryId, $dialog['props']['value']['deliveryId']);
+        $dialog = $this->retryPicker();
+        $this->assertSame('k-model-picker-dialog', $dialog['component']);
+        $this->assertFalse($dialog['props']['multiple']);
+        $this->assertSame([$deliveryId], $dialog['props']['value']);
         $this->assertSame([[
-            'value' => $deliveryId,
-            'text' => 'session.created — ' . $deliveryId,
-        ]], $dialog['props']['fields']['deliveryId']['options']);
-        $this->assertSame('info', $dialog['props']['fields']['warning']['type']);
-        $this->assertSame('notice', $dialog['props']['fields']['warning']['theme']);
+            'id' => $deliveryId,
+            'text' => 'session.created (' . $lastAttemptAt->format('d M Y H:i:s') . ')',
+            'info' => $deliveryId,
+        ]], $dialog['props']['items']);
         $this->assertSame(
             'Retrying a hook delivery runs its Kirby listeners again. Listeners that succeeded before another listener failed may run again. Connected workflows must deduplicate with the delivery ID.',
-            $dialog['props']['fields']['warning']['text'],
+            $dialog['props']['help'],
         );
     }
 
@@ -195,63 +197,69 @@ final class OperationalRequestsTest extends KirbyTestCase
         $this->assertSame(403, $response->code(), $response->body());
     }
 
-    public function testLifecycleRetryDialogReportsTheDeliveredOutcome(): void
+    public function testLifecycleRetryDialogRequiresExactlyOneSelectionAndRetriesOnlyThatDelivery(): void
     {
-        $fail = true;
+        $calls = 0;
         $this->restartRequest(
             permissions: [
                 'orders.read' => true,
                 'lifecycle.retry' => true,
             ],
+            method: 'GET',
             hooks: [
-                'programmatordev.stripe-checkout.session.created' => function () use (&$fail): void {
-                    if ($fail) {
-                        $fail = false;
-
+                'programmatordev.stripe-checkout.session.created' => function () use (&$calls): void {
+                    if (++$calls <= 2) {
                         throw new RuntimeException('Intentional listener failure');
                     }
                 },
             ],
         );
-        $deliveryId = $this->createOrderWithFailedDelivery();
+        $firstId = $this->createOrderWithFailedDelivery();
+        (new OrderPageStore($this->kirby))->update(
+            orderPageUuid: self::ORDER_PAGE_UUID,
+            reduce: static fn(array $data): array => $data,
+            notifications: [new LifecycleNotification(LifecycleEventType::SessionCreated)],
+        );
 
-        $result = StripeCheckoutArea::submitLifecycleDeliveryRetryDialog($this->kirby, self::ORDER_ID, $deliveryId);
+        $dialog = $this->retryPicker();
+        $this->assertSame([], $dialog['props']['value']);
+        $ids = array_column($dialog['props']['items'], 'id');
+        $this->assertCount(2, $ids);
+        $this->assertSame($firstId, $ids[0]);
 
-        $this->assertSame([
-            'message' => 'The lifecycle hook was delivered.',
-        ], $result);
+        $empty = $this->submitRetryPicker([]);
+        $this->assertSame(400, $empty->code());
+        /** @var array{message: string} $error */
+        $error = json_decode($empty->body(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame('Select a failed hook delivery', $error['message']);
+        $this->assertSame(400, $this->submitRetryPicker($ids)->code());
+        $this->assertSame(2, $calls);
+
+        $response = $this->submitRetryPicker([$ids[1]]);
+        $this->assertSame(200, $response->code(), $response->body());
+        /** @var array{dialog: array{message: string}} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame('The lifecycle hook was delivered.', $body['dialog']['message']);
+
+        $dialog = $this->retryPicker();
+        $this->assertSame([$firstId], $dialog['props']['value']);
     }
 
     public function testLifecycleRetryDialogDistinguishesRetryableAndTerminalFailures(): void
     {
-        $this->restartRequest(
-            permissions: [
-                'orders.read' => true,
-                'lifecycle.retry' => true,
-            ],
-            hooks: [
-                'programmatordev.stripe-checkout.session.created' => function (): void {
-                    throw new RuntimeException('Intentional listener failure');
-                },
-            ],
-        );
-        $deliveryId = $this->createOrderWithFailedDelivery();
+        $deliveryId = $this->prepareRetryDialog();
 
-        try {
-            StripeCheckoutArea::submitLifecycleDeliveryRetryDialog($this->kirby, self::ORDER_ID, $deliveryId);
-            $this->fail('The repeated listener failure should remain visible to the operator.');
-        } catch (KirbyException $error) {
-            $this->assertSame(503, $error->getHttpCode());
-            $this->assertSame('The lifecycle hook failed again. Review the listener before retrying.', $error->getMessage());
-        }
+        $response = $this->submitRetryPicker([$deliveryId]);
+        $this->assertSame(503, $response->code());
+        /** @var array{message: string} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame('The lifecycle hook failed again. Review the listener before retrying.', $body['message']);
 
-        try {
-            StripeCheckoutArea::submitLifecycleDeliveryRetryDialog($this->kirby, self::ORDER_ID, 'missing-delivery');
-            $this->fail('A missing delivery should not be presented as retryable.');
-        } catch (KirbyException $error) {
-            $this->assertSame(409, $error->getHttpCode());
-            $this->assertSame('This lifecycle hook delivery can no longer be retried.', $error->getMessage());
-        }
+        $response = $this->submitRetryPicker(['missing-delivery']);
+        $this->assertSame(409, $response->code());
+        /** @var array{message: string} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame('This lifecycle hook delivery can no longer be retried.', $body['message']);
     }
 
     public function testEligibleOrderExposesKirbysNativeDeletionDialog(): void
@@ -1313,6 +1321,31 @@ final class OperationalRequestsTest extends KirbyTestCase
     private function panelRequest(string $path): Response
     {
         $response = $this->kirby->panel()->router()?->call($path);
+        $this->assertNotNull($response);
+
+        return $response;
+    }
+
+    /** @return RetryPicker */
+    private function retryPicker(): array
+    {
+        $response = $this->panelRequest('dialogs/' . self::ORDER_PATH . '/deliveries/retry');
+        $this->assertSame(200, $response->code(), $response->body());
+        /** @var array{dialog: RetryPicker} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+
+        return $body['dialog'];
+    }
+
+    /** @param list<string> $ids */
+    private function submitRetryPicker(array $ids): Response
+    {
+        $kirby = $this->kirby->clone(['request' => [
+            'method' => 'POST',
+            'body' => ['ids' => $ids],
+        ]]);
+        $kirby->impersonate('store-operator');
+        $response = $kirby->panel()->router()?->call('dialogs/' . self::ORDER_PATH . '/deliveries/retry');
         $this->assertNotNull($response);
 
         return $response;
