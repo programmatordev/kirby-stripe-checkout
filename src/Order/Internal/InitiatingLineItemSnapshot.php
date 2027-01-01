@@ -104,11 +104,12 @@ final readonly class InitiatingLineItemSnapshot
                 $option = OrderData::map($option);
                 OrderData::validateAllowedKeys($option, $optionKeys);
                 OrderData::validateRequiredKeys($option, $optionKeys);
+                // SelectedOption enforces the Product rules for IDs and labels. OrderData::text() would also cap label length.
                 $selectedOption = new SelectedOption(
-                    OrderData::text($option['optionId']),
-                    OrderData::text($option['optionName']),
-                    OrderData::text($option['valueId']),
-                    OrderData::text($option['valueName']),
+                    OrderData::string($option['optionId']),
+                    OrderData::string($option['optionName']),
+                    OrderData::string($option['valueId']),
+                    OrderData::string($option['valueName']),
                 );
                 $optionId = $selectedOption->optionId();
 
@@ -162,10 +163,10 @@ final readonly class InitiatingLineItemSnapshot
                 productReference: ProductData::reference($data['reference']),
                 quantity: $quantity,
                 variantId: $variantId,
-                name: ProductData::name($data['name']),
+                name: ProductData::requiredString($data['name']),
                 description: ProductData::description($data['description']),
                 imageUrls: ProductData::imageUrls(OrderData::list($data['images'])),
-                sku: ProductData::optionalString($data['sku'], 500),
+                sku: ProductData::optionalString($data['sku']),
                 requiresShipping: OrderData::boolean($data['requiresShipping']),
                 options: array_values($options),
                 metadata: ProductData::metadata(OrderData::map($data['metadata'])),

@@ -311,9 +311,8 @@ final class ProductOptionsSchema
     {
         if (
             is_string($value) === false
-            || trim($value) === ''
+            || $value === ''
             || trim($value) !== $value
-            || strlen($value) > 500
             || TextValidator::isSingleLine($value) === false
         ) {
             throw new InvalidArgumentException(sprintf('Each %s requires a label.', $kind));
@@ -345,9 +344,7 @@ final class ProductOptionsSchema
             throw new InvalidArgumentException('A translated name must be safe single-line text.');
         }
 
-        $value = trim($value);
-
-        return $value === '' ? '' : $this->requiredLabel($value, 'translation');
+        return trim($value);
     }
 
     private function nullableString(mixed $value, string $kind): ?string
@@ -369,11 +366,7 @@ final class ProductOptionsSchema
             return $value;
         }
 
-        if (
-            trim($value) !== $value
-            || strlen($value) > 500
-            || TextValidator::isSingleLine($value) === false
-        ) {
+        if (trim($value) !== $value || TextValidator::isSingleLine($value) === false) {
             throw new InvalidArgumentException(sprintf('The variant field "%s" has an invalid value.', $kind));
         }
 

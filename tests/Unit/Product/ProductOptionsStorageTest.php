@@ -263,12 +263,25 @@ final class ProductOptionsStorageTest extends TestCase
         $this->assertSame($canonical->variants(), $localized->variants());
     }
 
-    public function testTranslatedNamesUseTheCanonicalValidationRules(): void
+    public function testLongOptionLabelsSurviveTranslation(): void
+    {
+        $schema = new ProductOptionsSchema();
+        $options = self::fixtureOptions();
+        $options[0]['label'] = str_repeat('色', 200);
+        $canonical = $schema->canonical(['options' => $options]);
+        $translation = str_repeat('ç', 251);
+        $options[0]['label'] = $translation;
+        $overlay = $schema->overlay($canonical, ['options' => $options]);
+
+        $this->assertSame($translation, $schema->localized($canonical, $overlay)->options()[0]->label());
+    }
+
+    public function testTranslatedNamesRejectInvalidText(): void
     {
         $schema = new ProductOptionsSchema();
         $canonical = $schema->canonical(['options' => self::fixtureOptions(), 'variants' => []]);
 
-        foreach ([str_repeat('a', 501), "Invalid\nname", "Invalid\xff", 123] as $name) {
+        foreach (["Invalid\nname", "Invalid\xff", 123] as $name) {
             try {
                 $schema->overlay($canonical, [
                     'options' => [[

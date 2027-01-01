@@ -79,6 +79,8 @@ The available mappings and defaults are:
 | `requiresShipping` | `requiresShipping` | `inherit`, `yes`, or `no`. |
 | `options` | `options` | Product options and generated variants. |
 
+Product names, option labels, SKUs and local metadata strings use single-line UTF-8 text. The plugin preserves long values without truncation. Stripe validates the final [inline Product name](https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-line_items-price_data-product_data-name), which includes the selected variant values.
+
 Image fields are read in the configured order. For example, mapping `['thumbnail', 'gallery']` makes the first selected thumbnail the cover. Selecting the same Kirby file again in the gallery shows it only once. See [Product images](#product-images) for the difference between the storefront gallery and Checkout.
 
 ## Product Tax Codes

@@ -131,6 +131,8 @@ final class InitiatingLineItemSnapshotTest extends TestCase
             'valueName' => 'Large',
         ];
         yield 'duplicate options' => ['options', [$option, $option]];
+        yield 'oversized option ID' => ['options', [[...$option, 'optionId' => str_repeat('a', 129)]]];
+        yield 'multiline value name' => ['options', [[...$option, 'valueName' => "Extra\nLarge"]]];
         yield 'integer selection key' => ['options', [[...$option, 'optionId' => '1']]];
         yield 'too many options' => ['options', array_map(static fn(int $id): array => [...$option, 'optionId' => 'option-' . $id], range(1, 33))];
         yield 'unknown fact' => ['cardNumber', 'private'];
@@ -167,9 +169,10 @@ final class InitiatingLineItemSnapshotTest extends TestCase
         yield 'local tax override' => [['taxCode' => 'txcd_33020002']];
     }
 
-    public function testMoreThanTwentyProductMetadataEntriesSurviveTheOrderRoundTrip(): void
+    public function testProductSkuAndLocalMetadataSurviveTheOrderRoundTrip(): void
     {
-        $metadata = [];
+        $sku = str_repeat('A', 501);
+        $metadata = ['details' => str_repeat('é', 251)];
 
         for ($index = 1; $index <= 21; $index++) {
             $metadata['field' . $index] = $index;
@@ -180,11 +183,13 @@ final class InitiatingLineItemSnapshotTest extends TestCase
             name: 'T-shirt',
             requiresShipping: true,
             price: new Price(Money::of('16', 'EUR')),
+            sku: $sku,
             metadata: $metadata,
         );
         $snapshot = InitiatingLineItemSnapshot::fromCheckoutLineItem(ProductFixture::lineItem($product));
         $restored = InitiatingLineItemSnapshot::fromArray($snapshot->toArray());
 
+        $this->assertSame($sku, $restored->sku());
         $this->assertEquals($metadata, $restored->metadata());
     }
 

@@ -121,6 +121,33 @@ final class ProductResolverTest extends KirbyTestCase
         (new RuntimeFactory($this->kirby))->checkoutResolver()->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest($product->reference())]));
     }
 
+    public function testLongVariantTextSurvivesCheckoutAndOrderStorage(): void
+    {
+        $sku = str_repeat('A', 501);
+        $name = str_repeat('é', 251);
+        $valueName = str_repeat('大', 2050);
+        $page = $this->publishedProduct('shirt', [
+            'title' => $name,
+            'options' => self::variantFixture(
+                largeSku: $sku,
+                largePrice: '24.' . str_repeat('0', 500),
+                largeLabel: $valueName,
+            ),
+        ]);
+        $checkoutResolver = (new RuntimeFactory($this->kirby))->checkoutResolver();
+        $checkoutContext = $checkoutResolver->resolveDirectCheckoutContext(new DirectSelection([new ProductRequest(
+            reference: self::uuidString($page),
+            selectedOptions: ['sizeOption000001' => 'largeValue00001'],
+        )]));
+        $snapshot = InitiatingLineItemSnapshot::fromCheckoutLineItem($checkoutContext->items()[0]);
+        $restored = InitiatingLineItemSnapshot::fromArray($snapshot->toArray());
+
+        $this->assertSame($name, $restored->name());
+        $this->assertSame($valueName, $restored->options()[0]->valueName());
+        $this->assertSame($sku, $restored->sku());
+        $this->assertSame('24.00', (string) $restored->price()->getAmount());
+    }
+
     public function testVariantCanSupplyMissingBaseValuesWithoutInheritingTheProductSku(): void
     {
         $this->restart([self::PREFIX => ['settings' => ['currency' => 'EUR']]]);
@@ -872,6 +899,7 @@ final class ProductResolverTest extends KirbyTestCase
         ?string $largeStripePriceId = null,
         ?string $smallPrice = null,
         ?string $largePrice = '24',
+        string $largeLabel = 'Large',
     ): array {
         return [
             'options' => [[
@@ -879,7 +907,7 @@ final class ProductResolverTest extends KirbyTestCase
                 'label' => 'Size',
                 'values' => [
                     ['id' => 'smallValue00001', 'label' => 'Small'],
-                    ['id' => 'largeValue00001', 'label' => 'Large'],
+                    ['id' => 'largeValue00001', 'label' => $largeLabel],
                 ],
             ]],
             'variants' => [

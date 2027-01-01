@@ -54,7 +54,7 @@ final class ProductVariant
 
         ksort($normalized, SORT_STRING);
         $this->selectedOptions = $normalized;
-        $this->sku = ProductData::optionalString($sku, 500);
+        $this->sku = ProductData::optionalString($sku);
     }
 
     public function id(): string

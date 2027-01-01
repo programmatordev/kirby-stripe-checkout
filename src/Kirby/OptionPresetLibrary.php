@@ -82,6 +82,6 @@ final class OptionPresetLibrary
 
         $value = trim($value);
 
-        return $value === '' || strlen($value) > 500 ? null : $value;
+        return $value === '' ? null : $value;
     }
 }

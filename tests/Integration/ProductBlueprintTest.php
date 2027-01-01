@@ -196,12 +196,13 @@ final class ProductBlueprintTest extends KirbyTestCase
         ]]], Yaml::decode($translation['options']));
     }
 
-    public function testPresetEntriesKeepNumericSizesAndCommasThroughPanelSaveAndImport(): void
+    public function testPresetEntriesPreserveLabelsThroughPanelSaveAndImport(): void
     {
         $store = new StripeCheckoutPageStore($this->kirby);
         $presets = [
             ['label' => 'Size', 'values' => ['0', '38', '40']],
             ['label' => 'Colour', 'values' => ['Red', 'Blue, matte']],
+            ['label' => 'Finish', 'values' => [str_repeat('é', 251)]],
         ];
         Changes::publish($store->initialize(), [
             'currency' => 'EUR',
@@ -226,7 +227,7 @@ final class ProductBlueprintTest extends KirbyTestCase
             'currency' => 'EUR',
             'defaultRequiresShipping' => 'no',
             'productOptionPresets' => [
-                ['label' => 'Colour', 'values' => ['Red', str_repeat('x', 501)]],
+                ['label' => 'Colour', 'values' => ['Red', "Blue\u{2028}matte"]],
                 ['label' => 'Size', 'values' => ['Small', 'Large', 'Small']],
             ],
         ]);

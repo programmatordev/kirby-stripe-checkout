@@ -70,7 +70,7 @@ final readonly class StripePrice
         }
 
         try {
-            $this->name = ProductData::name($name);
+            $this->name = ProductData::requiredString($name);
         } catch (InvalidProductException $error) {
             throw new InvalidProductException(ProductErrorCode::STRIPE_PRODUCT_INELIGIBLE, $error);
         }
@@ -80,7 +80,7 @@ final readonly class StripePrice
         $this->taxBehavior = $taxBehavior;
         $this->description = ProductData::description($description);
         $this->images = $this->validateImages($images);
-        $this->nickname = ProductData::optionalString($nickname, 500);
+        $this->nickname = ProductData::optionalString($nickname);
 
         if ($taxCode !== null && TextValidator::isUtf8($taxCode) === false) {
             throw new InvalidProductException();

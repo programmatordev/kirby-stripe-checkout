@@ -24,11 +24,6 @@ final class ProductData
         return self::requiredString($value, 128);
     }
 
-    public static function name(mixed $value): string
-    {
-        return self::requiredString($value, 500);
-    }
-
     public static function reference(mixed $value): string
     {
         return self::requiredString($value, 2048);
@@ -47,24 +42,22 @@ final class ProductData
         return $value;
     }
 
-    public static function optionalString(mixed $value, int $maximum = 5000): ?string
+    public static function optionalString(mixed $value): ?string
     {
         if ($value === null || $value === '') {
             return null;
         }
 
-        return self::requiredString($value, $maximum);
+        return self::requiredString($value);
     }
 
-    public static function requiredString(mixed $value, int $maximum): string
+    public static function requiredString(mixed $value, ?int $maximum = null): string
     {
-        // Reject unsafe Unicode at resolution, not only when the product is later frozen into an order.
-        // Keep the existing byte-based product limits.
         if (
             is_string($value) === false
             || $value === ''
             || trim($value) !== $value
-            || strlen($value) > $maximum
+            || ($maximum !== null && strlen($value) > $maximum)
             || TextValidator::isSingleLine($value) === false
         ) {
             throw new InvalidProductException();
@@ -113,7 +106,7 @@ final class ProductData
             }
 
             $normalized[self::identifier($key)] = is_string($value)
-                ? self::requiredString($value, 500)
+                ? self::requiredString($value)
                 : $value;
         }
 

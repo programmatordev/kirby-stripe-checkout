@@ -15,7 +15,7 @@ final readonly class ProductOptionValue
     public function __construct(string $id, string $name)
     {
         $this->id = ProductData::identifier($id);
-        $this->name = ProductData::name($name);
+        $this->name = ProductData::requiredString($name);
     }
 
     public function id(): string

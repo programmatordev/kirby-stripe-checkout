@@ -45,6 +45,17 @@ final class PriceResolverTest extends TestCase
         $this->assertSame('txcd_99999999', $stripePrice->taxCode());
     }
 
+    public function testCatalogueResolutionPreservesLongProductNamesAndPriceNicknames(): void
+    {
+        $name = str_repeat('色', 200);
+        $nickname = str_repeat('é', 251);
+        $priceRecord = self::record(nickname: $nickname, productName: $name);
+        $stripePrice = (new PriceResolver(new FakePriceProvider()))->resolveRecord($priceRecord, 'EUR');
+
+        $this->assertSame($name, $stripePrice->name());
+        $this->assertSame($nickname, $stripePrice->nickname());
+    }
+
     public function testFreshResolutionRejectsADifferentPriceReturnedByTheProvider(): void
     {
         $priceProvider = new FakePriceProvider(prices: ['price_requested' => self::record()]);

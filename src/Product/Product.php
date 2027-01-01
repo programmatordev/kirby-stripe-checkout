@@ -55,9 +55,9 @@ final class Product
     ) {
         $this->reference = ProductData::reference($reference);
         $this->sourcePrice = $price;
-        $this->name = ProductData::name($name);
+        $this->name = ProductData::requiredString($name);
         $this->description = ProductData::description($description);
-        $this->sku = $productOptions->options() === [] ? ProductData::optionalString($sku, 500) : null;
+        $this->sku = $productOptions->options() === [] ? ProductData::optionalString($sku) : null;
 
         $this->images = $images?->filter('type', 'image') ?? new Files();
         $this->metadata = ProductData::metadata($metadata);

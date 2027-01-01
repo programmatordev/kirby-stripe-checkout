@@ -21,9 +21,9 @@ final readonly class SelectedOption
         string $valueName,
     ) {
         $this->optionId = ProductData::identifier($optionId);
-        $this->optionName = ProductData::name($optionName);
+        $this->optionName = ProductData::requiredString($optionName);
         $this->valueId = ProductData::identifier($valueId);
-        $this->valueName = ProductData::name($valueName);
+        $this->valueName = ProductData::requiredString($valueName);
     }
 
     public function optionId(): string
