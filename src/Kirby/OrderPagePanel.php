@@ -80,13 +80,11 @@ final class OrderPagePanel extends Page
     /** @return array<string, mixed> */
     public function buttonData(): array
     {
-        /** @var OrderPage $orderPage */
-        $orderPage = $this->model;
-        $order = $this->orderData($orderPage);
+        $order = $this->orderData();
         $data = ['stripeDashboardUrl' => self::stripeDashboardUrlFor($order)];
 
         // Kirby collects buttons from every Area, but checks Area access when opening a dialog.
-        if (!$orderPage->kirby()->panel()->access()->area('stripe-checkout')) {
+        if (!$this->model->kirby()->panel()->access()->area('stripe-checkout')) {
             return $data;
         }
 
@@ -96,25 +94,19 @@ final class OrderPagePanel extends Page
             ...$data,
             'hasRetryableLifecycleDelivery' => self::hasRetryableLifecycleDelivery($order, $now),
             'isManuallyDeletable' => RetentionPolicy::isManuallyEligible($order, $now),
-            'orderId' => $orderPage->slug(),
+            'orderId' => $this->model->slug(),
             'stripeCheckoutSessionId' => $order['stripeCheckoutSessionId'] ?? null,
         ];
     }
 
     /**
-     * Supplies the native stats section with presentation-only order states.
+     * Supplies the Overview's Stats field with Order statuses.
      *
      * @return list<array{label: string, value: string, icon: string, theme: string}>
      */
     public function statusReports(): array
     {
-        $model = $this->model;
-
-        if ($model instanceof OrderPage === false) {
-            return [];
-        }
-
-        $order = $this->orderData($model);
+        $order = $this->orderData();
         $checkoutStatus = CheckoutStatus::from(OrderData::string($order['checkoutStatus'] ?? null));
         $paymentStatus = PaymentStatus::from(OrderData::string($order['paymentStatus'] ?? null));
         $refundStatus = RefundStatus::from(OrderData::string($order['refundStatus'] ?? null));
@@ -209,16 +201,11 @@ final class OrderPagePanel extends Page
 
     public function disputeResponseNotice(): string
     {
-        $model = $this->model;
-
-        if ($model instanceof OrderPage === false) {
-            return '';
-        }
-
+        $order = $this->orderData();
         $items = [];
-        $moneyFormatter = new MoneyFormatter($model->kirby());
+        $moneyFormatter = new MoneyFormatter($this->model->kirby());
 
-        foreach (self::list($this->orderData($model)['disputes'] ?? null) as $value) {
+        foreach (self::list($order['disputes'] ?? null) as $value) {
             $dispute = self::map($value);
 
             if (DisputeSnapshot::statusRequiresResponse(OrderData::string($dispute['status'] ?? null)) === false) {
@@ -280,10 +267,8 @@ final class OrderPagePanel extends Page
     /** @return array<string, mixed> */
     public function projectedValues(): array
     {
-        /** @var OrderPage $orderPage */
-        $orderPage = $this->model;
-        $order = $this->orderData($orderPage);
-        $kirby = $orderPage->kirby();
+        $order = $this->orderData();
+        $kirby = $this->model->kirby();
         $panelLocale = $this->panelLocale();
         $moneyFormatter = new MoneyFormatter($kirby);
         $customer = self::map($order['customer'] ?? null);
@@ -320,6 +305,8 @@ final class OrderPagePanel extends Page
         $paymentAmountReceived = OrderData::nullableString($payment['amountReceived'] ?? null);
         $paymentAmountCaptured = OrderData::nullableString($payment['amountCaptured'] ?? null);
         $paymentMethod = self::paymentMethodLabel($payment['methodType'] ?? null);
+        $formattedPaidAt = self::formattedDate($order['paidAt'] ?? null, $panelLocale);
+        $formattedPaymentFailedAt = self::formattedDate($order['paymentFailedAt'] ?? null, $panelLocale);
         $failureMessage = OrderData::nullableString($payment['failureMessage'] ?? null);
         $paymentFailureMessage = $failureMessage === null || $failureMessage === ''
             ? self::translate('orders.paymentFailures.notProvided')
@@ -374,8 +361,8 @@ final class OrderPagePanel extends Page
             self::handle('formattedRefundedTotal') => self::formattedAmount($refundedTotal, $currency, $panelLocale, $moneyFormatter),
             self::handle('formattedCreatedAt') => self::formattedDate($order['createdAt'] ?? null, $panelLocale),
             self::handle('formattedCheckoutCompletedAt') => self::formattedDate($order['checkoutCompletedAt'] ?? null, $panelLocale),
-            self::handle('formattedPaidAt') => self::formattedDate($order['paidAt'] ?? null, $panelLocale),
-            self::handle('formattedPaymentFailedAt') => self::formattedDate($order['paymentFailedAt'] ?? null, $panelLocale),
+            self::handle('formattedPaidAt') => $formattedPaidAt,
+            self::handle('formattedPaymentFailedAt') => $formattedPaymentFailedAt,
             self::handle('formattedUpdatedAt') => self::formattedDate($order['updatedAt'] ?? null, $panelLocale),
             self::handle('formattedCheckoutExpiresAt') => self::formattedDate($order['checkoutExpiresAt'] ?? null, $panelLocale),
             self::handle('formattedCheckoutOpenedAt') => self::formattedDate($order['checkoutOpenedAt'] ?? null, $panelLocale),
@@ -390,8 +377,9 @@ final class OrderPagePanel extends Page
             self::handle('formattedPaymentAmountCaptured') => self::formattedAmount($paymentAmountCaptured, $paymentCurrency, $panelLocale, $moneyFormatter),
             self::handle('paymentMethod') => $paymentMethod,
             self::handle('paymentFailureMessage') => $paymentFailureMessage,
-            self::handle('paymentPaidAt') => self::formattedDate($order['paidAt'] ?? null, $panelLocale),
-            self::handle('paymentFailedAt') => self::formattedDate($order['paymentFailedAt'] ?? null, $panelLocale),
+            // Kirby requires distinct field names even when Overview and Payment show the same dates.
+            self::handle('paymentPaidAt') => $formattedPaidAt,
+            self::handle('paymentFailedAt') => $formattedPaymentFailedAt,
             self::handle('refundSummaries') => self::refundSummaries(
                 refunds: $refunds,
                 panelLocale: $panelLocale,
@@ -469,14 +457,8 @@ final class OrderPagePanel extends Page
             );
         }
 
-        $normalized = [];
-
         // Kirby normalizes form field handles before matching view values.
-        foreach ($values as $field => $value) {
-            $normalized[strtolower($field)] = $value;
-        }
-
-        return $normalized;
+        return array_change_key_case($values, CASE_LOWER);
     }
 
     private static function checkoutAttemptValue(
@@ -629,16 +611,11 @@ final class OrderPagePanel extends Page
 
     private function refundNotice(string $stripeRefundStatus, string $translationKey, ?string $reasonField = null): string
     {
-        $model = $this->model;
-
-        if ($model instanceof OrderPage === false) {
-            return '';
-        }
-
+        $order = $this->orderData();
         $items = [];
-        $moneyFormatter = new MoneyFormatter($model->kirby());
+        $moneyFormatter = new MoneyFormatter($this->model->kirby());
 
-        foreach (self::list($this->orderData($model)['refunds'] ?? null) as $value) {
+        foreach (self::list($order['refunds'] ?? null) as $value) {
             $refund = self::map($value);
 
             if (($refund['status'] ?? null) !== $stripeRefundStatus) {
@@ -671,9 +648,9 @@ final class OrderPagePanel extends Page
     }
 
     /** @return array<string, mixed> */
-    private function orderData(OrderPage $model): array
+    private function orderData(): array
     {
-        return $this->orderData ??= (new OrderPageStore($model->kirby()))->data($model);
+        return $this->orderData ??= (new OrderPageStore($this->model->kirby()))->data($this->model);
     }
 
     /** @return list<array<string, mixed>> */
