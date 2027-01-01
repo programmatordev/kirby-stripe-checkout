@@ -60,7 +60,7 @@ final class OverviewSection
                     ],
                     $overviewOrders->recentSuccessful(),
                 ),
-                'viewAllUrl' => OrdersSection::filteredUrl(OrderListQuery::successful()),
+                'viewAllUrl' => OrdersPresenter::filteredUrl(OrderListQuery::successful()),
             ],
         ];
 
@@ -80,7 +80,7 @@ final class OverviewSection
                     ],
                     $ordersRequiringDisputeResponse,
                 ),
-                'viewAllUrl' => OrdersSection::filteredUrl(OrderListQuery::requiringDisputeResponse()),
+                'viewAllUrl' => OrdersPresenter::filteredUrl(OrderListQuery::requiringDisputeResponse()),
             ];
         }
 

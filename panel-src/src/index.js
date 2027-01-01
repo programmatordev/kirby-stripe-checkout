@@ -10,7 +10,7 @@ import TaxCodeField from "./components/TaxCodeField.vue";
 import CataloguePickerDialog from "./components/CataloguePickerDialog.vue";
 import PresetPickerDialog from "./components/PresetPickerDialog.vue";
 import MoneyPreview from "./components/MoneyPreview.vue";
-import OrdersSection from "./components/OrdersSection.vue";
+import OrdersField from "./components/OrdersField.vue";
 import OrderStatusPreview from "./components/OrderStatusPreview.vue";
 import OverviewSection from "./components/OverviewSection.vue";
 import "./stripe-checkout.css";
@@ -30,12 +30,12 @@ panel.plugin("programmatordev/stripe-checkout", {
 		"stripe-checkout-diagnostics": DiagnosticsField,
 		"stripe-checkout-synchronized-structure-rows": SynchronizedStructureRowsField,
 		"stripe-checkout-options": OptionsField,
+		"stripe-checkout-orders": OrdersField,
 		"stripe-checkout-price": StripePriceField,
 		"stripe-checkout-shipping-zones": ShippingZonesField,
 		"stripe-checkout-tax-code": TaxCodeField
 	},
 	sections: {
-		"stripe-checkout-orders": OrdersSection,
 		"stripe-checkout-overview": OverviewSection
 	}
 });

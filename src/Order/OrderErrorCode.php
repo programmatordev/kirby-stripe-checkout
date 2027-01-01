@@ -17,6 +17,8 @@ final class OrderErrorCode
 
     public const QUERY_UNAVAILABLE = 'order.query_unavailable';
 
+    public const SEARCH_UNAVAILABLE = 'order.search_unavailable';
+
     public const UUID_SLUG_INCOMPATIBLE = 'order.uuid_slug_incompatible';
 
     public const UUID_UNAVAILABLE = 'order.uuid_unavailable';

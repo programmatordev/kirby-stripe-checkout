@@ -78,9 +78,11 @@ Order timestamps use the store timezone and the operator's Panel locale. Order t
 
 ## Orders index
 
-The Orders tab uses Kirby's native Pages table to show the complete local Order ledger, newest first and 25 records per page. The Filters drawer uses multiselect fields for every Checkout, payment, refund and dispute state, plus operational Event and hook failures. Clearing a field removes that category's constraint. The filter badge reports constrained categories, and the adjacent Clear filters action removes every constraint. Search remains independent and covers the complete ledger.
+The Orders tab uses Kirby's native table to show the complete local Order ledger, newest first and 25 records per page. The Filters drawer uses multiselect fields for every Checkout, payment, refund and dispute state, plus operational Event and hook failures. Clearing a field removes that category's constraint. The filter badge reports constrained categories, and the adjacent Clear filters action removes every constraint.
 
-The Status column uses Kirby's compact native tags. An incomplete Order shows its Checkout state; a completed Order shows its payment state followed by refund and dispute states when they apply. Operational Event and hook states remain available as filters and in the individual Order rather than competing for space in the index table. Native partial search covers the validated order number, Page UUID, customer name and email, and known Stripe references. Filter, search and pagination state is reflected in the Panel URL so an index view can be shared or restored.
+Search runs across the complete ledger when you pause typing. Changing the search returns to the first page. Clearing the text or closing search keeps the active filters. If a search fails, **Reset search** returns to the first page with those filters intact.
+
+The Status column uses Kirby's compact native tags. An incomplete Order shows its Checkout state; a completed Order shows its payment state followed by refund and dispute states when they apply. Operational Event and hook states remain available as filters and in the individual Order rather than competing for space in the index table. Native partial search covers the validated order number, Page UUID, customer name and email, and known Stripe references. Filter, search and pagination state is reflected in the Panel URL so an index view can be shared or restored. If a shared page no longer exists, Orders shows the first page and updates the URL on the next search, filter or pagination action.
 
 ## Panel menu
 

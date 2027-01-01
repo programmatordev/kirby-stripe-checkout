@@ -222,6 +222,29 @@ final class PanelAreaTest extends KirbyTestCase
         );
     }
 
+    public function testOrdersReaderGetsTheOrdersFieldWithoutSettingsAccess(): void
+    {
+        $this->restartWithPermissions(['orders.read' => true], tab: 'orders');
+        $response = $this->panelRequest('stripe-checkout');
+
+        $this->assertSame(200, $response->code());
+        /**
+         * @var array{view: array{props: array{
+         *     tab: array{name: string, columns: array<array{fields: array<string, array<string, mixed>>}>},
+         *     versions: array<string, array<string, mixed>>
+         * }}} $body
+         */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $props = $body['view']['props'];
+        $this->assertSame('orders', $props['tab']['name']);
+        $fields = array_merge(...array_column($props['tab']['columns'], 'fields'));
+        $this->assertSame('stripe-checkout-orders', $fields['orders']['type']);
+        $this->assertSame([], $fields['orders']['rows']);
+        $this->assertFalse($fields['orders']['saveable']);
+        $this->assertSame([], $props['versions']['latest']);
+        $this->assertSame([], $props['versions']['changes']);
+    }
+
     public function testDiagnosticsTabOffersPermittedActionsWithoutSettingsUpdateAccess(): void
     {
         $this->restartWithPermissions(
@@ -293,6 +316,7 @@ final class PanelAreaTest extends KirbyTestCase
         $this->assertSame('settings', $props['tab']['name']);
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $this->assertNull($page->blueprint()->tab('overview'));
+        $this->assertNull($page->blueprint()->tab('orders'));
         $this->assertNull($page->blueprint()->tab('diagnostics'));
         $this->assertTrue($options['access']);
         $this->assertFalse($options['list']);

@@ -18,6 +18,7 @@ use ProgrammatorDev\StripeCheckout\Kirby\OptionsField;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
+use ProgrammatorDev\StripeCheckout\Kirby\OrdersField;
 use ProgrammatorDev\StripeCheckout\Kirby\OrdersPage;
 use ProgrammatorDev\StripeCheckout\Kirby\ProductBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\SettingsBlueprint;
@@ -29,7 +30,6 @@ use ProgrammatorDev\StripeCheckout\Kirby\TaxCodeField;
 use ProgrammatorDev\StripeCheckout\Kirby\WebhookRoutes;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
-use ProgrammatorDev\StripeCheckout\Panel\OrdersSection;
 use ProgrammatorDev\StripeCheckout\Panel\OrderViewController;
 use ProgrammatorDev\StripeCheckout\Panel\OverviewSection;
 use ProgrammatorDev\StripeCheckout\Panel\StripeCheckoutArea;
@@ -84,12 +84,12 @@ App::plugin(
             'stripe-checkout-custom-fields' => CustomFieldsField::class,
             'stripe-checkout-diagnostics' => DiagnosticsField::class,
             'stripe-checkout-options' => OptionsField::class,
+            'stripe-checkout-orders' => OrdersField::class,
             'stripe-checkout-price' => StripePriceField::class,
             'stripe-checkout-shipping-zones' => ShippingZonesField::class,
             'stripe-checkout-tax-code' => TaxCodeField::class,
         ],
         'sections' => [
-            'stripe-checkout-orders' => OrdersSection::definition(),
             'stripe-checkout-overview' => OverviewSection::definition(),
         ],
         'pageMethods' => [

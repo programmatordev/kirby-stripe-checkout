@@ -25,6 +25,7 @@ use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
+use ProgrammatorDev\StripeCheckout\Order\OrderErrorCode;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
 use Throwable;
@@ -449,7 +450,13 @@ final readonly class OrderListing
             static fn(OrderSummary $orderSummary): OrderPage => $orderSummary->orderPage(),
             $summaries,
         ));
-        $matches = $pages->search($search, ['fields' => self::SEARCH_FIELDS]);
+
+        try {
+            $matches = $pages->search($search, ['fields' => self::SEARCH_FIELDS]);
+        } catch (Throwable) {
+            // Kirby renders uncaught field exceptions verbatim, including messages from custom search providers.
+            throw new OrderQueryException(OrderErrorCode::SEARCH_UNAVAILABLE);
+        }
 
         // Intersect with the validated summaries so a search override cannot introduce other Pages.
         return array_values(array_filter(
