@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Diagnostics;
 
 use DateTimeImmutable;
 use Kirby\Cms\App;
+use Kirby\Filesystem\Dir;
 use Kirby\Uuid\Uuid;
 use Kirby\Uuid\Uuids;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutDestinationResolver;
@@ -354,6 +355,7 @@ final class LocalDiagnostics
             $container = $orderPageStore->container();
             $invalidOrderCount = 0;
             $pendingDeliveryCount = 0;
+            $unconfirmedDeliveryCount = 0;
             $failedDeliveryCount = 0;
             $pendingStripeEventCount = 0;
             $failedStripeEventCount = 0;
@@ -369,8 +371,15 @@ final class LocalDiagnostics
 
                 foreach (OrderData::list($data['lifecycleDeliveries'] ?? []) as $lifecycleDelivery) {
                     $lifecycleDelivery = OrderData::map($lifecycleDelivery);
-                    $pendingDeliveryCount += $lifecycleDelivery['status'] === 'pending' ? 1 : 0;
-                    $failedDeliveryCount += $lifecycleDelivery['status'] === 'failed' ? 1 : 0;
+
+                    if ($lifecycleDelivery['status'] === 'pending') {
+                        $pendingDeliveryCount++;
+
+                        // An attempt is saved before listeners run, so its effects may already have occurred.
+                        $unconfirmedDeliveryCount += $lifecycleDelivery['lastAttemptAt'] !== null ? 1 : 0;
+                    } elseif ($lifecycleDelivery['status'] === 'failed') {
+                        $failedDeliveryCount++;
+                    }
                 }
 
                 foreach (OrderData::list($data['events'] ?? []) as $stripeEvent) {
@@ -411,6 +420,8 @@ final class LocalDiagnostics
                     messageKey: $deliveryMessageKey,
                     context: [
                         'pending' => (string) $pendingDeliveryCount,
+                        'notStarted' => (string) ($pendingDeliveryCount - $unconfirmedDeliveryCount),
+                        'unconfirmed' => (string) $unconfirmedDeliveryCount,
                         'failed' => (string) $failedDeliveryCount,
                     ],
                 ),
@@ -523,17 +534,11 @@ final class LocalDiagnostics
     {
         $contentRoot = $this->kirby->root('content');
         $siteRoot = $this->kirby->root('site');
-        $contentWritable = $contentRoot !== null && is_writable($contentRoot);
-
-        if ($siteRoot === null) {
-            $storageWritable = false;
-        } else {
-            $storageRoot = $siteRoot . '/storage';
-            // The first operational write creates the storage directory, so its parent owns writability until then.
-            $storageWritable = is_dir($storageRoot)
-                ? is_writable($storageRoot)
-                : is_writable($siteRoot);
-        }
+        $storageRoot = $siteRoot . '/storage/stripe-checkout';
+        $contentWritable = $contentRoot !== null && Dir::isWritable($contentRoot);
+        $storageWritable = $siteRoot !== null
+            && self::canWriteDirectory($storageRoot)
+            && self::canWriteDirectory($storageRoot . '/order-locks');
 
         $context = [
             'content' => $contentWritable ? 'writable' : 'not_writable',
@@ -554,6 +559,22 @@ final class LocalDiagnostics
                     AffectedOperation::HOUSEKEEPING,
                 ],
             );
+    }
+
+    private static function canWriteDirectory(string $directory): bool
+    {
+        // The first write calls Dir::make(). Check its nearest existing parent without creating anything.
+        while (file_exists($directory) === false) {
+            $parent = dirname($directory);
+
+            if ($parent === $directory) {
+                return false;
+            }
+
+            $directory = $parent;
+        }
+
+        return is_dir($directory) && Dir::isWritable($directory);
     }
 
     private function taxCodes(RuntimeFactory $runtimeFactory): DiagnosticCheck

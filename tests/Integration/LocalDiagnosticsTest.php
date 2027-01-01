@@ -7,6 +7,7 @@ namespace ProgrammatorDev\StripeCheckout\Test\Integration;
 use DateTimeImmutable;
 use Kirby\Cms\App;
 use Kirby\Cms\Page;
+use Kirby\Filesystem\Dir;
 use Kirby\Uuid\Uuid;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
@@ -347,6 +348,48 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             'title' => 'Open Stripe Webhooks',
             'variant' => 'filled',
         ]], $attention['remote-stripeWebhook']['buttons']);
+    }
+
+    public function testCheckingStorageDoesNotCreateMissingDirectories(): void
+    {
+        $storage = $this->kirby->root('site') . '/storage';
+
+        $check = (new LocalDiagnostics($this->kirby))->report()->check('storageWriteAccess');
+
+        $this->assertSame(DiagnosticStatus::Pass, $check?->status());
+        $this->assertDirectoryDoesNotExist($storage);
+    }
+
+    /** @return iterable<string, array{string, bool, DiagnosticStatus}> */
+    public static function readOnlyStorageDirectories(): iterable
+    {
+        yield 'missing plugin storage under read-only parent' => ['storage', false, DiagnosticStatus::Fail];
+        yield 'writable children' => ['storage', true, DiagnosticStatus::Pass];
+        yield 'read-only plugin storage' => ['storage/stripe-checkout', true, DiagnosticStatus::Fail];
+        yield 'read-only order locks' => ['storage/stripe-checkout/order-locks', true, DiagnosticStatus::Fail];
+    }
+
+    #[DataProvider('readOnlyStorageDirectories')]
+    public function testChecksWriteAccessWhereOperationalFilesAreStored(
+        string $path,
+        bool $createOrderLocks,
+        DiagnosticStatus $expected,
+    ): void {
+        $siteRoot = $this->kirby->root('site');
+        $directory = $siteRoot . '/' . $path;
+        Dir::make($createOrderLocks ? $siteRoot . '/storage/stripe-checkout/order-locks' : $directory);
+        chmod($directory, 0555);
+
+        try {
+            if (Dir::isWritable($directory)) {
+                $this->markTestSkipped('This process can write to read-only directories.');
+            }
+
+            $check = (new LocalDiagnostics($this->kirby))->report()->check('storageWriteAccess');
+            $this->assertSame($expected, $check?->status());
+        } finally {
+            chmod($directory, 0755);
+        }
     }
 
     public function testReportsDependenciesIncompleteCredentialsAndInitializedSettingsLocally(): void
@@ -1082,8 +1125,19 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]], $attention['events']['buttons']);
     }
 
-    public function testPendingOperationalRecordsRequireAttentionWithoutFailedOnlyLinks(): void
+    /** @return iterable<string, array{int, string, string}> */
+    public static function pendingHookDeliveries(): iterable
     {
+        yield 'not started' => [0, '1', '0'];
+        yield 'attempted without a recorded outcome' => [1, '0', '1'];
+    }
+
+    #[DataProvider('pendingHookDeliveries')]
+    public function testPendingOperationalRecordsRequireAttentionWithoutFailedOnlyLinks(
+        int $attempts,
+        string $notStarted,
+        string $unconfirmed,
+    ): void {
         $createdAt = new DateTimeImmutable('2026-10-24T12:00:00Z');
         $orderCreationContext = new OrderCreationContext(
             uuid: 'pending-diagnostic-order',
@@ -1102,12 +1156,12 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt),
             createdAt: $createdAt,
         );
-        $orderPageStore->update($orderCreationContext->pageUuid(), static function (array $data) use ($createdAt): array {
+        $orderPageStore->update($orderCreationContext->pageUuid(), static function (array $data) use ($createdAt, $attempts): array {
             $deliveries = array_map(
                 OrderData::map(...),
                 OrderData::list($data['lifecycleDeliveries'] ?? []),
             );
-            $deliveries[] = HookDeliveryLedger::pending(
+            $delivery = HookDeliveryLedger::pending(
                 HookDeliveryLedger::event(
                     $data,
                     [],
@@ -1117,6 +1171,9 @@ final class LocalDiagnosticsTest extends KirbyTestCase
                 30,
                 $createdAt,
             );
+            $delivery['attempts'] = $attempts;
+            $delivery['lastAttemptAt'] = $attempts > 0 ? OrderData::timestamp($createdAt) : null;
+            $deliveries[] = $delivery;
             $data['lifecycleDeliveries'] = $deliveries;
             $data['events'] = [[
                 'id' => 'evt_pending_diagnostic',
@@ -1145,6 +1202,8 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(DiagnosticStatus::Warning, $lifecycleCheck->status());
         $this->assertSame('lifecycle.summary', $lifecycleCheck->messageKey());
         $this->assertSame('1', $lifecycleCheck->context()['pending']);
+        $this->assertSame($notStarted, $lifecycleCheck->context()['notStarted']);
+        $this->assertSame($unconfirmed, $lifecycleCheck->context()['unconfirmed']);
         $this->assertSame('0', $lifecycleCheck->context()['failed']);
 
         $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');

@@ -21,6 +21,7 @@ use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
 use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticStatus;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingErrorCode;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingRunLock;
+use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingStateStore;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
@@ -916,6 +917,19 @@ final class OperationalRequestsTest extends KirbyTestCase
         );
         $response = $this->panelRequest('dialogs/' . self::HOUSEKEEPING_PATH);
         $this->assertSame(409, $response->code(), $response->body());
+    }
+
+    public function testSubmittingHousekeepingDialogWithoutDiagnosticsAccessDoesNotRunABatch(): void
+    {
+        $this->restartRequest([
+            'diagnostics.read' => false,
+            'housekeeping.run' => true,
+        ]);
+
+        $response = $this->panelRequest('dialogs/' . self::HOUSEKEEPING_PATH);
+
+        $this->assertSame(403, $response->code(), $response->body());
+        $this->assertNull((new HousekeepingStateStore($this->kirby))->read()->lastAttempt());
     }
 
     public function testHousekeepingDialogPresentsCompletedAndPartialRuns(): void

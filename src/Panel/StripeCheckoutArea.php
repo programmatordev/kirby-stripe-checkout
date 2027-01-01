@@ -335,7 +335,8 @@ final class StripeCheckoutArea
     /** @return array<string, mixed> */
     public static function submitHousekeepingDialog(App $kirby): array
     {
-        // The same operational boundary and runner serve the Panel and CLI.
+        // Kirby routes dialog submissions independently of the confirmation screen.
+        PluginPermissions::require($kirby, 'diagnostics.read');
         $response = OperationalRequests::runHousekeeping($kirby);
 
         if ($response['status'] === 'success') {
