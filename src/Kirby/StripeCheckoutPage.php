@@ -91,7 +91,7 @@ final class StripeCheckoutPage extends Page
         'incompleteorderretentiondays' => true,
         'cleanupunpaidorders' => true,
         'unpaidorderretentiondays' => true,
-        'optionpresets' => true,
+        'productoptionpresets' => true,
     ];
 
     private const STRUCTURAL_FIELDS = [

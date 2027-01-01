@@ -141,17 +141,20 @@ test("reconciliation preserves identities through reorder, addition, and removal
 	assert.ok(reduced.every(variant => initialIds.get(optionCombinationKey(variant.selectedOptions)) === variant.id));
 });
 
-test("preset imports are independent copies with fresh local IDs", () => {
-	const preset = {
-		label: "T-shirt",
-		options: [{ label: "Size", values: ["Small", "Large"] }]
-	};
+test("each preset imports one independent option with fresh IDs", () => {
+	const preset = { label: "Size", values: ["0", "38", "40"] };
 	let id = 0;
-	const first = importPreset(preset, () => `first-${++id}`);
-	id = 0;
-	const second = importPreset(preset, () => `second-${++id}`);
+	const createId = () => `local-${++id}`;
+	const size = importPreset(preset, createId);
+	const colour = importPreset({ label: "Colour", values: ["Red", "Blue, matte"] }, createId);
 
-	assert.deepEqual(first[0].values.map(value => value.label), ["Small", "Large"]);
-	assert.notEqual(first[0].id, second[0].id);
-	assert.notEqual(first[0].values[0].id, second[0].values[0].id);
+	assert.equal(size.label, "Size");
+	assert.deepEqual(size.values.map(value => value.label), ["0", "38", "40"]);
+	assert.equal(reconcile([size, colour], [], createId).length, 6);
+
+	size.values[0].label = "XS";
+	const copy = importPreset(preset, createId);
+	assert.equal(copy.values[0].label, "0");
+	assert.notEqual(size.id, copy.id);
+	assert.notEqual(size.values[0].id, copy.values[0].id);
 });

@@ -91,7 +91,7 @@ export default {
 			type: Boolean,
 			default: false
 		},
-		presets: {
+		productOptionPresets: {
 			type: Array,
 			default: () => []
 		},
@@ -123,13 +123,15 @@ export default {
 			return this.automaticTax && this.priceSource === "kirby";
 		},
 		presetActions() {
-			return this.presets.map(preset => ({
-				click: () => this.importPreset(preset),
+			if (!this.productOptionPresets.length) {
+				return [];
+			}
+
+			return [{
+				click: () => this.openPresetPicker(),
 				icon: "download",
-				text: this.$t("programmatordev.stripe-checkout.options.importPreset", {
-					label: preset.label
-				})
-			}));
+				text: this.$t("programmatordev.stripe-checkout.options.importPresets")
+			}];
 		},
 		emptyText() {
 			if (this.technicalLocked || this.disabled) {
@@ -137,7 +139,7 @@ export default {
 			}
 
 			return this.$t(
-				this.presets.length
+				this.productOptionPresets.length
 					? "programmatordev.stripe-checkout.options.emptyWithPresets"
 					: "programmatordev.stripe-checkout.options.empty"
 			);
@@ -344,9 +346,23 @@ export default {
 				values: [{ id: stableId(), label: "" }]
 			});
 		},
-		importPreset(preset) {
-			this.localValue.options.push(...importPreset(preset));
-			this.reconcile();
+		openPresetPicker() {
+			this.$panel.dialog.open({
+				component: "k-stripe-checkout-preset-picker-dialog",
+				props: {
+					presets: this.productOptionPresets,
+					help: this.localValue.variants.length
+						? this.$t("programmatordev.stripe-checkout.options.importWarning")
+						: undefined
+				},
+				on: {
+					submit: presets => {
+						this.localValue.options.push(...presets.map(preset => importPreset(preset)));
+						this.reconcile();
+						this.$panel.dialog.close();
+					}
+				}
+			});
 		},
 		optionFields(option, column) {
 			const fields = {

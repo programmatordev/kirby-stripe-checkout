@@ -275,6 +275,45 @@ test("reordering and toggling required keep the custom field key and dropdown ch
 	assert.equal(inputs.length, 1);
 });
 
+test("the preset picker appends selected options in one update, including selections hidden by search", async () => {
+	const material = { id: "material", label: "Material", values: [{ id: "cotton", label: "Cotton" }] };
+	const { component, field, inputs } = await editor("OptionsField", { options: [material], variants: [] });
+	Object.defineProperty(field, "variantPages", { get: component.computed.variantPages });
+	let dialog;
+	field.$panel.dialog = { open: config => { dialog = config; }, close() {} };
+	field.productOptionPresets = [];
+	assert.deepEqual(component.computed.presetActions.call(field), []);
+	field.productOptionPresets = [
+		{ label: "Size", values: ["S", "M", "L"] },
+		{ label: "Cut", values: ["Regular", "Slim"] },
+		{ label: "Colour", values: ["Red", "Blue"] }
+	];
+	const actions = component.computed.presetActions.call(field);
+	assert.equal(actions.length, 1);
+	actions[0].click();
+
+	const picker = await componentOptions("PresetPickerDialog");
+	const selection = {
+		...dialog.props,
+		...picker.data(),
+		$helper: { array: { search: (items, query) => items.filter(item => item.text.includes(query)) } },
+		$emit: (event, value) => dialog.on[event](value)
+	};
+	picker.methods.submit.call(selection);
+	const items = picker.computed.items.call(selection);
+	selection.selected = [items[0].id];
+	selection.query = "Colour";
+	const [colour] = picker.computed.items.call(selection);
+	selection.selected.push(colour.id);
+	assert.deepEqual(inputs, []);
+
+	picker.methods.submit.call(selection);
+	assert.equal(inputs.length, 1);
+	assert.deepEqual(inputs[0].options.map(option => option.label), ["Material", "Size", "Colour"]);
+	assert.deepEqual(inputs[0].options[0], material);
+	assert.equal(inputs[0].variants.length, 6);
+});
+
 test("clearing product options requires confirmation and removes all generated variants together", async () => {
 	const product = {
 		options: [{ id: "size", label: "Size", values: [{ id: "s", label: "Small" }] }],

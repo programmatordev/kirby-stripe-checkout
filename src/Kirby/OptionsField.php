@@ -31,10 +31,6 @@ final class OptionsField extends InputField
     #[Prop(export: false)]
     protected ?string $priceSource = null;
 
-    /** @var list<array<string, mixed>> */
-    #[Prop]
-    protected array $presets = [];
-
     protected mixed $value = [
         'options' => [],
         'variants' => [],
@@ -67,6 +63,8 @@ final class OptionsField extends InputField
         }
 
         $automaticTax = $settings?->automaticTax() ?? false;
+        $technicalLocked = $this->technicalLocked();
+        $canImportPresets = $settings !== null && $technicalLocked === false && $this->isDisabled() === false;
         $taxCodesReadable = PluginPermissions::allows($this->kirby(), 'taxCodes.read');
         $priceSource = $this->priceSource !== null && $this->priceSource !== ''
             ? PriceSource::from($this->priceSource)
@@ -88,7 +86,10 @@ final class OptionsField extends InputField
             'priceSource' => $priceSource->value,
             'pricesReadable' => PluginPermissions::allows($this->kirby(), 'prices.read'),
             'taxCodesReadable' => $taxCodesReadable,
-            'serverTechnicalLocked' => $this->technicalLocked(),
+            'serverTechnicalLocked' => $technicalLocked,
+            'productOptionPresets' => $canImportPresets
+                ? (new OptionPresetLibrary($this->kirby()))->all()
+                : [],
         ];
     }
 

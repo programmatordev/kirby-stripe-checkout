@@ -109,7 +109,6 @@ final class ProductBlueprint
             'label' => 'programmatordev.stripe-checkout.options.label',
             'help' => 'programmatordev.stripe-checkout.options.help',
             'currency' => $currency,
-            'presets' => (new OptionPresetLibrary($kirby))->all(),
             'priceSource' => $settings->priceSource()->value,
             'type' => 'stripe-checkout-options',
         ];

@@ -45,10 +45,11 @@ export function reconcile(options, variants, createId = stableId) {
 	});
 }
 
+// Presets store labels only. Variants and translations reference the IDs assigned to each imported copy.
 export function importPreset(preset, createId = stableId) {
-	return (preset.options ?? []).map(option => ({
+	return {
 		id: createId(),
-		label: option.label,
-		values: (option.values ?? []).map(label => ({ id: createId(), label }))
-	}));
+		label: preset.label,
+		values: preset.values.map(label => ({ id: createId(), label }))
+	};
 }

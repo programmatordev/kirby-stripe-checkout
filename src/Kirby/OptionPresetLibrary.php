@@ -5,13 +5,11 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Kirby\Cms\App;
-use Kirby\Data\Yaml;
-use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
+use Kirby\Exception\InvalidArgumentException;
 use ProgrammatorDev\StripeCheckout\Support\TextValidator;
-use Throwable;
 
 /**
- * Reads the default-language, Settings-owned option preset copies.
+ * Reads reusable Product option presets from the default-language Settings.
  *
  * @internal
  */
@@ -19,9 +17,7 @@ final class OptionPresetLibrary
 {
     public function __construct(private readonly App $kirby) {}
 
-    /**
-     * @return list<array{label: string, options: list<array{label: string, values: list<string>}>}>
-     */
+    /** @return list<array{label: string, values: list<string>}> */
     public function all(): array
     {
         $page = (new StripeCheckoutPageStore($this->kirby))->page();
@@ -30,119 +26,62 @@ final class OptionPresetLibrary
             return [];
         }
 
-        $value = $page->content('default')->get('optionPresets')->value();
-
-        if ($value === null || $value === '') {
+        try {
+            $rows = $page->content('default')->get('productOptionPresets')->toStructure();
+        } catch (InvalidArgumentException) {
+            // Unreadable presets must not prevent editing a Product's own options.
             return [];
         }
 
-        try {
-            $presets = is_array($value) ? $value : Yaml::decode($value);
-        } catch (Throwable $error) {
-            throw new ConfigurationException(
-                PersistenceErrorCode::CONTENT_INVALID,
-                'optionPresets',
-                $error,
-            );
-        }
+        $presets = [];
 
-        if (array_is_list($presets) === false) {
-            throw new ConfigurationException(PersistenceErrorCode::CONTENT_INVALID, 'optionPresets');
-        }
+        foreach ($rows as $row) {
+            $content = $row->content();
+            $label = $this->label($content->get('label')->value());
+            $values = $this->values($content->get('values')->value());
 
-        $normalized = [];
-
-        foreach ($presets as $preset) {
-            if (is_array($preset) === false) {
-                throw new ConfigurationException(PersistenceErrorCode::CONTENT_INVALID, 'optionPresets');
-            }
-
-            $label = $this->requiredLabel($preset['label'] ?? null);
-            $options = $this->decodeList($preset['options'] ?? null);
-            $normalizedOptions = [];
-
-            foreach ($options as $option) {
-                if (is_array($option) === false) {
-                    throw new ConfigurationException(PersistenceErrorCode::CONTENT_INVALID, 'optionPresets');
-                }
-
-                $values = $this->decodeValues($option['values'] ?? null);
-
-                if ($values === []) {
-                    throw new ConfigurationException(PersistenceErrorCode::CONTENT_INVALID, 'optionPresets');
-                }
-
-                $normalizedOptions[] = [
-                    'label' => $this->requiredLabel($option['label'] ?? null),
+            if ($label !== null && $values !== []) {
+                $presets[] = [
+                    'label' => $label,
                     'values' => $values,
                 ];
             }
-
-            if ($normalizedOptions === []) {
-                throw new ConfigurationException(PersistenceErrorCode::CONTENT_INVALID, 'optionPresets');
-            }
-
-            $normalized[] = ['label' => $label, 'options' => $normalizedOptions];
         }
 
-        return $normalized;
-    }
-
-    /** @return list<mixed> */
-    private function decodeList(mixed $value): array
-    {
-        if (is_string($value)) {
-            try {
-                $value = Yaml::decode($value);
-            } catch (Throwable $error) {
-                throw new ConfigurationException(
-                    PersistenceErrorCode::CONTENT_INVALID,
-                    'optionPresets',
-                    $error,
-                );
-            }
-        }
-
-        if (is_array($value) === false || array_is_list($value) === false) {
-            throw new ConfigurationException(PersistenceErrorCode::CONTENT_INVALID, 'optionPresets');
-        }
-
-        return $value;
+        return $presets;
     }
 
     /** @return list<string> */
-    private function decodeValues(mixed $value): array
+    private function values(mixed $entries): array
     {
-        if (is_string($value)) {
-            // Kirby's Tags field stores its values as a comma-separated scalar inside each nested Structure entry.
-            $value = explode(',', $value);
+        if (!is_array($entries)) {
+            return [];
         }
 
-        if (is_array($value) === false || array_is_list($value) === false) {
-            throw new ConfigurationException(PersistenceErrorCode::CONTENT_INVALID, 'optionPresets');
+        $values = [];
+
+        foreach ($entries as $entry) {
+            $value = $this->label($entry);
+
+            if ($value === null) {
+                return [];
+            }
+
+            $values[] = $value;
         }
 
-        $normalized = [];
-
-        foreach ($value as $label) {
-            $label = $this->requiredLabel($label);
-            $normalized[$label] = true;
-        }
-
-        return array_keys($normalized);
+        // Using labels as array keys would turn numeric sizes like "38" into integers.
+        return array_values(array_unique($values));
     }
 
-    private function requiredLabel(mixed $value): string
+    private function label(mixed $value): ?string
     {
-        if (
-            is_string($value) === false
-            || trim($value) === ''
-            || strlen(trim($value)) > 500
-            || TextValidator::isSingleLine($value) === false
-        ) {
-            throw new ConfigurationException(PersistenceErrorCode::CONTENT_INVALID, 'optionPresets');
+        if (!is_string($value) || !TextValidator::isSingleLine($value)) {
+            return null;
         }
 
-        return trim($value);
+        $value = trim($value);
+
+        return $value === '' || strlen($value) > 500 ? null : $value;
     }
 }

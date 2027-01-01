@@ -8,6 +8,7 @@ import StripePriceField from "./components/StripePriceField.vue";
 import ShippingZonesField from "./components/ShippingZonesField.vue";
 import TaxCodeField from "./components/TaxCodeField.vue";
 import CataloguePickerDialog from "./components/CataloguePickerDialog.vue";
+import PresetPickerDialog from "./components/PresetPickerDialog.vue";
 import MoneyPreview from "./components/MoneyPreview.vue";
 import OrdersSection from "./components/OrdersSection.vue";
 import OrderStatusField from "./components/OrderStatusField.vue";
@@ -17,6 +18,7 @@ import OverviewSection from "./components/OverviewSection.vue";
 panel.plugin("programmatordev/stripe-checkout", {
 	components: {
 		"k-stripe-checkout-catalogue-picker-dialog": CataloguePickerDialog,
+		"k-stripe-checkout-preset-picker-dialog": PresetPickerDialog,
 		"k-stripe-checkout-money-field-preview": MoneyPreview,
 		"k-stripe-checkout-synchronized-structure": SynchronizedStructure,
 		// Kirby resolves this preview from the stripe-checkout-order-state column type in OrderTable.

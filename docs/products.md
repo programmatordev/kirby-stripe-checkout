@@ -127,13 +127,17 @@ An empty variant price inherits the product price. `inherit` shipping first uses
 
 Options and values can be renamed without changing their stable IDs. On multilingual sites, edit combinations, availability, SKUs, prices, shipping and Tax Codes in the default language. In other languages you can translate option and value names and inspect the generated variants in a read-only table and drawer. The resolved snapshot keeps the language-specific names used for the customer flow.
 
-Open the menu next to **Add** to import a preset or delete all options. **Delete all** asks for confirmation because it also removes the generated variants and their overrides. Discard the page changes before saving to undo the removal.
+Open the menu next to **Add** to import presets or delete all options. **Delete all** asks for confirmation because it also removes the generated variants and their overrides. Discard the page changes before saving to undo the removal.
 
-### Variant presets
+### Product option presets
 
-The Settings tab can store reusable presets such as Colour and Size. Importing a preset creates an independent copy with fresh IDs in the current product. Later edits to a preset do not rewrite products that already imported it.
+In Settings, give each preset a distinct option name and enter each value separately. The import picker shows only the names. For example, save Size with S, M and L, then save Colour with Red and Blue.
 
-Presets are technical editor templates stored in the default language. Translate the copied option and value names on each product. This avoids a live cross-language relationship between every preset and product.
+On the product, choose **Import presets**, search by option name and select one or more presets. Selecting Size and Colour together on a product with no options generates six variants. Importing appends options to any existing ones and replaces the previous variants, so import before setting variant prices, SKUs and other overrides.
+
+Each import creates an independent copy with fresh IDs. You can edit it on the product. Later edits to the preset leave existing products unchanged. On multilingual sites, create presets in the default language and translate the copied names on each product.
+
+If a preset contains an invalid option or value, the Product editor omits that preset from the import menu. You can still edit the product and correct the preset in Settings.
 
 ## Rendering options
 

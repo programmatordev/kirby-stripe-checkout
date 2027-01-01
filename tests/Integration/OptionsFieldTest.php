@@ -8,6 +8,7 @@ use Kirby\Cms\Page;
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Form\Form;
 use ProgrammatorDev\StripeCheckout\Kirby\OptionsField;
+use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
 use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
@@ -54,10 +55,17 @@ final class OptionsFieldTest extends KirbyTestCase
     public function testFieldExposesCanonicalDataAndLocksTechnicalEditingInTranslations(): void
     {
         $page = $this->createMultilingualProduct();
+        $presets = [[
+            'label' => 'Size',
+            'values' => ['Small', 'Large'],
+        ]];
+        (new StripeCheckoutPageStore($this->kirby))->initialize()->update(['productOptionPresets' => $presets]);
+
         $defaultForm = Form::for($page, language: 'en');
         $defaultProps = $defaultForm->field('variants')->toArray();
 
         $this->assertFalse($defaultProps['serverTechnicalLocked']);
+        $this->assertSame($presets, $defaultProps['productOptionPresets']);
         $this->assertSame('stripe', $defaultProps['priceSource']);
         $this->assertSame('EUR', $defaultProps['currency']);
         $defaultValue = $defaultForm->toFormValues()['variants'];
@@ -82,6 +90,7 @@ final class OptionsFieldTest extends KirbyTestCase
         $translatedProps = $translatedField->toArray();
 
         $this->assertTrue($translatedProps['serverTechnicalLocked']);
+        $this->assertSame([], $translatedProps['productOptionPresets']);
         $translatedValue = $translatedField->toFormValue();
         $this->assertIsArray($translatedValue['options'] ?? null);
         $this->assertIsArray($translatedValue['options'][0] ?? null);

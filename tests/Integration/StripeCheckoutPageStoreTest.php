@@ -389,20 +389,18 @@ final class StripeCheckoutPageStoreTest extends KirbyTestCase
         $this->assertSame('International', $settings->shippingZones()[0]['name'] ?? null);
     }
 
-    public function testOptionPresetsRemainOwnedByTheDefaultLanguage(): void
+    public function testProductOptionPresetsRemainOwnedByTheDefaultLanguage(): void
     {
         $this->restartWithLanguages();
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $this->kirby->setCurrentLanguage('pt');
-        $page = $page->update(['optionPresets' => [[
-            'label' => 'T-shirt',
-            'options' => [[
-                'label' => 'Size',
-                'values' => ['Small', 'Large'],
-            ]],
+        $page = $page->update(['productOptionPresets' => [[
+            'label' => 'Size',
+            'values' => ['Small', 'Large'],
         ]]]);
 
-        $this->assertNotSame('', $this->fieldValue($page, 'optionPresets'));
+        $presets = $page->content('default')->get('productOptionPresets')->toStructure();
+        $this->assertSame('Size', $presets->first()?->content()->get('label')->value());
         $this->assertFalse($page->translation('pt')->exists());
     }
 

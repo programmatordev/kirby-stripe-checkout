@@ -196,35 +196,49 @@ final class ProductBlueprintTest extends KirbyTestCase
         ]]], Yaml::decode($translation['options']));
     }
 
-    public function testSettingsPresetsAreCopiedIntoTheOptionsFieldDefinition(): void
+    public function testPresetEntriesKeepNumericSizesAndCommasThroughPanelSaveAndImport(): void
     {
-        $this->restart([
-            self::PREFIX => [
-                'settings' => [
-                    'currency' => 'EUR',
-                    'defaultRequiresShipping' => false,
-                ],
+        $store = new StripeCheckoutPageStore($this->kirby);
+        $presets = [
+            ['label' => 'Size', 'values' => ['0', '38', '40']],
+            ['label' => 'Colour', 'values' => ['Red', 'Blue, matte']],
+        ];
+        Changes::publish($store->initialize(), [
+            'currency' => 'EUR',
+            'defaultRequiresShipping' => 'no',
+            'productOptionPresets' => $presets,
+        ]);
+
+        $page = $store->page();
+        $this->assertNotNull($page);
+        $this->assertSame($presets, Form::for($page)->toFormValues()['productoptionpresets']);
+
+        $this->writeProductBlueprint();
+        $product = $this->kirby->site()->createChild(['slug' => 'product', 'template' => 'product']);
+        $options = Form::for($product)->toProps()['options'];
+        $this->assertSame($presets, $options['productOptionPresets']);
+    }
+
+    public function testAnInvalidPresetDoesNotDisableProductEditingOrOtherPresets(): void
+    {
+        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
+        Changes::publish($page, [
+            'currency' => 'EUR',
+            'defaultRequiresShipping' => 'no',
+            'productOptionPresets' => [
+                ['label' => 'Colour', 'values' => ['Red', str_repeat('x', 501)]],
+                ['label' => 'Size', 'values' => ['Small', 'Large', 'Small']],
             ],
         ]);
-        $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
-        $page->update(['optionPresets' => [[
-            'label' => 'T-shirt',
-            'options' => [[
-                'label' => 'Size',
-                'values' => ['Small', 'Large'],
-            ]],
-        ]]]);
-        $options = Blueprint::load('fields/stripe-checkout/options');
 
-        $this->assertSame([
-            [
-                'label' => 'T-shirt',
-                'options' => [[
-                    'label' => 'Size',
-                    'values' => ['Small', 'Large'],
-                ]],
-            ],
-        ], $options['presets'] ?? null);
+        $this->writeProductBlueprint();
+        $product = $this->kirby->site()->createChild(['slug' => 'product', 'template' => 'product']);
+        $options = Form::for($product)->toProps()['options'];
+        $this->assertSame('stripe-checkout-options', $options['type']);
+        $this->assertSame([[
+            'label' => 'Size',
+            'values' => ['Small', 'Large'],
+        ]], $options['productOptionPresets']);
     }
 
     private function writeProductBlueprint(): void

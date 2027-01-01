@@ -52,31 +52,23 @@ fields:
         "*": programmatordev.stripe-checkout.settings.defaultRequiresShipping.yes
       "no":
         "*": programmatordev.stripe-checkout.settings.defaultRequiresShipping.no
-  optionPresets:
-    label: programmatordev.stripe-checkout.settings.optionPresets.label
-    help: programmatordev.stripe-checkout.settings.optionPresets.help
+  productOptionPresets:
+    label: programmatordev.stripe-checkout.settings.productOptionPresets.label
+    help: programmatordev.stripe-checkout.settings.productOptionPresets.help
     type: structure
     translate: false
     fields:
       label:
-        label: programmatordev.stripe-checkout.settings.optionPresets.presetLabel
+        label: programmatordev.stripe-checkout.settings.productOptionPresets.optionLabel
         type: text
         required: true
-      options:
-        label: programmatordev.stripe-checkout.settings.optionPresets.options
-        type: structure
+      values:
+        label: programmatordev.stripe-checkout.settings.productOptionPresets.values
+        type: entries
         required: true
-        min: 1
-        fields:
-          label:
-            label: programmatordev.stripe-checkout.settings.optionPresets.optionLabel
-            type: text
-            required: true
-          values:
-            label: programmatordev.stripe-checkout.settings.optionPresets.values
-            type: tags
-            required: true
-            min: 1
+        field:
+          type: text
+          required: true
   checkoutExperienceHeadline:
     label: programmatordev.stripe-checkout.settings.groups.checkoutExperience
     type: headline
@@ -336,7 +328,7 @@ tabs:
           - priceSource
           - currency
           - defaultRequiresShipping
-          - optionPresets
+          - productOptionPresets
           - checkoutExperienceHeadline
           - uiMode
           - allowPromotionCodes
