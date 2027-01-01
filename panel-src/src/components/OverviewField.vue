@@ -15,7 +15,7 @@ export default {
 			}
 
 			return [{
-				icon: "angle-right",
+				icon: "list-bullet",
 				link: section.viewAllUrl,
 				responsive: true,
 				text: this.sectionLabel(name, "viewAll")
