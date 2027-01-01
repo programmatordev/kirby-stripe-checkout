@@ -31,6 +31,7 @@ use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEvent;
 use ProgrammatorDev\StripeCheckout\Order\Internal\InitiatingLineItemSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
+use ProgrammatorDev\StripeCheckout\Panel\OrderViewController;
 use ProgrammatorDev\StripeCheckout\Plugin\PluginMetadata;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
@@ -1162,8 +1163,7 @@ final class WebhookRoutesTest extends KirbyTestCase
         $form = Form::for($orderPage);
         /** @var array<string, mixed> $input */
         $input = $form->toFormValues();
-        $panelValues = $orderPage->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($panelValues);
+        $panelValues = (new OrderViewController($orderPage))->versions()['latest'];
         $rows = OrderData::list($panelValues['refunds'] ?? null);
         $row = OrderData::map($rows[0]);
         $this->assertSame('€16.00', $row['amount']);
@@ -1670,8 +1670,7 @@ final class WebhookRoutesTest extends KirbyTestCase
         $form = Form::for($orderPage);
         /** @var array<string, mixed> $input */
         $input = $form->toFormValues();
-        $panelValues = $orderPage->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($panelValues);
+        $panelValues = (new OrderViewController($orderPage))->versions()['latest'];
         $rows = OrderData::list($panelValues['disputes'] ?? null);
         $row = OrderData::map($rows[0]);
         $this->assertSame('€16.00', $row['amount']);

@@ -48,6 +48,7 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\RefundSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
 use ProgrammatorDev\StripeCheckout\Order\Payment;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
+use ProgrammatorDev\StripeCheckout\Panel\OrderViewController;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Product\Price;
 use ProgrammatorDev\StripeCheckout\Product\Product;
@@ -173,7 +174,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             ->format('d M Y H:i:s');
 
         Changes::save($page, ['note' => 'Pending note']);
-        $versions = $page->panel()->versions();
+        $versions = (new OrderViewController($page))->versions();
 
         $requestHandle = strtolower(OrderPagePanel::handle('checkoutSessionRequest'));
         $tokenHandle = strtolower(OrderPagePanel::handle('checkoutAttemptTokenHash'));
@@ -188,8 +189,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         ];
 
         foreach ($expectedNotes as $version => $expectedNote) {
-            $values = $versions[$version] ?? null;
-            $this->assertIsArray($values);
+            $values = $versions[$version];
             $this->assertSame($expectedNote, $values['note'] ?? null);
             $this->assertArrayNotHasKey('lifecycledeliveries', $values);
             $this->assertSame($page->title()->value(), $values['title'] ?? null);
@@ -257,8 +257,7 @@ final class OrderPageStoreTest extends KirbyTestCase
                 valueName: 'Large',
             )],
         );
-        $values = $page->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($values);
+        $values = (new OrderViewController($page))->versions()['latest'];
         $orderItems = $values[strtolower(OrderPagePanel::handle('orderItems'))] ?? null;
         $this->assertIsArray($orderItems);
         $orderItem = $orderItems[0] ?? null;
@@ -285,12 +284,11 @@ final class OrderPageStoreTest extends KirbyTestCase
 
         try {
             date_default_timezone_set('Europe/Lisbon');
-            $values = $page->panel()->versions()['latest'] ?? null;
+            $values = (new OrderViewController($page))->versions()['latest'];
         } finally {
             date_default_timezone_set($previousTimezone);
         }
 
-        $this->assertIsArray($values);
         $this->assertSame(
             '01 Jul 2026 13:00:00',
             $values[strtolower(OrderPagePanel::handle('formattedCreatedAt'))] ?? null,
@@ -325,8 +323,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         );
         $this->kirby = $this->environment->app();
         $page = $this->createOrder(createdAt: new DateTimeImmutable('2026-01-01T12:00:00Z'));
-        $values = $page->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($values);
+        $values = (new OrderViewController($page))->versions()['latest'];
 
         $this->assertSame(
             '01 jan. 2026 12:00:00',
@@ -359,8 +356,7 @@ final class OrderPageStoreTest extends KirbyTestCase
                 'discounts' => [],
             ]],
         ]);
-        $values = $page->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($values);
+        $values = (new OrderViewController($page))->versions()['latest'];
         $orderItems = $values[strtolower(OrderPagePanel::handle('orderItems'))] ?? null;
         $this->assertIsArray($orderItems);
         $orderItem = $orderItems[0] ?? null;
@@ -490,8 +486,7 @@ final class OrderPageStoreTest extends KirbyTestCase
                 'errorCode' => null,
             ]],
         ]);
-        $values = $page->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($values);
+        $values = (new OrderViewController($page))->versions()['latest'];
         $orderItems = $values[strtolower(OrderPagePanel::handle('orderItems'))] ?? null;
         $this->assertIsArray($orderItems);
         $orderItem = $orderItems[0] ?? null;
@@ -900,8 +895,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame('complete', $tax['calculationStatus']);
         $this->assertSame('0.00', $tax['amount']);
 
-        $values = $updated->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($values);
+        $values = (new OrderViewController($updated))->versions()['latest'];
         $customerSummary = OrderData::map(
             $values[strtolower(OrderPagePanel::handle('customerSummary'))] ?? null,
         );
@@ -1027,8 +1021,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         ]);
         $panel = $page->panel();
         $this->assertInstanceOf(OrderPagePanel::class, $panel);
-        $values = $panel->versions()['latest'] ?? null;
-        $this->assertIsArray($values);
+        $values = (new OrderViewController($page))->versions()['latest'];
         $this->assertSame(
             'The card was declined.',
             $values[strtolower(OrderPagePanel::handle('paymentFailureMessage'))] ?? null,
@@ -1050,8 +1043,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             ...$data,
             'payment' => $paymentWithoutMessage->toArray(),
         ]);
-        $values = $page->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($values);
+        $values = (new OrderViewController($page))->versions()['latest'];
         $this->assertSame(
             'Not provided',
             $values[strtolower(OrderPagePanel::handle('paymentFailureMessage'))] ?? null,
@@ -1183,8 +1175,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         );
         $this->assertSame(['positive', 'positive', 'negative', 'negative'], array_column($overviewStats->reports(), 'theme'));
 
-        $values = $page->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($values);
+        $values = (new OrderViewController($page))->versions()['latest'];
         $this->assertSame(
             '€32.00',
             $values[strtolower(OrderPagePanel::handle('formattedPaymentAmount'))] ?? null,

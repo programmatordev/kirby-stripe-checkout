@@ -35,6 +35,7 @@ use ProgrammatorDev\StripeCheckout\Panel\OrderAttentionFilter;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListing;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListQuery;
 use ProgrammatorDev\StripeCheckout\Panel\OrdersPresenter;
+use ProgrammatorDev\StripeCheckout\Panel\OrderViewController;
 use ProgrammatorDev\StripeCheckout\Panel\OverviewPresenter;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -304,14 +305,13 @@ final class OrderListingTest extends KirbyTestCase
             date_default_timezone_set('Europe/Lisbon');
             $orders = OrdersPresenter::present($this->kirby);
             $overview = OverviewPresenter::present($this->kirby)['sections']['successfulOrders'];
-            $detail = $orderPage->panel()->versions()['latest'] ?? null;
+            $detail = (new OrderViewController($orderPage))->versions()['latest'];
         } finally {
             date_default_timezone_set($previousTimezone);
         }
 
         $this->assertSame('01 jul. 2026 23:30', $orders['rows'][0]['createdAt']);
         $this->assertSame('02 jul. 2026 00:59', $overview['rows'][0]['confirmedAt'] ?? null);
-        $this->assertIsArray($detail);
         $this->assertSame('02 jul. 2026 00:59:48', $detail[strtolower(OrderPagePanel::handle('formattedPaidAt'))] ?? null);
     }
 
