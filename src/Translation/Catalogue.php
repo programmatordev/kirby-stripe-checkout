@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Translation;
 
 use Kirby\Cms\App;
+use Kirby\Toolkit\I18n;
 use Throwable;
 
 /**
- * Loads the bundled catalogues and resolves storefront messages with site overrides.
+ * Loads the bundled catalogues and resolves storefront and Panel translations.
  *
  * @internal
  */
@@ -41,6 +42,14 @@ final class Catalogue
         }
 
         return self::bundled()['en'][$key];
+    }
+
+    public static function translatePanel(string $suffix): string
+    {
+        // Passing the suffix as a fallback to Kirby would bypass its fallback languages.
+        $translation = I18n::translate(self::PREFIX . $suffix);
+
+        return is_string($translation) ? $translation : $suffix;
     }
 
     /** @return array<string, array<string, string>> */

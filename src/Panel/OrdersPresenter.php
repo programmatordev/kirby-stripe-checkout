@@ -8,7 +8,6 @@ use BackedEnum;
 use InvalidArgumentException;
 use Kirby\Cms\App;
 use Kirby\Http\Request\Query;
-use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
@@ -32,7 +31,7 @@ final class OrdersPresenter
         } catch (InvalidArgumentException|OrderQueryException $error) {
             $code = $error instanceof OrderQueryException ? $error->errorCode() : OrderErrorCode::SEARCH_UNAVAILABLE;
             $response = [
-                'loadError' => self::translate('error.' . $code),
+                'loadError' => Catalogue::translatePanel('error.' . $code),
                 'rows' => [],
             ];
 
@@ -156,22 +155,15 @@ final class OrdersPresenter
 
         foreach ($cases as $case) {
             $options[] = [
-                'text' => self::translate('orders.index.option.' . $group . '.' . $case->value),
+                'text' => Catalogue::translatePanel('orders.index.option.' . $group . '.' . $case->value),
                 'value' => $case->value,
             ];
         }
 
         return [
             'type' => 'multiselect',
-            'label' => self::translate('orders.' . $label),
+            'label' => Catalogue::translatePanel('orders.' . $label),
             'options' => $options,
         ];
-    }
-
-    private static function translate(string $key): string
-    {
-        $translation = I18n::translate(Catalogue::PREFIX . $key);
-
-        return is_string($translation) ? $translation : $key;
     }
 }

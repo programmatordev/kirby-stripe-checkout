@@ -115,7 +115,7 @@ final class OrderPagePanel extends Page
         return [
             self::statusReport(
                 name: 'checkoutStatus',
-                value: self::translate('orders.index.option.checkout.' . $checkoutStatus->value),
+                value: Catalogue::translatePanel('orders.index.option.checkout.' . $checkoutStatus->value),
                 theme: match ($checkoutStatus) {
                     CheckoutStatus::Complete => 'positive',
                     CheckoutStatus::CreationFailed => 'negative',
@@ -125,7 +125,7 @@ final class OrderPagePanel extends Page
             ),
             self::statusReport(
                 name: 'paymentStatus',
-                value: self::translate('orders.index.option.payment.' . $paymentStatus->value),
+                value: Catalogue::translatePanel('orders.index.option.payment.' . $paymentStatus->value),
                 theme: match ($paymentStatus) {
                     PaymentStatus::Paid, PaymentStatus::NoPaymentRequired => 'positive',
                     PaymentStatus::Failed => 'negative',
@@ -136,9 +136,9 @@ final class OrderPagePanel extends Page
             self::statusReport(
                 name: 'refundStatus',
                 value: match (true) {
-                    $refundApplicable === false => self::translate('orders.status.notApplicable'),
-                    $refundRequiresAction => self::translate('orders.fields.refundRequiresAction'),
-                    default => self::translate('orders.index.option.refundFilter.' . $refundStatus->value),
+                    $refundApplicable === false => Catalogue::translatePanel('orders.status.notApplicable'),
+                    $refundRequiresAction => Catalogue::translatePanel('orders.fields.refundRequiresAction'),
+                    default => Catalogue::translatePanel('orders.index.option.refundFilter.' . $refundStatus->value),
                 },
                 theme: match (true) {
                     $refundApplicable === false => 'passive',
@@ -152,8 +152,8 @@ final class OrderPagePanel extends Page
             self::statusReport(
                 name: 'disputeStatus',
                 value: $disputeApplicable
-                    ? self::translate('orders.index.option.disputeFilter.' . $disputeStatus->value)
-                    : self::translate('orders.status.notApplicable'),
+                    ? Catalogue::translatePanel('orders.index.option.disputeFilter.' . $disputeStatus->value)
+                    : Catalogue::translatePanel('orders.status.notApplicable'),
                 theme: match (true) {
                     $disputeApplicable === false => 'passive',
                     in_array($disputeStatus, [DisputeStatus::None, DisputeStatus::ResolvedFavorable], true) => 'positive',
@@ -302,7 +302,7 @@ final class OrderPagePanel extends Page
         $formattedPaymentFailedAt = self::formattedDate($order['paymentFailedAt'] ?? null, $panelLocale);
         $failureMessage = OrderData::nullableString($payment['failureMessage'] ?? null);
         $paymentFailureMessage = $failureMessage === null || $failureMessage === ''
-            ? self::translate('orders.paymentFailures.notProvided')
+            ? Catalogue::translatePanel('orders.paymentFailures.notProvided')
             : $failureMessage;
         $refundedTotal = OrderData::nullableString($order['refundedTotal'] ?? null);
         $userUuid = OrderData::nullableString($order['userUuid'] ?? null);
@@ -463,13 +463,13 @@ final class OrderPagePanel extends Page
         }
 
         return match ([$field, $value]) {
-            ['credentialMode', 'test'] => self::translate('credentialMode.test'),
-            ['credentialMode', 'live'] => self::translate('credentialMode.live'),
-            ['credentialMode', 'unknown'] => self::translate('credentialMode.unknown'),
-            ['source', 'cart'] => self::translate('orders.checkoutSources.cart'),
-            ['source', 'direct'] => self::translate('orders.checkoutSources.direct'),
-            ['uiMode', 'hosted'] => self::translate('settings.uiMode.hosted'),
-            ['uiMode', 'embedded'] => self::translate('settings.uiMode.embedded'),
+            ['credentialMode', 'test'] => Catalogue::translatePanel('credentialMode.test'),
+            ['credentialMode', 'live'] => Catalogue::translatePanel('credentialMode.live'),
+            ['credentialMode', 'unknown'] => Catalogue::translatePanel('credentialMode.unknown'),
+            ['source', 'cart'] => Catalogue::translatePanel('orders.checkoutSources.cart'),
+            ['source', 'direct'] => Catalogue::translatePanel('orders.checkoutSources.direct'),
+            ['uiMode', 'hosted'] => Catalogue::translatePanel('settings.uiMode.hosted'),
+            ['uiMode', 'embedded'] => Catalogue::translatePanel('settings.uiMode.embedded'),
             default => $value,
         };
     }
@@ -481,7 +481,7 @@ final class OrderPagePanel extends Page
         $value = OrderData::nullableString($value);
 
         return $value === 'accepted'
-            ? self::translate('orders.consent.accepted')
+            ? Catalogue::translatePanel('orders.consent.accepted')
             : $value;
     }
 
@@ -490,8 +490,8 @@ final class OrderPagePanel extends Page
         $value = OrderData::nullableString($value);
 
         return match ($value) {
-            'opt_in' => self::translate('orders.consent.optedIn'),
-            'opt_out' => self::translate('orders.consent.optedOut'),
+            'opt_in' => Catalogue::translatePanel('orders.consent.optedIn'),
+            'opt_out' => Catalogue::translatePanel('orders.consent.optedOut'),
             default => $value,
         };
     }
@@ -502,8 +502,8 @@ final class OrderPagePanel extends Page
 
         // Preserve unknown Stripe method types instead of hiding future provider values.
         return match ($value) {
-            'card' => self::translate('orders.paymentMethods.card'),
-            'sepa_debit' => self::translate('orders.paymentMethods.sepaDebit'),
+            'card' => Catalogue::translatePanel('orders.paymentMethods.card'),
+            'sepa_debit' => Catalogue::translatePanel('orders.paymentMethods.sepaDebit'),
             default => $value,
         };
     }
@@ -513,7 +513,7 @@ final class OrderPagePanel extends Page
     {
         return [
             'label' => $value,
-            'value' => self::translate('orders.fields.' . $name),
+            'value' => Catalogue::translatePanel('orders.fields.' . $name),
             'icon' => match ($theme) {
                 'positive' => 'check',
                 'negative', 'notice' => 'alert',
@@ -539,13 +539,6 @@ final class OrderPagePanel extends Page
         $modePath = $credentialMode === CredentialMode::Test ? 'test/' : '';
 
         return 'https://dashboard.stripe.com/' . $modePath . 'checkout/sessions/' . rawurlencode($stripeCheckoutSessionId);
-    }
-
-    private static function translate(string $suffix): string
-    {
-        $translation = I18n::translate(Catalogue::PREFIX . $suffix);
-
-        return is_string($translation) ? $translation : $suffix;
     }
 
     /** @param array<string, string> $values */
@@ -909,7 +902,7 @@ final class OrderPagePanel extends Page
             default => $minimum . '–' . $maximum,
         };
         $count = $maximum ?? $minimum;
-        $unitLabel = self::translate('orders.deliveryUnits.' . $unit . '.' . ($count === 1 ? 'one' : 'other'));
+        $unitLabel = Catalogue::translatePanel('orders.deliveryUnits.' . $unit . '.' . ($count === 1 ? 'one' : 'other'));
 
         return $range . ' ' . $unitLabel;
     }
@@ -1099,7 +1092,7 @@ final class OrderPagePanel extends Page
         }
 
         $translationKey = 'orders.' . $group . '.' . $value;
-        $translation = self::translate($translationKey);
+        $translation = Catalogue::translatePanel($translationKey);
 
         // Provider vocabularies can grow before the plugin adds a dedicated label.
         return $translation === $translationKey ? $value : $translation;

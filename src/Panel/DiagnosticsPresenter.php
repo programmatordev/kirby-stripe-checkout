@@ -162,7 +162,7 @@ final class DiagnosticsPresenter
 
         return [
             'summary' => [
-                'headline' => self::translate('diagnostics.summary.label'),
+                'headline' => Catalogue::translatePanel('diagnostics.summary.label'),
                 'reports' => self::summaryReports($localReport, $remoteReport),
             ],
             'sections' => $sections,
@@ -181,7 +181,7 @@ final class DiagnosticsPresenter
 
         foreach (['mode', 'configuredMode', 'providerMode'] as $contextKey) {
             if (isset($context[$contextKey])) {
-                $context[$contextKey] = self::translate('credentialMode.' . $context[$contextKey]);
+                $context[$contextKey] = Catalogue::translatePanel('credentialMode.' . $context[$contextKey]);
             }
         }
 
@@ -197,8 +197,8 @@ final class DiagnosticsPresenter
             kirby: $kirby,
             id: $idPrefix . $diagnosticCheck->code(),
             label: in_array($diagnosticCheck->code(), self::DESTINATION_CHECKS, true)
-                ? self::translate('settings.' . $diagnosticCheck->code() . '.label')
-                : self::translate('diagnostics.' . self::baseCheckCode($diagnosticCheck)),
+                ? Catalogue::translatePanel('settings.' . $diagnosticCheck->code() . '.label')
+                : Catalogue::translatePanel('diagnostics.' . self::baseCheckCode($diagnosticCheck)),
             message: self::template('diagnostics.' . $diagnosticCheck->messageKey(), $context),
             diagnosticStatus: $diagnosticCheck->status(),
             buttons: self::checkButtons($kirby, $diagnosticCheck, $isStripeServerConfigured, $housekeepingDialog),
@@ -226,8 +226,8 @@ final class DiagnosticsPresenter
             'dialog' => $disabled ? null : 'stripe-checkout/housekeeping/run',
             'disabled' => $disabled,
             'icon' => 'refresh',
-            'text' => self::translate('housekeeping.actions.run'),
-            'title' => $disabled ? self::translate('housekeeping.actions.runUnavailable') : null,
+            'text' => Catalogue::translatePanel('housekeeping.actions.run'),
+            'title' => $disabled ? Catalogue::translatePanel('housekeeping.actions.runUnavailable') : null,
         ];
     }
 
@@ -304,8 +304,8 @@ final class DiagnosticsPresenter
             'dialog' => $disabled ? null : 'stripe-checkout/diagnostics/run',
             'disabled' => $disabled,
             'icon' => 'refresh',
-            'text' => self::translate('diagnostics.actions.runRemote'),
-            'title' => $disabled ? self::translate('diagnostics.actions.runRemoteUnavailable') : null,
+            'text' => Catalogue::translatePanel('diagnostics.actions.runRemote'),
+            'title' => $disabled ? Catalogue::translatePanel('diagnostics.actions.runRemoteUnavailable') : null,
         ];
     }
 
@@ -313,7 +313,7 @@ final class DiagnosticsPresenter
     private static function remoteSummaryItem(App $kirby, ?DiagnosticReport $remoteReport): array
     {
         $message = $remoteReport === null
-            ? self::translate('diagnostics.remoteReport.never')
+            ? Catalogue::translatePanel('diagnostics.remoteReport.never')
             : self::template('diagnostics.remoteReport.ready', [
                 'checkedAt' => gmdate('Y-m-d H:i \U\T\C', $remoteReport->checkedAt()->getTimestamp()),
             ]);
@@ -321,7 +321,7 @@ final class DiagnosticsPresenter
         $item = self::item(
             kirby: $kirby,
             id: 'remote-summary',
-            label: self::translate('diagnostics.remoteSummary'),
+            label: Catalogue::translatePanel('diagnostics.remoteSummary'),
             message: $message,
             diagnosticStatus: DiagnosticStatus::Pass,
         );
@@ -341,7 +341,7 @@ final class DiagnosticsPresenter
     {
         return [
             'action' => $action,
-            'headline' => self::translate('diagnostics.groups.' . $name),
+            'headline' => Catalogue::translatePanel('diagnostics.groups.' . $name),
             'items' => $items,
             'name' => $name,
         ];
@@ -361,21 +361,21 @@ final class DiagnosticsPresenter
 
         return [
             self::summaryReport(
-                label: self::translate('diagnostics.summary.setup'),
+                label: Catalogue::translatePanel('diagnostics.summary.setup'),
                 diagnosticStatus: self::combinedStatus($setupChecks),
                 issueCount: self::issueCount($setupChecks),
             ),
             self::summaryReport(
-                label: self::translate('diagnostics.summary.stripeAccount'),
+                label: Catalogue::translatePanel('diagnostics.summary.stripeAccount'),
                 diagnosticStatus: self::combinedStatus($stripeChecks),
             ),
             self::summaryReport(
-                label: self::translate('diagnostics.summary.webhooks'),
+                label: Catalogue::translatePanel('diagnostics.summary.webhooks'),
                 diagnosticStatus: self::combinedStatus($webhookChecks),
                 issueCount: self::issueCount($webhookChecks),
             ),
             self::summaryReport(
-                label: self::translate('diagnostics.summary.operations'),
+                label: Catalogue::translatePanel('diagnostics.summary.operations'),
                 diagnosticStatus: self::combinedStatus($operationChecks),
                 issueCount: self::issueCount($operationChecks),
             ),
@@ -454,10 +454,10 @@ final class DiagnosticsPresenter
     private static function summaryValue(DiagnosticStatus $diagnosticStatus): string
     {
         return match ($diagnosticStatus) {
-            DiagnosticStatus::Pass => self::translate('diagnostics.summary.ready'),
-            DiagnosticStatus::Fail => self::translate('diagnostics.summary.failed'),
-            DiagnosticStatus::Warning => self::translate('diagnostics.summary.needsAttention'),
-            DiagnosticStatus::NotVerifiable => self::translate('diagnostics.summary.notChecked'),
+            DiagnosticStatus::Pass => Catalogue::translatePanel('diagnostics.summary.ready'),
+            DiagnosticStatus::Fail => Catalogue::translatePanel('diagnostics.summary.failed'),
+            DiagnosticStatus::Warning => Catalogue::translatePanel('diagnostics.summary.needsAttention'),
+            DiagnosticStatus::NotVerifiable => Catalogue::translatePanel('diagnostics.summary.notChecked'),
         };
     }
 
@@ -465,13 +465,6 @@ final class DiagnosticsPresenter
     private static function template(string $suffix, array $values): string
     {
         return I18n::template(Catalogue::PREFIX . $suffix, $values);
-    }
-
-    private static function translate(string $suffix): string
-    {
-        $translation = I18n::translate(Catalogue::PREFIX . $suffix);
-
-        return is_string($translation) ? $translation : $suffix;
     }
 
     private static function statusIcon(DiagnosticStatus $diagnosticStatus): string
@@ -522,7 +515,7 @@ final class DiagnosticsPresenter
             $diagnosticCheck->code() === 'housekeepingRun' && $housekeepingDialog !== null => [[
                 'dialog' => $housekeepingDialog,
                 'icon' => 'refresh',
-                'title' => self::translate('housekeeping.actions.run'),
+                'title' => Catalogue::translatePanel('housekeeping.actions.run'),
                 'variant' => 'filled',
             ]],
             $diagnosticCheck->code() === 'lifecycle'
@@ -566,8 +559,8 @@ final class DiagnosticsPresenter
         return [[
             'endpoint' => $endpoint,
             'icon' => 'refresh',
-            'successMessage' => self::translate($successMessage),
-            'title' => self::translate($label),
+            'successMessage' => Catalogue::translatePanel($successMessage),
+            'title' => Catalogue::translatePanel($label),
             'variant' => 'filled',
         ]];
     }
@@ -582,7 +575,7 @@ final class DiagnosticsPresenter
         return [[
             'icon' => 'cart',
             'link' => StripeCheckoutViewController::url('orders', ['attention' => $attentionFilter->value]),
-            'title' => self::translate('diagnostics.actions.viewAffectedOrders'),
+            'title' => Catalogue::translatePanel('diagnostics.actions.viewAffectedOrders'),
             'variant' => 'filled',
         ]];
     }
@@ -592,7 +585,7 @@ final class DiagnosticsPresenter
     {
         return self::stripeDashboardButton(
             link: self::STRIPE_API_KEYS_URL,
-            title: self::translate('diagnostics.actions.openStripeApiKeys'),
+            title: Catalogue::translatePanel('diagnostics.actions.openStripeApiKeys'),
         );
     }
 
@@ -601,7 +594,7 @@ final class DiagnosticsPresenter
     {
         return self::stripeDashboardButton(
             link: self::STRIPE_WEBHOOKS_URL,
-            title: self::translate('diagnostics.actions.openStripeWebhooks'),
+            title: Catalogue::translatePanel('diagnostics.actions.openStripeWebhooks'),
         );
     }
 
@@ -628,7 +621,7 @@ final class DiagnosticsPresenter
         return [[
             'icon' => 'settings',
             'link' => StripeCheckoutViewController::url('settings'),
-            'title' => self::translate('diagnostics.actions.openSettings'),
+            'title' => Catalogue::translatePanel('diagnostics.actions.openSettings'),
             'variant' => 'filled',
         ]];
     }

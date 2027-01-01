@@ -9,7 +9,6 @@ use Kirby\Cms\App;
 use Kirby\Exception\Exception as KirbyException;
 use Kirby\Exception\PermissionException;
 use Kirby\Panel\Ui\Button\ViewButton;
-use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
@@ -38,7 +37,7 @@ final class StripeCheckoutArea
     public static function definition(App $kirby): array
     {
         return [
-            'label' => self::translate('area.label'),
+            'label' => Catalogue::translatePanel('area.label'),
             'icon' => 'credit-card',
             // Kirby collects named buttons from every area, but renders this one only where a blueprint references it.
             'buttons' => [
@@ -148,7 +147,7 @@ final class StripeCheckoutArea
     {
         return [
             'component' => 'k-error-view',
-            'title' => self::translate('area.label'),
+            'title' => Catalogue::translatePanel('area.label'),
             'props' => [
                 'error' => self::failureMessage($error),
                 'layout' => 'inside',
@@ -269,7 +268,7 @@ final class StripeCheckoutArea
 
         if ((new RuntimeFactory($kirby))->hasStripeServerKey() === false) {
             throw new KirbyException(
-                message: self::translate('diagnostics.actions.runRemoteUnavailable'),
+                message: Catalogue::translatePanel('diagnostics.actions.runRemoteUnavailable'),
                 httpCode: self::HTTP_CONFLICT,
             );
         }
@@ -278,10 +277,10 @@ final class StripeCheckoutArea
             'component' => 'k-text-dialog',
             'props' => [
                 'size' => 'medium',
-                'text' => self::translate('diagnostics.actions.runRemoteConfirm'),
+                'text' => Catalogue::translatePanel('diagnostics.actions.runRemoteConfirm'),
                 'submitButton' => [
                     'icon' => 'refresh',
-                    'text' => self::translate('diagnostics.actions.runRemote'),
+                    'text' => Catalogue::translatePanel('diagnostics.actions.runRemote'),
                 ],
             ],
         ];
@@ -295,12 +294,12 @@ final class StripeCheckoutArea
 
         if ($response['status'] === 'success') {
             return [
-                'message' => self::translate('diagnostics.actions.runRemoteSucceeded'),
+                'message' => Catalogue::translatePanel('diagnostics.actions.runRemoteSucceeded'),
             ];
         }
 
         throw new KirbyException(
-            message: self::translate('diagnostics.actions.runRemoteFailed'),
+            message: Catalogue::translatePanel('diagnostics.actions.runRemoteFailed'),
             httpCode: $response['code'],
         );
     }
@@ -313,7 +312,7 @@ final class StripeCheckoutArea
 
         if ((new RuntimeFactory($kirby))->hasValidHousekeepingBatchSize() === false) {
             throw new KirbyException(
-                message: self::translate('housekeeping.actions.runUnavailable'),
+                message: Catalogue::translatePanel('housekeeping.actions.runUnavailable'),
                 httpCode: self::HTTP_CONFLICT,
             );
         }
@@ -322,10 +321,10 @@ final class StripeCheckoutArea
             'component' => 'k-text-dialog',
             'props' => [
                 'size' => 'medium',
-                'text' => self::translate('housekeeping.actions.runConfirm'),
+                'text' => Catalogue::translatePanel('housekeeping.actions.runConfirm'),
                 'submitButton' => [
                     'icon' => 'refresh',
-                    'text' => self::translate('housekeeping.actions.run'),
+                    'text' => Catalogue::translatePanel('housekeeping.actions.run'),
                 ],
                 'theme' => 'notice',
             ],
@@ -341,13 +340,13 @@ final class StripeCheckoutArea
 
         if ($response['status'] === 'success') {
             return [
-                'message' => self::translate('housekeeping.actions.runSucceeded'),
+                'message' => Catalogue::translatePanel('housekeeping.actions.runSucceeded'),
             ];
         }
 
         if ($response['status'] === 'partial_failure') {
             return [
-                'message' => self::translate(($response['error']['code'] ?? null) === HousekeepingErrorCode::SETTINGS_UNAVAILABLE
+                'message' => Catalogue::translatePanel(($response['error']['code'] ?? null) === HousekeepingErrorCode::SETTINGS_UNAVAILABLE
                     ? 'housekeeping.actions.settingsUnavailable'
                     : 'housekeeping.actions.runPartialFailure'),
             ];
@@ -356,7 +355,7 @@ final class StripeCheckoutArea
         $error = $response['error'];
 
         throw new KirbyException(
-            message: self::translate($error !== null && $error['code'] === HousekeepingErrorCode::LOCKED
+            message: Catalogue::translatePanel($error !== null && $error['code'] === HousekeepingErrorCode::LOCKED
                 ? 'housekeeping.actions.runLocked'
                 : 'housekeeping.actions.runFailed'),
             httpCode: $response['code'],
@@ -373,7 +372,7 @@ final class StripeCheckoutArea
 
         if ($unavailableReason !== null) {
             throw new KirbyException(
-                message: self::translate($unavailableReason),
+                message: Catalogue::translatePanel($unavailableReason),
                 httpCode: self::HTTP_CONFLICT,
             );
         }
@@ -382,10 +381,10 @@ final class StripeCheckoutArea
             'component' => 'k-text-dialog',
             'props' => [
                 'size' => 'medium',
-                'text' => self::translate('orders.actions.syncConfirm'),
+                'text' => Catalogue::translatePanel('orders.actions.syncConfirm'),
                 'submitButton' => [
                     'icon' => 'refresh',
-                    'text' => self::translate('orders.actions.sync'),
+                    'text' => Catalogue::translatePanel('orders.actions.sync'),
                 ],
             ],
         ];
@@ -400,8 +399,8 @@ final class StripeCheckoutArea
 
         if ($response['status'] === 'success') {
             $message = ($response['result']['outcome'] ?? null) === 'updated'
-                ? self::translate('orders.actions.syncUpdated')
-                : self::translate('orders.actions.syncUnchanged');
+                ? Catalogue::translatePanel('orders.actions.syncUpdated')
+                : Catalogue::translatePanel('orders.actions.syncUnchanged');
 
             return [
                 'message' => $message,
@@ -411,7 +410,7 @@ final class StripeCheckoutArea
         $retryable = $response['error']['retryable'] ?? false;
 
         throw new KirbyException(
-            message: self::translate($retryable
+            message: Catalogue::translatePanel($retryable
                 ? 'orders.actions.syncRetryableFailure'
                 : 'orders.actions.syncFailure'),
             httpCode: $response['code'],
@@ -426,7 +425,7 @@ final class StripeCheckoutArea
 
         if (self::isOrderManuallyDeletable($kirby, $orderId) === false) {
             throw new KirbyException(
-                message: self::translate('orders.actions.deleteUnavailable'),
+                message: Catalogue::translatePanel('orders.actions.deleteUnavailable'),
                 httpCode: self::HTTP_CONFLICT,
             );
         }
@@ -434,7 +433,7 @@ final class StripeCheckoutArea
         return [
             'component' => 'k-remove-dialog',
             'props' => [
-                'text' => self::translate('orders.actions.deleteConfirm'),
+                'text' => Catalogue::translatePanel('orders.actions.deleteConfirm'),
             ],
         ];
     }
@@ -449,7 +448,7 @@ final class StripeCheckoutArea
         if ($response['status'] === 'success') {
             return [
                 'event' => 'page.delete',
-                'message' => self::translate('orders.actions.deleteSucceeded'),
+                'message' => Catalogue::translatePanel('orders.actions.deleteSucceeded'),
                 'redirect' => StripeCheckoutViewController::url('orders'),
             ];
         }
@@ -457,7 +456,7 @@ final class StripeCheckoutArea
         $retryable = $response['error']['retryable'] ?? false;
 
         throw new KirbyException(
-            message: self::translate($retryable
+            message: Catalogue::translatePanel($retryable
                 ? 'orders.actions.deleteRetryableFailure'
                 : 'orders.actions.deleteUnavailable'),
             httpCode: $response['code'],
@@ -473,7 +472,7 @@ final class StripeCheckoutArea
 
         if ($items === []) {
             throw new KirbyException(
-                message: self::translate('orders.actions.retryLifecycleDeliveryUnavailable'),
+                message: Catalogue::translatePanel('orders.actions.retryLifecycleDeliveryUnavailable'),
                 httpCode: self::HTTP_CONFLICT,
             );
         }
@@ -482,13 +481,13 @@ final class StripeCheckoutArea
             'component' => 'k-model-picker-dialog',
             'props' => [
                 'hasSearch' => false,
-                'help' => self::translate('orders.actions.retryLifecycleDeliveryConfirm'),
+                'help' => Catalogue::translatePanel('orders.actions.retryLifecycleDeliveryConfirm'),
                 'items' => $items,
                 'multiple' => false,
                 'size' => 'large',
                 'submitButton' => [
                     'icon' => 'refresh',
-                    'text' => self::translate('orders.actions.retryLifecycleDelivery'),
+                    'text' => Catalogue::translatePanel('orders.actions.retryLifecycleDelivery'),
                 ],
                 'theme' => 'notice',
                 'value' => count($items) === 1 ? [$items[0]['id']] : [],
@@ -504,7 +503,7 @@ final class StripeCheckoutArea
 
         if (is_array($ids) === false || count($ids) !== 1 || is_string($ids[0] ?? null) === false) {
             throw new KirbyException(
-                message: self::translate('orders.actions.retryLifecycleDeliverySelect'),
+                message: Catalogue::translatePanel('orders.actions.retryLifecycleDeliverySelect'),
                 httpCode: self::HTTP_BAD_REQUEST,
             );
         }
@@ -513,14 +512,14 @@ final class StripeCheckoutArea
 
         if ($response['status'] === 'success') {
             return [
-                'message' => self::translate('orders.actions.retryLifecycleDeliverySucceeded'),
+                'message' => Catalogue::translatePanel('orders.actions.retryLifecycleDeliverySucceeded'),
             ];
         }
 
         $retryable = $response['error']['retryable'] ?? false;
 
         throw new KirbyException(
-            message: self::translate($retryable
+            message: Catalogue::translatePanel($retryable
                 ? 'orders.actions.retryLifecycleDeliveryRetryableFailure'
                 : 'orders.actions.retryLifecycleDeliveryFailure'),
             httpCode: $response['code'],
@@ -609,15 +608,8 @@ final class StripeCheckoutArea
 
     private static function failureMessage(ConfigurationException $error): string
     {
-        $message = self::translate('error.' . $error->errorCode());
+        $message = Catalogue::translatePanel('error.' . $error->errorCode());
 
         return $error->path() === null ? $message : $message . ' (' . $error->path() . ')';
-    }
-
-    private static function translate(string $suffix): string
-    {
-        $translation = I18n::translate(Catalogue::PREFIX . $suffix);
-
-        return is_string($translation) ? $translation : $suffix;
     }
 }

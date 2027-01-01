@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace ProgrammatorDev\StripeCheckout\Test\Unit\Translation;
 
-use Kirby\Toolkit\I18n;
 use PHPUnit\Framework\TestCase;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationResolver;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
@@ -39,20 +38,12 @@ final class CatalogueTest extends TestCase
 
         try {
             $environment->app()->setCurrentTranslation('pt');
-            $this->assertSame(
-                'Configuração',
-                I18n::translate(Catalogue::PREFIX . 'tabs.settings'),
-            );
+            $this->assertSame('Configuração', Catalogue::translatePanel('tabs.settings'));
 
             $environment->app()->setCurrentTranslation('fr');
-            $this->assertSame(
-                'Paiement Stripe',
-                I18n::translate(Catalogue::PREFIX . 'area.label'),
-            );
-            $this->assertSame(
-                'Settings',
-                I18n::translate(Catalogue::PREFIX . 'tabs.settings'),
-            );
+            $this->assertSame('Paiement Stripe', Catalogue::translatePanel('area.label'));
+            $this->assertSame('Settings', Catalogue::translatePanel('tabs.settings'));
+            $this->assertSame('unknown.key', Catalogue::translatePanel('unknown.key'));
         } finally {
             $environment->close();
         }

@@ -6,7 +6,6 @@ namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use DateTimeImmutable;
 use Kirby\Cms\App;
-use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Money\MoneyFormatter;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
@@ -36,31 +35,31 @@ final readonly class OrderTable
     ): array {
         return [
             'title' => [
-                'label' => self::translate('orders.fields.orderNumber'),
+                'label' => Catalogue::translatePanel('orders.fields.orderNumber'),
                 'mobile' => true,
                 'type' => 'url',
             ],
             // Text preserves the store timezone. Kirby's date preview formats in the browser's timezone.
             $dateField => [
-                'label' => self::translate($dateLabelKey),
+                'label' => Catalogue::translatePanel($dateLabelKey),
                 'mobile' => $mobileColumn === $dateField,
                 'type' => 'text',
                 'width' => '1/6',
             ],
             'customer' => [
-                'label' => self::translate('orders.fields.customer'),
+                'label' => Catalogue::translatePanel('orders.fields.customer'),
                 'type' => 'text',
                 'width' => '1/4',
             ],
             'status' => [
-                'label' => self::translate('orders.fields.status'),
+                'label' => Catalogue::translatePanel('orders.fields.status'),
                 'mobile' => $mobileColumn === 'status',
                 'type' => 'stripe-checkout-order-state',
                 'width' => '1/5',
             ],
             'total' => [
                 'align' => 'right',
-                'label' => self::translate('orders.fields.total'),
+                'label' => Catalogue::translatePanel('orders.fields.total'),
                 'mobile' => $mobileColumn === 'total',
                 'width' => '1/8',
             ],
@@ -96,7 +95,7 @@ final readonly class OrderTable
         if ($checkoutStatus !== CheckoutStatus::Complete) {
             return [[
                 'key' => 'checkout-' . $checkoutStatus->value,
-                'text' => self::translate('orders.index.option.checkout.' . $checkoutStatus->value),
+                'text' => Catalogue::translatePanel('orders.index.option.checkout.' . $checkoutStatus->value),
                 'theme' => match ($checkoutStatus) {
                     CheckoutStatus::CreationFailed => 'negative',
                     CheckoutStatus::CreationUncertain,
@@ -110,7 +109,7 @@ final readonly class OrderTable
         // Show the payment status first. Add refund and dispute tags only when they apply.
         $tags = [[
             'key' => 'payment-' . $paymentStatus->value,
-            'text' => self::translate('orders.index.status.payment.' . $paymentStatus->value),
+            'text' => Catalogue::translatePanel('orders.index.status.payment.' . $paymentStatus->value),
             'theme' => match ($paymentStatus) {
                 PaymentStatus::Paid,
                 PaymentStatus::NoPaymentRequired => 'positive',
@@ -125,7 +124,7 @@ final readonly class OrderTable
         if ($refundStatus !== RefundStatus::None) {
             $tags[] = [
                 'key' => 'refund-' . $refundStatus->value,
-                'text' => self::translate('orders.index.status.refund.' . $refundStatus->value),
+                'text' => Catalogue::translatePanel('orders.index.status.refund.' . $refundStatus->value),
                 'theme' => match ($refundStatus) {
                     RefundStatus::Pending,
                     RefundStatus::Partial => 'notice',
@@ -140,7 +139,7 @@ final readonly class OrderTable
         if ($disputeStatus !== DisputeStatus::None) {
             $tags[] = [
                 'key' => 'dispute-' . $disputeStatus->value,
-                'text' => self::translate('orders.index.status.dispute.' . $disputeStatus->value),
+                'text' => Catalogue::translatePanel('orders.index.status.dispute.' . $disputeStatus->value),
                 'theme' => match ($disputeStatus) {
                     DisputeStatus::NeedsResponse,
                     DisputeStatus::ResolvedLost => 'negative',
@@ -152,12 +151,5 @@ final readonly class OrderTable
         }
 
         return $tags;
-    }
-
-    private static function translate(string $key): string
-    {
-        $translation = I18n::translate(Catalogue::PREFIX . $key);
-
-        return is_string($translation) ? $translation : $key;
     }
 }

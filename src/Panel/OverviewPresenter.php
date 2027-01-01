@@ -11,7 +11,6 @@ use Brick\Money\AbstractMoney;
 use Brick\Money\Context\DefaultContext;
 use DateTimeImmutable;
 use Kirby\Cms\App;
-use Kirby\Toolkit\I18n;
 use NumberFormatter;
 use ProgrammatorDev\StripeCheckout\Money\MoneyFormatter;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
@@ -42,7 +41,7 @@ final class OverviewPresenter
             $overviewOrders = (new OrderListing($kirby))->overview($asOf ?? new DateTimeImmutable());
         } catch (OrderQueryException $error) {
             return [
-                'loadError' => self::translate('error.' . $error->errorCode()),
+                'loadError' => Catalogue::translatePanel('error.' . $error->errorCode()),
                 'stats' => [],
                 'sections' => [],
             ];
@@ -109,7 +108,7 @@ final class OverviewPresenter
             ?string $currency = null,
             bool $colorize = true,
         ) use ($moneyFormatter, $panelLocale, $numberFormatter, $percentFormatter): array {
-            $label = self::translate('overview.stats.' . $key);
+            $label = Catalogue::translatePanel('overview.stats.' . $key);
 
             return [
                 'label' => $currency === null ? $label : $label . ' (' . $currency . ')',
@@ -163,7 +162,7 @@ final class OverviewPresenter
         $previous = BigRational::of($previous ?? 0);
 
         if ($previous->isZero()) {
-            return $current->isZero() ? [] : ['info' => self::translate('overview.stats.noPreviousActivity')];
+            return $current->isZero() ? [] : ['info' => Catalogue::translatePanel('overview.stats.noPreviousActivity')];
         }
 
         $change = $current->minus($previous)->dividedBy($previous)->toScale(3, RoundingMode::HalfUp);
@@ -173,12 +172,5 @@ final class OverviewPresenter
         return $colorize && $change->isZero() === false
             ? ['info' => $info, 'theme' => $change->isPositive() ? 'positive' : 'negative']
             : ['info' => $info];
-    }
-
-    private static function translate(string $key): string
-    {
-        $translation = I18n::translate(Catalogue::PREFIX . $key);
-
-        return is_string($translation) ? $translation : $key;
     }
 }
