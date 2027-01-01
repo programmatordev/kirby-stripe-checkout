@@ -14,7 +14,7 @@ use ProgrammatorDev\StripeCheckout\Configuration\Defaults;
 use ProgrammatorDev\StripeCheckout\Kirby\PluginPermissions;
 use ProgrammatorDev\StripeCheckout\Kirby\SettingsBlueprint;
 use ProgrammatorDev\StripeCheckout\Kirby\StripeCheckoutPageStore;
-use ProgrammatorDev\StripeCheckout\Panel\DiagnosticsSection;
+use ProgrammatorDev\StripeCheckout\Panel\DiagnosticsPresenter;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
 use ProgrammatorDev\StripeCheckout\Test\Support\TestWorkspace;
@@ -92,7 +92,7 @@ final class PanelAreaTest extends KirbyTestCase
             'diagnostics.read' => true,
             'housekeeping.run' => true,
         ]);
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $stripeAction = $sections['stripe']['action'];
         $housekeepingAction = $sections['operations']['action'];
         $this->assertNotNull($stripeAction);
@@ -115,7 +115,7 @@ final class PanelAreaTest extends KirbyTestCase
                 'housekeeping' => ['batchSize' => 0],
             ],
         ]);
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $stripeAction = $sections['stripe']['action'];
         $housekeepingAction = $sections['operations']['action'];
         $this->assertNotNull($stripeAction);
@@ -136,7 +136,7 @@ final class PanelAreaTest extends KirbyTestCase
             'diagnostics.read' => true,
             'housekeeping.run' => false,
         ]);
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
 
         $this->assertNull($sections['operations']['action']);
         $attention = array_column($sections['attention']['items'], null, 'id');
@@ -222,40 +222,52 @@ final class PanelAreaTest extends KirbyTestCase
         );
     }
 
-    public function testRegisteredDiagnosticsTabKeepsOperationalActionsInTheirSections(): void
+    public function testDiagnosticsTabOffersPermittedActionsWithoutSettingsUpdateAccess(): void
     {
-        $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(
+        $this->restartWithPermissions(
+            permissions: [
+                'settings.read' => true,
+                'settings.update' => false,
+                'diagnostics.read' => true,
+                'housekeeping.run' => true,
+            ],
             options: [
                 'programmatordev.stripe-checkout' => [
                     'stripe' => ['secretKey' => 'sk_test_panel_diagnostics'],
                 ],
             ],
-            users: [[
-                'id' => 'panel-admin',
-                'email' => 'panel-admin@example.com',
-                'role' => 'admin',
-            ]],
-            impersonate: 'panel-admin',
-            request: [
-                'method' => 'GET',
-                'query' => [
-                    '_json' => '1',
-                    'tab' => 'diagnostics',
-                ],
-                'url' => 'https://kirby-stripe-checkout.test/panel/stripe-checkout?tab=diagnostics',
-            ],
+            tab: 'diagnostics',
         );
-        $this->kirby = $this->environment->app();
         $response = $this->panelRequest('stripe-checkout');
 
         $this->assertSame(200, $response->code());
-        /** @var array{view: array{props: array{buttons: list<array{props: array{text?: string, dialog?: string}}>}}} $body */
+        /**
+         * @var array{view: array{props: array{
+         *     buttons: list<array{props: array{text?: string}}>,
+         *     tab: array{columns: array<array{fields: array<string, array<string, mixed>>}>},
+         *     versions: array<string, array<string, mixed>>
+         * }}} $body
+         */
         $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
-        $buttons = $body['view']['props']['buttons'];
+        $props = $body['view']['props'];
+        $fields = array_merge(...array_column($props['tab']['columns'], 'fields'));
+        $diagnostics = $fields['diagnostics'];
+        $this->assertSame('stripe-checkout-diagnostics', $diagnostics['type']);
+        $this->assertNotEmpty($diagnostics['summary']);
+        $this->assertIsArray($diagnostics['sections']);
+        $actions = array_column($diagnostics['sections'], 'action', 'name');
+        $this->assertIsArray($actions['stripe']);
+        $this->assertIsArray($actions['operations']);
+        $this->assertFalse($actions['stripe']['disabled']);
+        $this->assertFalse($actions['operations']['disabled']);
+        $this->assertSame('stripe-checkout/diagnostics/run', $actions['stripe']['dialog']);
+        $this->assertSame('stripe-checkout/housekeeping/run', $actions['operations']['dialog']);
+        $this->assertArrayNotHasKey('diagnostics', $props['versions']['latest']);
+        $this->assertArrayNotHasKey('diagnostics', $props['versions']['changes']);
+
         $buttonLabels = array_map(
             static fn(array $button): mixed => $button['props']['text'] ?? null,
-            $buttons,
+            $props['buttons'],
         );
 
         $this->assertNotContains('Run Stripe diagnostics', $buttonLabels);
@@ -268,18 +280,20 @@ final class PanelAreaTest extends KirbyTestCase
             'settings.read' => true,
             'settings.update' => false,
             'diagnostics.read' => false,
-        ]);
+        ], tab: 'diagnostics');
         $blueprint = SettingsBlueprint::load($this->kirby);
         $view = $this->view();
-        /** @var array{tabs: list<array{name: string}>} $props */
+        /** @var array{tabs: list<array{name: string}>, tab: array{name: string}} $props */
         $props = $view['props'];
         /** @var array{access: bool, list: bool, read: bool, update: bool} $options */
         $options = $blueprint['options'];
 
         $this->assertSame('k-page-view', $view['component']);
         $this->assertSame(['settings'], array_column($props['tabs'], 'name'));
+        $this->assertSame('settings', $props['tab']['name']);
         $page = (new StripeCheckoutPageStore($this->kirby))->initialize();
         $this->assertNull($page->blueprint()->tab('overview'));
+        $this->assertNull($page->blueprint()->tab('diagnostics'));
         $this->assertTrue($options['access']);
         $this->assertFalse($options['list']);
         $this->assertTrue($options['read']);
@@ -685,6 +699,7 @@ final class PanelAreaTest extends KirbyTestCase
         array $permissions,
         array $options = [],
         bool $areaAccess = true,
+        string $tab = 'settings',
     ): void {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
@@ -709,9 +724,9 @@ final class PanelAreaTest extends KirbyTestCase
                 'method' => 'GET',
                 'query' => [
                     '_json' => '1',
-                    'tab' => 'settings',
+                    'tab' => $tab,
                 ],
-                'url' => 'https://kirby-stripe-checkout.test/panel/stripe-checkout?tab=settings',
+                'url' => 'https://kirby-stripe-checkout.test/panel/stripe-checkout?tab=' . $tab,
             ],
         );
         $this->kirby = $this->environment->app();

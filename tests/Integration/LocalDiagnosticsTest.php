@@ -29,7 +29,7 @@ use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\OrderCreationContext;
-use ProgrammatorDev\StripeCheckout\Panel\DiagnosticsSection;
+use ProgrammatorDev\StripeCheckout\Panel\DiagnosticsPresenter;
 use ProgrammatorDev\StripeCheckout\Plugin\RuntimeFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
@@ -44,7 +44,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 {
     public function testRendersHealthChecksWithoutSettingsSummary(): void
     {
-        $response = DiagnosticsSection::response($this->kirby);
+        $response = DiagnosticsPresenter::present($this->kirby);
         $sections = array_column($response['sections'], null, 'name');
         $attention = array_column($sections['attention']['items'], null, 'id');
         $system = array_column($sections['system']['items'], null, 'id');
@@ -154,7 +154,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame('destination.fallbackPhp', $checks['returnDestination']->messageKey());
         $this->assertSame([], $checks['returnDestination']->affectedOperations());
 
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $attention = array_column($sections['attention']['items'], null, 'id');
         $this->assertSame([], $attention['successDestination']['buttons']);
         $this->assertSame([], $attention['returnDestination']['buttons']);
@@ -197,7 +197,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         );
         (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($diagnosticReport);
 
-        $response = DiagnosticsSection::response($this->kirby);
+        $response = DiagnosticsPresenter::present($this->kirby);
         $sections = array_column($response['sections'], null, 'name');
         $items = array_column($sections['stripe']['items'], null, 'id');
         $summary = array_column($response['summary']['reports'], null, 'value');
@@ -235,7 +235,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
             ],
         );
         (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($diagnosticReport);
-        $summary = array_column(DiagnosticsSection::response($this->kirby)['summary']['reports'], 'label', 'value');
+        $summary = array_column(DiagnosticsPresenter::present($this->kirby)['summary']['reports'], 'label', 'value');
         $this->assertSame('Ready', $summary['Stripe account']);
         $this->assertSame('Ready', $summary['Webhooks']);
 
@@ -248,7 +248,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
         foreach ($configurationChanges as $scenario => $changes) {
             $kirby = $this->kirby->clone($changes);
-            $summary = array_column(DiagnosticsSection::response($kirby)['summary']['reports'], 'label', 'value');
+            $summary = array_column(DiagnosticsPresenter::present($kirby)['summary']['reports'], 'label', 'value');
             $this->assertSame('Not checked', $summary['Stripe account'], $scenario);
             $this->assertSame('Not checked', $summary['Webhooks'], $scenario);
         }
@@ -258,7 +258,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     {
         $this->recordHousekeepingRun(HousekeepingRunStatus::Success);
 
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $operations = $sections['operations']['items'];
 
         $this->assertSame('housekeepingRun', $operations[0]['id']);
@@ -272,7 +272,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
     {
         $this->recordHousekeepingRun(HousekeepingRunStatus::PartialFailure, HousekeepingErrorCode::SETTINGS_UNAVAILABLE);
 
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $attention = array_column($sections['attention']['items'], null, 'id');
 
         $this->assertSame(
@@ -295,7 +295,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         );
         (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($diagnosticReport);
 
-        $response = DiagnosticsSection::response($this->kirby);
+        $response = DiagnosticsPresenter::present($this->kirby);
         $sections = array_column($response['sections'], null, 'name');
         $stripeItems = array_column($sections['stripe']['items'], null, 'id');
         $attentionItems = array_column($sections['attention']['items'], null, 'id');
@@ -336,7 +336,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         );
         (new RuntimeFactory($this->kirby))->diagnosticReportStore()->write($diagnosticReport);
 
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $attention = array_column($sections['attention']['items'], null, 'id');
         $this->assertSame('Missing in test mode', $attention['remote-stripeWebhook']['info']);
         $this->assertSame([[
@@ -489,7 +489,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertArrayNotHasKey('defaultRequiresShipping', $checks);
         $this->assertStringNotContainsString($secret, $encoded);
 
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $attention = array_column($sections['attention']['items'], null, 'id');
         $this->assertSame([], $attention['configuration.settings']['buttons']);
     }
@@ -676,7 +676,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(['checkout'], $checks['configuration.publishableKey']->affectedOperations());
         $this->assertSame(['checkout', 'webhook'], $checks['configuration.webhookSecret']->affectedOperations());
         $this->assertStringNotContainsString('private', json_encode($diagnosticReport->toArray(), JSON_THROW_ON_ERROR));
-        $sections = array_column(DiagnosticsSection::response($kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($kirby)['sections'], null, 'name');
         $this->assertSame('stripe-checkout/diagnostics/run', $sections['stripe']['action']['dialog'] ?? null);
     }
 
@@ -720,7 +720,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(['cart', 'checkout', 'housekeeping_recovery', 'housekeeping_deletion'], $settings->affectedOperations());
         $this->assertSame(DiagnosticStatus::NotVerifiable, $diagnosticReport->check('currency')?->status());
 
-        $response = DiagnosticsSection::response($kirby);
+        $response = DiagnosticsPresenter::present($kirby);
         $summary = array_column($response['summary']['reports'], 'label', 'value');
         $this->assertSame('Failed (2 issues)', $summary['Checkout setup']);
     }
@@ -766,7 +766,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame(DiagnosticStatus::Pass, $checks['currency']->status());
         $this->assertSame(DiagnosticStatus::Pass, $checks['successDestination']->status());
 
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $this->assertSame('stripe-checkout/diagnostics/run', $sections['stripe']['action']['dialog'] ?? null);
     }
 
@@ -834,7 +834,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
         $checks = $this->checks((new LocalDiagnostics($this->kirby))->report());
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $visibleIds = [];
 
         foreach ($sections as $section) {
@@ -863,7 +863,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
         $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
         $check = $diagnosticReport->check('taxCodes');
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $visibleIds = array_merge(...array_map(
             static fn(array $section): array => array_column($section['items'], 'id'),
             array_values($sections),
@@ -891,7 +891,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
 
         $diagnosticReport = (new LocalDiagnostics($this->kirby))->report();
         $check = $diagnosticReport->check('prices');
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $visibleIds = array_merge(...array_map(
             static fn(array $section): array => array_column($section['items'], 'id'),
             array_values($sections),
@@ -929,7 +929,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         );
 
         $check = (new LocalDiagnostics($this->kirby))->report()->check('taxCodes');
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $attention = array_column($sections['attention']['items'], null, 'id');
 
         $this->assertNotNull($check);
@@ -1072,7 +1072,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame('events.failed', $checks['events']->messageKey());
         $this->assertSame('0', $checks['events']->context()['pending']);
         $this->assertSame('1', $checks['events']->context()['failed']);
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $attention = array_column($sections['attention']['items'], null, 'id');
         $this->assertSame([[
             'icon' => 'cart',
@@ -1147,7 +1147,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $this->assertSame('1', $lifecycleCheck->context()['pending']);
         $this->assertSame('0', $lifecycleCheck->context()['failed']);
 
-        $sections = array_column(DiagnosticsSection::response($this->kirby)['sections'], null, 'name');
+        $sections = array_column(DiagnosticsPresenter::present($this->kirby)['sections'], null, 'name');
         $attention = array_column($sections['attention']['items'], null, 'id');
         $this->assertSame([], $attention['events']['buttons']);
         $this->assertSame([], $attention['lifecycle']['buttons']);

@@ -24,7 +24,7 @@ use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
  * @phpstan-type DiagnosticSummaryReport array{label: string, value: string, info: ?string, icon: string, theme: string}
  * @phpstan-type DiagnosticResponse array{summary: array{headline: string, reports: list<DiagnosticSummaryReport>}, sections: list<DiagnosticSectionData>}
  */
-final class DiagnosticsSection
+final class DiagnosticsPresenter
 {
     private const STRIPE_API_KEYS_URL = 'https://dashboard.stripe.com/apikeys';
     private const STRIPE_WEBHOOKS_URL = 'https://dashboard.stripe.com/webhooks';
@@ -74,17 +74,8 @@ final class DiagnosticsSection
         'lifecycleDeletion',
     ];
 
-    /** @return array<string, mixed> */
-    public static function definition(): array
-    {
-        return [
-            // Kirby rebinds section callbacks, so resolve the active App when the endpoint executes.
-            'toArray' => fn(): array => DiagnosticsSection::response(App::instance()),
-        ];
-    }
-
     /** @return DiagnosticResponse */
-    public static function response(App $kirby): array
+    public static function present(App $kirby): array
     {
         $localReport = (new LocalDiagnostics($kirby))->report();
         $runtimeFactory = new RuntimeFactory($kirby);

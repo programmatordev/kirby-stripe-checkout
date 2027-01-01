@@ -60,13 +60,7 @@ final class SettingsBlueprint
             unset($tabs['orders']);
         }
 
-        if ($canReadDiagnostics === true) {
-            $tabs['diagnostics']['sections'] = [
-                'diagnostics' => [
-                    'type' => 'stripe-checkout-diagnostics',
-                ],
-            ];
-        } else {
+        if ($canReadDiagnostics === false) {
             unset($tabs['diagnostics']);
         }
 

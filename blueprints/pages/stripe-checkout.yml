@@ -303,6 +303,8 @@ fields:
     step: 1
     when:
       cleanupUnpaidOrders: true
+  diagnostics:
+    type: stripe-checkout-diagnostics
 
 tabs:
   overview:
@@ -365,3 +367,5 @@ tabs:
   diagnostics:
     label: programmatordev.stripe-checkout.tabs.diagnostics
     icon: info
+    fields:
+      - diagnostics

@@ -2,20 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { componentOptions } from "./support/component-options.js";
 
-const diagnostics = await componentOptions("DiagnosticsSection");
-
-function deferred() {
-	let resolve;
-	const promise = new Promise(resolvePromise => {
-		resolve = resolvePromise;
-	});
-
-	return { promise, resolve };
-}
+const diagnostics = await componentOptions("DiagnosticsField");
 
 test("diagnostic actions expose the active request with Kirby's native button state", () => {
 	const endpoint = "stripe-checkout/diagnostics/prices/refresh";
-	const section = {
+	const field = {
 		requestingEndpoint: null,
 		sections: [{
 			name: "catalogues",
@@ -34,84 +25,61 @@ test("diagnostic actions expose the active request with Kirby's native button st
 		request() {}
 	};
 
-	let [button] = diagnostics.computed.displaySections.call(section)[0].items[0].buttons;
+	let [button] = diagnostics.computed.displaySections.call(field)[0].items[0].buttons;
 	assert.equal(button.disabled, false);
 	assert.equal(button.icon, "refresh");
 
-	section.requestingEndpoint = endpoint;
-	[button] = diagnostics.computed.displaySections.call(section)[0].items[0].buttons;
+	field.requestingEndpoint = endpoint;
+	[button] = diagnostics.computed.displaySections.call(field)[0].items[0].buttons;
 	assert.equal(button.disabled, true);
 	assert.equal(button.icon, "loader");
 
-	section.requestingEndpoint = "stripe-checkout/diagnostics/tax-codes/refresh";
-	[button] = diagnostics.computed.displaySections.call(section)[0].items[0].buttons;
+	field.requestingEndpoint = "stripe-checkout/diagnostics/tax-codes/refresh";
+	[button] = diagnostics.computed.displaySections.call(field)[0].items[0].buttons;
 	assert.equal(button.disabled, true);
 	assert.equal(button.icon, "refresh");
 });
 
-test("failed diagnostic loads expose the issue and leave the loading state", async () => {
-	const error = new Error("Diagnostics unavailable");
-	const section = {
-		...diagnostics.data(),
-		async load() {
-			throw error;
-		}
-	};
-
-	await diagnostics.methods.fetch.call(section);
-
-	assert.equal(section.issue, error);
-	assert.equal(section.isLoading, false);
-});
-
-test("diagnostic Panel requests reload the section and report success", async () => {
-	const deferredRequest = deferred();
+test("a successful catalogue refresh delegates feedback and reload to Kirby once", async () => {
+	const deferredRequest = Promise.withResolvers();
 	const postedEndpoints = [];
-	const successMessages = [];
-	let fetches = 0;
-	const section = {
+	const actions = [];
+	const field = {
 		requestingEndpoint: null,
 		$panel: {
 			post(endpoint) {
 				postedEndpoints.push(endpoint);
 				return deferredRequest.promise;
 			},
-			notification: {
-				success(message) {
-					successMessages.push(message);
-				}
+			act(action) {
+				actions.push(action);
 			}
-		},
-		async fetch() {
-			fetches++;
 		}
 	};
 	const endpoint = "stripe-checkout/diagnostics/prices/refresh";
-	const pendingRequest = diagnostics.methods.request.call(section, endpoint, "Refreshed");
+	const pendingRequest = diagnostics.methods.request.call(field, endpoint, "Refreshed");
 
-	assert.equal(section.requestingEndpoint, endpoint);
+	assert.equal(field.requestingEndpoint, endpoint);
 
 	await diagnostics.methods.request.call(
-		section,
+		field,
 		"stripe-checkout/diagnostics/tax-codes/refresh",
 		"Also refreshed"
 	);
 	assert.deepEqual(postedEndpoints, [endpoint]);
+	assert.deepEqual(actions, []);
 
 	deferredRequest.resolve();
 	await pendingRequest;
 
-	assert.equal(fetches, 1);
-	assert.deepEqual(successMessages, ["Refreshed"]);
-	assert.equal(section.requestingEndpoint, null);
+	assert.deepEqual(actions, [{ message: "Refreshed", reload: true }]);
+	assert.equal(field.requestingEndpoint, null);
 });
 
 test("failed diagnostic requests report the error and restore the actions", async () => {
 	const error = new Error("Refresh failed");
 	const reportedErrors = [];
-	let fetches = 0;
-	let successes = 0;
-	const section = {
+	const field = {
 		requestingEndpoint: null,
 		$panel: {
 			async post(endpoint) {
@@ -121,25 +89,18 @@ test("failed diagnostic requests report the error and restore the actions", asyn
 			error(reportedError) {
 				reportedErrors.push(reportedError);
 			},
-			notification: {
-				success() {
-					successes++;
-				}
+			act() {
+				assert.fail("A failed catalogue request must not trigger a Panel action");
 			}
-		},
-		async fetch() {
-			fetches++;
 		}
 	};
 
 	await diagnostics.methods.request.call(
-		section,
+		field,
 		"stripe-checkout/diagnostics/tax-codes/refresh",
 		"Refreshed"
 	);
 
-	assert.equal(fetches, 0);
-	assert.equal(successes, 0);
 	assert.deepEqual(reportedErrors, [error]);
-	assert.equal(section.requestingEndpoint, null);
+	assert.equal(field.requestingEndpoint, null);
 });

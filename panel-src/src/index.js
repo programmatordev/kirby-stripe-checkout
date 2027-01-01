@@ -1,5 +1,5 @@
 import CustomFieldsField from "./components/CustomFieldsField.vue";
-import DiagnosticsSection from "./components/DiagnosticsSection.vue";
+import DiagnosticsField from "./components/DiagnosticsField.vue";
 import OptionsField from "./components/OptionsField.vue";
 import SynchronizedStructure from "./components/SynchronizedStructure.vue";
 import SynchronizedStructureRowsField from "./components/SynchronizedStructureRowsField.vue";
@@ -27,6 +27,7 @@ panel.plugin("programmatordev/stripe-checkout", {
 	},
 	fields: {
 		"stripe-checkout-custom-fields": CustomFieldsField,
+		"stripe-checkout-diagnostics": DiagnosticsField,
 		"stripe-checkout-synchronized-structure-rows": SynchronizedStructureRowsField,
 		"stripe-checkout-options": OptionsField,
 		"stripe-checkout-order-status": OrderStatusField,
@@ -35,7 +36,6 @@ panel.plugin("programmatordev/stripe-checkout", {
 		"stripe-checkout-tax-code": TaxCodeField
 	},
 	sections: {
-		"stripe-checkout-diagnostics": DiagnosticsSection,
 		"stripe-checkout-orders": OrdersSection,
 		"stripe-checkout-overview": OverviewSection
 	}
