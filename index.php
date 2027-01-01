@@ -29,7 +29,9 @@ use ProgrammatorDev\StripeCheckout\Kirby\StripePriceField;
 use ProgrammatorDev\StripeCheckout\Kirby\TaxCodeField;
 use ProgrammatorDev\StripeCheckout\Kirby\WebhookRoutes;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
+use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Panel\OrdersSection;
+use ProgrammatorDev\StripeCheckout\Panel\OrderViewController;
 use ProgrammatorDev\StripeCheckout\Panel\OverviewSection;
 use ProgrammatorDev\StripeCheckout\Panel\StripeCheckoutArea;
 use ProgrammatorDev\StripeCheckout\Plugin\PluginMetadata;
@@ -142,6 +144,15 @@ App::plugin(
             'housekeeping.run' => false,
         ],
         'areas' => [
+            // Orders retain the same Site access check as Kirby's native Page route.
+            'site' => [
+                'views' => [
+                    'stripe-checkout.order' => [
+                        'pattern' => OrderViewController::PATH . '(:any)',
+                        'action' => OrderViewController::view(...),
+                    ],
+                ],
+            ],
             'stripe-checkout' => [StripeCheckoutArea::class, 'definition'],
         ],
         'hooks' => [
@@ -150,18 +161,27 @@ App::plugin(
                     return $response;
                 }
 
-                // Direct Page views bypass the Area's PHP setting overrides.
                 // Match the Page after Kirby resolves draft aliases and checks access.
                 $view = $response->view();
+                $id = A::get($view, 'props.id');
+                $blueprint = A::get($view, 'props.blueprint');
+                $kirby = App::instance();
 
                 if (
-                    A::get($view, 'props.id') !== StripeCheckoutPage::ID
-                    || A::get($view, 'props.blueprint') !== StripeCheckoutPage::TEMPLATE
+                    $blueprint === OrderSchema::ORDER_PAGE_TEMPLATE
+                    && is_string($id)
+                    && dirname($id) === OrderSchema::ORDERS_PAGE_ID
                 ) {
+                    return Response::redirect($kirby->panel()->url(OrderViewController::PATH . basename($id), [
+                        'query' => $kirby->request()->query()->toArray(),
+                    ]));
+                }
+
+                if ($id !== StripeCheckoutPage::ID || $blueprint !== StripeCheckoutPage::TEMPLATE) {
                     return $response;
                 }
 
-                $kirby = App::instance();
+                // Direct Settings Page views bypass the Area's PHP overrides.
                 $query = $kirby->request()->query()->toArray();
                 $query['tab'] ??= 'settings';
 

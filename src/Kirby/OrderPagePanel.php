@@ -6,11 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Brick\Math\BigDecimal;
 use DateTimeImmutable;
-use Kirby\Cms\App;
-use Kirby\Cms\Language;
-use Kirby\Form\Fields;
 use Kirby\Panel\Page;
-use Kirby\Panel\Panel;
 use Kirby\Panel\Ui\Button\ViewButtons;
 use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
@@ -25,12 +21,13 @@ use ProgrammatorDev\StripeCheckout\Order\Internal\RetentionPolicy;
 use ProgrammatorDev\StripeCheckout\Order\PaymentAction;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
+use ProgrammatorDev\StripeCheckout\Panel\OrderViewController;
 use ProgrammatorDev\StripeCheckout\Panel\PanelDateFormatter;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 use ProgrammatorDev\StripeCheckout\Translation\LocaleResolver;
 use Stripe\Refund;
 
-/** @internal Customizes the native Order Page presentation without replacing its route or form. */
+/** @internal Formats Order facts for Kirby's Page view and blueprint queries. */
 final class OrderPagePanel extends Page
 {
     public const PREFIX = OrderSchema::PRESENTATION_FIELD_PREFIX;
@@ -63,16 +60,22 @@ final class OrderPagePanel extends Page
         'returnUrl',
     ];
 
-    /** @return list<array{label: string, link: string}> */
-    public function breadcrumb(): array
+    protected function viewController(): OrderViewController
     {
-        return [[
-            'label' => self::translate('tabs.orders'),
-            'link' => Panel::url('stripe-checkout') . '?tab=orders',
-        ], [
-            'label' => $this->model->title()->toString(),
-            'link' => $this->url(true),
-        ]];
+        return new OrderViewController($this->model);
+    }
+
+    /**
+     * Kirby uses toLink() for sibling navigation and url(true) for the Page API.
+     *
+     * @return array<mixed>
+     */
+    public function toLink(string $title = 'title'): array
+    {
+        return [
+            ...parent::toLink($title),
+            'link' => OrderViewController::url($this->model),
+        ];
     }
 
     /** @return array<mixed> */
@@ -90,58 +93,6 @@ final class OrderPagePanel extends Page
             ])
             ->defaults('open', 'preview', '-', 'settings', 'languages', 'status')
             ->render();
-    }
-
-    /** @return array<mixed> */
-    public function view(): array
-    {
-        // Orders use Kirby's native Page route; replace only its site-area
-        // navigation metadata with the owning plugin area.
-        return [
-            ...parent::view(),
-            'breadcrumbLabel' => self::translate('area.label'),
-            'icon' => 'credit-card',
-            'link' => Panel::url('stripe-checkout'),
-        ];
-    }
-
-    /** @return array<string, array<string, mixed>> */
-    public function versions(): array
-    {
-        $versions = parent::versions();
-        $latest = self::map($versions['latest'] ?? null);
-        $changes = self::map($versions['changes'] ?? null);
-        $model = $this->model;
-
-        if ($model instanceof OrderPage === false) {
-            return [
-                'latest' => $latest,
-                'changes' => $changes,
-            ];
-        }
-
-        $projectionInput = self::projection(
-            order: $this->orderData($model),
-            kirby: $model->kirby(),
-            panelLocale: $this->panelLocale(),
-            moneyFormatter: new MoneyFormatter($model->kirby()),
-        );
-
-        // Fields formats the entire blueprint. Keep only the supplied projection
-        // so empty display fields cannot overwrite the native version values.
-        $projection = array_intersect_key(self::map(
-            Fields::for($model, Language::ensure('current'))
-                ->fill(
-                    input: $projectionInput,
-                    passthrough: false,
-                )
-                ->toFormValues(),
-        ), $projectionInput);
-
-        return [
-            'latest' => [...$latest, ...$projection],
-            'changes' => [...$changes, ...$projection],
-        ];
     }
 
     public function stripeDashboardUrl(): ?string
@@ -367,16 +318,15 @@ final class OrderPagePanel extends Page
         return lcfirst(substr($handle, strlen(self::PREFIX)));
     }
 
-    /**
-     * @param array<string, mixed> $order
-     * @return array<string, mixed>
-     */
-    private static function projection(
-        array $order,
-        App $kirby,
-        string $panelLocale,
-        MoneyFormatter $moneyFormatter,
-    ): array {
+    /** @return array<string, mixed> */
+    public function projectedValues(): array
+    {
+        /** @var OrderPage $orderPage */
+        $orderPage = $this->model;
+        $order = $this->orderData($orderPage);
+        $kirby = $orderPage->kirby();
+        $panelLocale = $this->panelLocale();
+        $moneyFormatter = new MoneyFormatter($kirby);
         $customer = self::map($order['customer'] ?? null);
         $customerTaxIds = self::list($customer['taxIds'] ?? null);
         $billingTaxId = self::map($customerTaxIds[0] ?? null);

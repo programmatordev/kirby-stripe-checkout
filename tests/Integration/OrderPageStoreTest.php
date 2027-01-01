@@ -19,7 +19,6 @@ use Kirby\Exception\PermissionException;
 use Kirby\Filesystem\Dir;
 use Kirby\Filesystem\F;
 use Kirby\Form\Form;
-use Kirby\Panel\Panel;
 use Kirby\Toolkit\I18n;
 use Kirby\Uuid\Uri;
 use Kirby\Uuid\Uuid;
@@ -112,25 +111,31 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertNull($api->order('page://missing'));
     }
 
-    public function testNativePageApiKeepsLifecycleDeliveryPayloadPrivate(): void
+    public function testNativeOrderApiProtectsLifecyclePayloadsAndRestrictedCustomerAccounts(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(
             options: ['api.allowImpersonation' => true],
             roles: [[
                 'name' => 'reader',
-                'permissions' => ['programmatordev.stripe-checkout' => [
-                    'orders.read' => true,
-                ]],
+                'permissions' => [
+                    'programmatordev.stripe-checkout' => ['orders.read' => true],
+                    'users' => ['list' => false],
+                ],
             ]],
             users: [[
                 'id' => 'reader',
                 'email' => 'reader@example.test',
                 'role' => 'reader',
+            ], [
+                'id' => 'member',
+                'email' => 'member@example.test',
+                'role' => 'admin',
             ]],
+            request: ['query' => ['items' => 'user://member']],
         );
         $this->kirby = $this->environment->app();
-        $page = $this->createOrder();
+        $page = $this->createOrder(userUuid: 'user://member');
         $this->assertNotEmpty($page->version('latest')->read('default')['lifecycledeliveries'] ?? null);
 
         // A separate request loads the newly created draft from disk.
@@ -141,6 +146,12 @@ final class OrderPageStoreTest extends KirbyTestCase
 
         $this->assertSame($page->id(), $response['data']['id']);
         $this->assertArrayNotHasKey('lifecycledeliveries', $response['data']['content']);
+
+        /** @var list<array{uuid: string, link: string|false, text: string}> $accounts */
+        $accounts = $kirby->api()->call($page->panel()->path() . '/fields/orderviewcustomeraccount/items', 'GET');
+        $this->assertSame('user://member', $accounts[0]['uuid']);
+        $this->assertFalse($accounts[0]['link']);
+        $this->assertNotSame('member@example.test', $accounts[0]['text']);
     }
 
     public function testPanelProjectionExposesNestedOrderFactsWithoutChangingContent(): void
@@ -524,46 +535,144 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertFalse($values[strtolower(OrderPagePanel::handle('hasBillingInformation'))] ?? true);
     }
 
-    public function testPanelBreadcrumbReturnsToTheStripeCheckoutOrderList(): void
-    {
-        $page = $this->createOrder();
-        $panel = $page->panel();
-        $view = $panel->view();
-
-        $this->assertSame('Stripe Checkout', $view['breadcrumbLabel'] ?? null);
-        $this->assertSame('credit-card', $view['icon'] ?? null);
-        $this->assertSame(Panel::url('stripe-checkout'), $view['link'] ?? null);
-        $this->assertSame([[
-            'label' => 'Orders',
-            'link' => Panel::url('stripe-checkout') . '?tab=orders',
-        ], [
-            'label' => $page->title()->toString(),
-            'link' => $panel->url(true),
-        ]], $view['breadcrumb'] ?? null);
-    }
-
-    public function testPanelPresentsAnExistingCustomerAccountWithoutReplacingItsStoredReference(): void
+    public function testPanelOpensTheOrderViewWithNativeVersionsAndNavigation(): void
     {
         $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(users: [[
-            'id' => 'member',
-            'email' => 'member@example.test',
-            'role' => 'admin',
-        ]]);
+        $this->environment = KirbyTestEnvironment::start(
+            users: [[
+                'id' => 'member',
+                'email' => 'member@example.test',
+                'role' => 'admin',
+            ]],
+            impersonate: 'member',
+            beforeApp: static function (TestWorkspace $workspace): void {
+                $workspace->writeDraftPage('ordinary', 'default', ['title' => 'Ordinary']);
+                $workspace->writePageBlueprint('stripe-checkout-order', [
+                    'extends' => 'programmatordev/stripe-checkout/pages/order',
+                    'fields' => ['note' => ['type' => 'text']],
+                    'tabs' => ['project' => ['fields' => ['note']]],
+                ]);
+            },
+        );
         $this->kirby = $this->environment->app();
-        $user = $this->kirby->user('member');
-        $this->assertNotNull($user);
-        $userUuid = self::uuidString($user);
-        $page = $this->createOrder(userUuid: $userUuid);
-        $values = $page->panel()->versions()['latest'] ?? null;
-        $this->assertIsArray($values);
-        $this->assertTrue($values[strtolower(OrderPagePanel::handle('hasCustomerAccount'))] ?? false);
-        $customerAccount = $values[strtolower(OrderPagePanel::handle('customerAccount'))] ?? null;
-        $this->assertIsArray($customerAccount);
-        $customerAccountEntry = $customerAccount[0] ?? null;
-        $this->assertIsArray($customerAccountEntry);
-        $this->assertSame($userUuid, $customerAccountEntry['uuid'] ?? null);
-        $this->assertSame($userUuid, $this->value($page, 'userUuid'));
+        $page = $this->createOrder(userUuid: 'user://member');
+        $page = $page->update(['note' => 'Saved note']);
+        Changes::save($page, ['note' => 'Pending note']);
+        $path = 'stripe-checkout/orders/' . $page->slug();
+        $kirby = $this->kirby->clone(['request' => [
+            'query' => ['_json' => '1', 'tab' => 'payment'],
+        ]]);
+        $kirby->impersonate('member');
+        $panel = $kirby->panel();
+        $router = $panel->router();
+        $this->assertNotNull($router);
+        $this->assertSame(200, $router->call('pages/ordinary')?->code());
+        $redirect = $router->call($page->panel()->path());
+        $this->assertNotNull($redirect);
+        $this->assertSame(302, $redirect->code());
+        $this->assertSame($panel->url($path) . '?_json=1&tab=payment', $redirect->header('Location'));
+
+        $response = $router->call($path);
+        $this->assertNotNull($response);
+        $this->assertSame(200, $response->code());
+        /**
+         * @var array{view: array{
+         *     props: array{
+         *         api: string,
+         *         link: string,
+         *         tab: array{name: string, link: string},
+         *         versions: array<string, array<string, mixed>>
+         *     },
+         *     breadcrumbLabel: string,
+         *     icon: string,
+         *     breadcrumb: list<mixed>
+         * }} $body
+         */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $view = $body['view'];
+        $props = $view['props'];
+        $this->assertSame($page->panel()->url(true), $props['api']);
+        $this->assertSame($panel->url($path), $props['link']);
+        $this->assertSame('payment', $props['tab']['name']);
+        $this->assertSame($panel->url($path) . '?tab=payment', $props['tab']['link']);
+
+        $this->assertSame('Stripe Checkout', $view['breadcrumbLabel']);
+        $this->assertSame('credit-card', $view['icon']);
+        $this->assertSame([[
+            'label' => 'Orders',
+            'link' => $panel->url('stripe-checkout') . '?tab=orders',
+        ], [
+            'label' => $page->title()->toString(),
+            'link' => $panel->url($path),
+        ]], $view['breadcrumb']);
+
+        $versions = $props['versions'];
+        $this->assertSame('Saved note', $versions['latest']['note']);
+        $this->assertSame('Pending note', $versions['changes']['note']);
+        $this->assertSame('user://member', $this->value($page, 'userUuid'));
+
+        foreach ($versions as $values) {
+            $this->assertArrayNotHasKey('lifecycledeliveries', $values);
+            $this->assertTrue($values['orderviewhascustomeraccount']);
+            $this->assertSame(['user://member'], $values['orderviewcustomeraccount']);
+            $this->assertNotEmpty($values['ordervieworderitems']);
+            $this->assertNotEmpty($values['orderviewlifecycledeliveries']);
+        }
+    }
+
+    #[DataProvider('orderViewPermissions')]
+    public function testOrderViewRetainsNativeSiteAndOrderPermissions(bool $siteAccess, bool $readOrders, int $status): void
+    {
+        $this->environment->close();
+        $this->environment = KirbyTestEnvironment::start(
+            roles: [[
+                'name' => 'editor',
+                'permissions' => [
+                    'access' => [
+                        'site' => $siteAccess,
+                        'stripe-checkout' => false,
+                    ],
+                    'programmatordev.stripe-checkout' => ['orders.read' => $readOrders],
+                ],
+            ]],
+            users: [[
+                'id' => 'editor',
+                'email' => 'editor@example.test',
+                'role' => 'editor',
+            ]],
+            request: ['query' => ['_json' => '1']],
+        );
+        $this->kirby = $this->environment->app();
+        $page = $this->createOrder();
+        $kirby = $this->kirby->clone();
+        $kirby->impersonate('editor');
+        $router = $kirby->panel()->router();
+        $this->assertNotNull($router);
+        $response = $router->call('stripe-checkout/orders/' . $page->slug());
+        $this->assertNotNull($response);
+        $this->assertSame($status, $response->code());
+
+        if ($status !== 200) {
+            $this->assertSame($status, $router->call($page->panel()->path())?->code());
+            return;
+        }
+
+        /** @var array{view: array{breadcrumb: list<array{label: string}>, props: array{versions: array<string, array<string, mixed>>}}} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame([$page->title()->toString()], array_column($body['view']['breadcrumb'], 'label'));
+
+        foreach ($body['view']['props']['versions'] as $values) {
+            $this->assertNotEmpty($values['ordervieworderitems']);
+            $this->assertArrayNotHasKey('lifecycledeliveries', $values);
+        }
+    }
+
+    /** @return iterable<string, array{bool, bool, int}> */
+    public static function orderViewPermissions(): iterable
+    {
+        yield 'Site reader without plugin Area access' => [true, true, 200];
+        yield 'Site access denied' => [false, true, 403];
+        yield 'Order access denied' => [true, false, 404];
     }
 
     public function testPanelLinksAnAssociatedSessionToTheMatchingStripeDashboardMode(): void

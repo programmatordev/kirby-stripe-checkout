@@ -43,7 +43,9 @@ Product editors can import saved option preset names and values without Settings
 
 `taxCodes.read` permits reading, searching, and refreshing the full Tax Code catalogue from product/variant pickers. Saving a selection still requires native Page-update permission. The Tax Code catalogue diagnostic reports only cached counts and successful/failed refresh times; it never checks Stripe Tax setup or account readiness and never refreshes Stripe itself.
 
-`orders.read` permits viewing the Orders index and native order Pages. `orders.update` additionally permits editing project-owned fields; canonical payment/order fields remain protected. See [Orders](orders.md) for blueprint customization. The orders container and Orders tab are initialized automatically.
+`orders.read` permits viewing Orders. The index requires access to the Stripe Checkout area. Order details use Kirby's native Page editor and require Site access. Existing Panel Page links open `stripe-checkout/orders/{slug}` automatically and retain the selected tab. Readers without access to the Stripe Checkout area can still open an Order directly with Site access and `orders.read`.
+
+`orders.update` additionally permits editing project-owned fields. Canonical payment and Order fields remain protected. See [Orders](orders.md) for blueprint customization. The Orders container and Orders tab are initialized automatically.
 
 The remaining permissions authorize explicit operational requests. `orders.reconcile` and `orders.delete` also require `orders.read`; `lifecycle.retry` requires `orders.read` when retrying one failed order hook. In the Diagnostics tab, `housekeeping.run` starts one configured housekeeping batch using the same continuation state and non-overlapping lock as the CLI command. These permissions are disabled by default for custom roles. Eligible Orders expose native Panel actions for reconciliation, failed lifecycle-delivery retry and deletion. The operations remain authenticated Panel requests; the plugin exposes no public mutation routes.
 

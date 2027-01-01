@@ -482,7 +482,7 @@ final class OrderListingTest extends KirbyTestCase
         $row = $response['data'][0];
         $this->assertSame($orderPage->uuid()->toString(), $row['uuid']);
         $this->assertSame([
-            'href' => $orderPage->panel()->url(),
+            'href' => $this->kirby->panel()->url('stripe-checkout/orders/' . $orderPage->slug()),
             'text' => $orderPage->title()->value(),
         ], $row['title']);
         $this->assertSame('buyer@example.test', $row['customer']);

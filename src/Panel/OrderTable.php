@@ -78,7 +78,7 @@ final readonly class OrderTable
 
         return [
             'title' => [
-                'href' => $orderSummary->orderPage()->panel()->url(),
+                'href' => OrderViewController::url($orderSummary->orderPage()),
                 'text' => $orderSummary->orderNumber(),
             ],
             'customer' => $orderSummary->customerEmail() ?? '–',
