@@ -213,10 +213,10 @@ final class PanelAreaTest extends KirbyTestCase
         );
         $this->assertSame(
             [
-                $this->kirby->panel()->url('stripe-checkout'),
-                $this->kirby->panel()->url('stripe-checkout') . '?tab=orders',
-                $this->kirby->panel()->url('stripe-checkout') . '?tab=settings',
-                $this->kirby->panel()->url('stripe-checkout') . '?tab=diagnostics',
+                '/stripe-checkout',
+                '/stripe-checkout?tab=orders',
+                '/stripe-checkout?tab=settings',
+                '/stripe-checkout?tab=diagnostics',
             ],
             array_column($body['view']['props']['tabs'], 'link'),
         );
@@ -383,15 +383,13 @@ final class PanelAreaTest extends KirbyTestCase
             'settings.read' => true,
         ]);
         $response = $this->panelRequest('stripe-checkout');
-        /** @var array{view: array{props: array{tab: array{name: string, link: string}, prev: mixed, next: mixed}}} $body */
+        /** @var array{view: array{props: array{link: string, tab: array{name: string, link: string}, prev: mixed, next: mixed}}} $body */
         $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
         $props = $body['view']['props'];
 
+        $this->assertSame('/stripe-checkout', $props['link']);
         $this->assertSame('settings', $props['tab']['name']);
-        $this->assertSame(
-            $this->kirby->panel()->url('stripe-checkout') . '?tab=settings',
-            $props['tab']['link'],
-        );
+        $this->assertSame('/stripe-checkout?tab=settings', $props['tab']['link']);
         $this->assertNull($props['prev']);
         $this->assertNull($props['next']);
     }

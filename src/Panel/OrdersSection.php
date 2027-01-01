@@ -6,7 +6,6 @@ namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use InvalidArgumentException;
 use Kirby\Cms\App;
-use Kirby\Panel\Panel;
 use Kirby\Panel\Ui\Item\PageItem;
 use Kirby\Toolkit\I18n;
 use Kirby\Toolkit\Pagination;
@@ -95,7 +94,7 @@ final class OrdersSection
 
     public static function filteredUrl(OrderListQuery $orderListQuery): string
     {
-        $parameters = ['tab' => 'orders'];
+        $parameters = [];
 
         // The Orders tab restores multiselect filters from comma-separated URL values.
         foreach (self::filters($orderListQuery) as $name => $values) {
@@ -104,7 +103,7 @@ final class OrdersSection
             }
         }
 
-        return Panel::url('stripe-checkout', ['query' => $parameters]);
+        return StripeCheckoutViewController::url('orders', $parameters);
     }
 
     private static function query(App $kirby): OrderListQuery

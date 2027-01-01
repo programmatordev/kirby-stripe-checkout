@@ -32,8 +32,6 @@ final class StripeCheckoutArea
 {
     private const HTTP_CONFLICT = 409;
 
-    private const TAB_ORDERS = 'orders';
-
     /** @return array<string, mixed> */
     public static function definition(App $kirby): array
     {
@@ -450,7 +448,7 @@ final class StripeCheckoutArea
             return [
                 'event' => 'page.delete',
                 'message' => self::translate('orders.actions.deleteSucceeded'),
-                'redirect' => $kirby->panel()->url('stripe-checkout', ['query' => ['tab' => self::TAB_ORDERS]]),
+                'redirect' => StripeCheckoutViewController::url('orders'),
             ];
         }
 

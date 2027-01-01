@@ -8,6 +8,7 @@ use Kirby\Cms\Find;
 use Kirby\Cms\Page;
 use Kirby\Exception\NotFoundException;
 use Kirby\Form\Field\ValueField;
+use Kirby\Http\Uri;
 use Kirby\Panel\Controller\View\PageViewController;
 use Kirby\Panel\Ui\Button\ViewButtons;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
@@ -43,7 +44,7 @@ final class OrderViewController extends PageViewController
 
         array_unshift($view->breadcrumb, [
             'label' => self::i18n(Catalogue::PREFIX . 'tabs.orders'),
-            'link' => $panel->url('stripe-checkout', ['query' => ['tab' => 'orders']]),
+            'link' => StripeCheckoutViewController::url('orders'),
         ]);
 
         return [
@@ -91,9 +92,9 @@ final class OrderViewController extends PageViewController
 
     public static function url(Page $orderPage, ?string $tab = null): string
     {
-        return $orderPage->kirby()->panel()->url(self::PATH . $orderPage->slug(), [
+        return (new Uri(self::PATH . $orderPage->slug(), [
             'query' => $tab === null ? [] : ['tab' => $tab],
-        ]);
+        ]))->toString();
     }
 
     /** @return array{latest: array<string, mixed>, changes: array<string, mixed>} */

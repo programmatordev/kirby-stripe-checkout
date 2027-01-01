@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use Kirby\Exception\InvalidArgumentException;
 use Kirby\Form\Field\ValueField;
+use Kirby\Http\Uri;
 use Kirby\Panel\Controller\View\PageViewController;
 use ProgrammatorDev\StripeCheckout\Exception\ConfigurationException;
 use ProgrammatorDev\StripeCheckout\Kirby\SynchronizedStructureField;
@@ -43,24 +44,29 @@ final class StripeCheckoutViewController extends PageViewController
     {
         /** @var array{tabs: list<array{name: string}>, tab?: array{name: string}, ...} $props */
         $props = parent::props();
-        $props['link'] = $this->kirby->panel()->url('stripe-checkout');
+        $props['link'] = self::url();
 
         foreach ($props['tabs'] as $index => $tab) {
-            $props['tabs'][$index]['link'] = $this->tabLink($tab['name']);
+            $props['tabs'][$index]['link'] = self::url($tab['name']);
         }
 
         if (isset($props['tab'])) {
-            $props['tab']['link'] = $this->tabLink($props['tab']['name']);
+            $props['tab']['link'] = self::url($props['tab']['name']);
         }
 
         return $props;
     }
 
-    private function tabLink(string $name): string
+    /**
+     * Kirby routes Panel-relative links in place. Absolute URLs reload the document.
+     *
+     * @param array<string, string> $filters
+     */
+    public static function url(string $tab = self::TAB_OVERVIEW, array $filters = []): string
     {
-        return $this->kirby->panel()->url('stripe-checkout', [
-            'query' => $name === self::TAB_OVERVIEW ? [] : ['tab' => $name],
-        ]);
+        return (new Uri('stripe-checkout', [
+            'query' => $tab === self::TAB_OVERVIEW ? [] : ['tab' => $tab] + $filters,
+        ]))->toString();
     }
 
     /** @return array{latest: array<string, mixed>, changes: array<string, mixed>} */

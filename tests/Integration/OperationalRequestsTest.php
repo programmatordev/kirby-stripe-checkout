@@ -303,7 +303,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         $dialog = $body['dialog'];
         $this->assertSame('page.delete', $dialog['event']);
         $this->assertSame('The order was deleted.', $dialog['message']);
-        $this->assertSame($this->kirby->panel()->url('stripe-checkout') . '?tab=orders', $dialog['redirect']);
+        $this->assertSame('/stripe-checkout?tab=orders', $dialog['redirect']);
         $this->assertNull((new OrderPageStore($this->kirby))->order(self::ORDER_PAGE_UUID));
     }
 

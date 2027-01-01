@@ -583,6 +583,7 @@ final class OrderPageStoreTest extends KirbyTestCase
          *         api: string,
          *         link: string,
          *         tab: array{name: string, link: string},
+         *         tabs: list<array{name: string, link: string}>,
          *         versions: array<string, array<string, mixed>>
          *     },
          *     breadcrumbLabel: string,
@@ -594,18 +595,20 @@ final class OrderPageStoreTest extends KirbyTestCase
         $view = $body['view'];
         $props = $view['props'];
         $this->assertSame($page->panel()->url(true), $props['api']);
-        $this->assertSame($panel->url($path), $props['link']);
+        $this->assertSame('/' . $path, $props['link']);
         $this->assertSame('payment', $props['tab']['name']);
-        $this->assertSame($panel->url($path) . '?tab=payment', $props['tab']['link']);
+        $this->assertSame('/' . $path . '?tab=payment', $props['tab']['link']);
+        $tabLinks = array_column($props['tabs'], 'link', 'name');
+        $this->assertSame('/' . $path . '?tab=project', $tabLinks['project']);
 
         $this->assertSame('Stripe Checkout', $view['breadcrumbLabel']);
         $this->assertSame('credit-card', $view['icon']);
         $this->assertSame([[
             'label' => 'Orders',
-            'link' => $panel->url('stripe-checkout') . '?tab=orders',
+            'link' => '/stripe-checkout?tab=orders',
         ], [
             'label' => $page->title()->toString(),
-            'link' => $panel->url($path),
+            'link' => '/' . $path,
         ]], $view['breadcrumb']);
 
         $versions = $props['versions'];

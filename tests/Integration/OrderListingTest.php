@@ -235,6 +235,7 @@ final class OrderListingTest extends KirbyTestCase
             static fn(array $column): bool => ($column['mobile'] ?? false) === true,
         );
         $this->assertSame(['title', 'evidenceDueBy'], array_keys($mobileColumns));
+        $this->assertStringStartsWith('/stripe-checkout?', $disputesNeedingResponse['viewAllUrl']);
         parse_str((string) parse_url($disputesNeedingResponse['viewAllUrl'], PHP_URL_QUERY), $filters);
         $this->assertSame([
             'tab' => 'orders',
@@ -482,7 +483,7 @@ final class OrderListingTest extends KirbyTestCase
         $row = $response['data'][0];
         $this->assertSame($orderPage->uuid()->toString(), $row['uuid']);
         $this->assertSame([
-            'href' => $this->kirby->panel()->url('stripe-checkout/orders/' . $orderPage->slug()),
+            'href' => '/stripe-checkout/orders/' . $orderPage->slug(),
             'text' => $orderPage->title()->value(),
         ], $row['title']);
         $this->assertSame('buyer@example.test', $row['customer']);

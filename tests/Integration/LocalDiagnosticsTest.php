@@ -88,7 +88,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         ]], $attention['webhookSecret']['buttons']);
         $this->assertSame([[
             'icon' => 'settings',
-            'link' => $this->kirby->panel()->url('stripe-checkout') . '?tab=settings',
+            'link' => '/stripe-checkout?tab=settings',
             'title' => 'Open Settings',
             'variant' => 'filled',
         ]], $attention['currency']['buttons']);
@@ -1119,7 +1119,7 @@ final class LocalDiagnosticsTest extends KirbyTestCase
         $attention = array_column($sections['attention']['items'], null, 'id');
         $this->assertSame([[
             'icon' => 'cart',
-            'link' => $this->kirby->panel()->url('stripe-checkout') . '?tab=orders&attention=failed_events',
+            'link' => '/stripe-checkout?tab=orders&attention=failed_events',
             'title' => 'View affected orders',
             'variant' => 'filled',
         ]], $attention['events']['buttons']);

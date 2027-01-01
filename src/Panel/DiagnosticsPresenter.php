@@ -581,10 +581,7 @@ final class DiagnosticsPresenter
 
         return [[
             'icon' => 'cart',
-            'link' => $kirby->panel()->url('stripe-checkout', ['query' => [
-                'tab' => 'orders',
-                'attention' => $attentionFilter->value,
-            ]]),
+            'link' => StripeCheckoutViewController::url('orders', ['attention' => $attentionFilter->value]),
             'title' => self::translate('diagnostics.actions.viewAffectedOrders'),
             'variant' => 'filled',
         ]];
@@ -630,7 +627,7 @@ final class DiagnosticsPresenter
 
         return [[
             'icon' => 'settings',
-            'link' => $kirby->panel()->url('stripe-checkout', ['query' => ['tab' => 'settings']]),
+            'link' => StripeCheckoutViewController::url('settings'),
             'title' => self::translate('diagnostics.actions.openSettings'),
             'variant' => 'filled',
         ]];
