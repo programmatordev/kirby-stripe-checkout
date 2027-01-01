@@ -7,7 +7,6 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 use Brick\Math\BigDecimal;
 use DateTimeImmutable;
 use Kirby\Panel\Page;
-use Kirby\Panel\Ui\Button\ViewButtons;
 use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\HookDeliveryLedger;
@@ -78,32 +77,28 @@ final class OrderPagePanel extends Page
         ];
     }
 
-    /** @return array<mixed> */
-    public function buttons(): array
+    /** @return array<string, mixed> */
+    public function buttonData(): array
     {
-        $model = $this->model;
+        /** @var OrderPage $orderPage */
+        $orderPage = $this->model;
+        $order = $this->orderData($orderPage);
+        $data = ['stripeDashboardUrl' => self::stripeDashboardUrlFor($order)];
 
-        return ViewButtons::view($this)
-            ->bind([
-                'hasRetryableLifecycleDelivery' => $this->hasRetryableLifecycleDelivery(),
-                'isManuallyDeletable' => $this->isManuallyDeletable(),
-                'orderId' => $model instanceof OrderPage ? $model->slug() : null,
-                'stripeCheckoutSessionId' => $this->stripeCheckoutSessionId(),
-                'stripeDashboardUrl' => $this->stripeDashboardUrl(),
-            ])
-            ->defaults('open', 'preview', '-', 'settings', 'languages', 'status')
-            ->render();
-    }
-
-    public function stripeDashboardUrl(): ?string
-    {
-        $model = $this->model;
-
-        if ($model instanceof OrderPage === false) {
-            return null;
+        // Kirby collects buttons from every Area, but checks Area access when opening a dialog.
+        if (!$orderPage->kirby()->panel()->access()->area('stripe-checkout')) {
+            return $data;
         }
 
-        return self::stripeDashboardUrlFor($this->orderData($model));
+        $now = new DateTimeImmutable();
+
+        return [
+            ...$data,
+            'hasRetryableLifecycleDelivery' => self::hasRetryableLifecycleDelivery($order, $now),
+            'isManuallyDeletable' => RetentionPolicy::isManuallyEligible($order, $now),
+            'orderId' => $orderPage->slug(),
+            'stripeCheckoutSessionId' => $order['stripeCheckoutSessionId'] ?? null,
+        ];
     }
 
     /**
@@ -253,55 +248,19 @@ final class OrderPagePanel extends Page
         ]);
     }
 
-    private function stripeCheckoutSessionId(): ?string
+    /** @param array<string, mixed> $order */
+    private static function hasRetryableLifecycleDelivery(array $order, DateTimeImmutable $now): bool
     {
-        $model = $this->model;
-
-        if ($model instanceof OrderPage === false) {
-            return null;
-        }
-
-        $data = $this->orderData($model);
-        /** @var string|null $stripeCheckoutSessionId The stored order has already crossed the Order schema boundary. */
-        $stripeCheckoutSessionId = $data['stripeCheckoutSessionId'] ?? null;
-
-        return $stripeCheckoutSessionId;
-    }
-
-    private function hasRetryableLifecycleDelivery(): bool
-    {
-        $model = $this->model;
-
-        if ($model instanceof OrderPage === false) {
-            return false;
-        }
-
-        $data = $this->orderData($model);
         /** @var list<array<string, mixed>> $lifecycleDeliveries */
-        $lifecycleDeliveries = $data['lifecycleDeliveries'];
-        $attemptedAt = new DateTimeImmutable();
+        $lifecycleDeliveries = $order['lifecycleDeliveries'];
 
         foreach ($lifecycleDeliveries as $lifecycleDelivery) {
-            if (HookDeliveryLedger::isFailedRetryEligible($lifecycleDelivery, $attemptedAt)) {
+            if (HookDeliveryLedger::isFailedRetryEligible($lifecycleDelivery, $now)) {
                 return true;
             }
         }
 
         return false;
-    }
-
-    private function isManuallyDeletable(): bool
-    {
-        $model = $this->model;
-
-        if ($model instanceof OrderPage === false) {
-            return false;
-        }
-
-        return RetentionPolicy::isManuallyEligible(
-            data: $this->orderData($model),
-            now: new DateTimeImmutable(),
-        );
     }
 
     public static function handle(string $name): string

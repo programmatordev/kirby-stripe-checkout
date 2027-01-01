@@ -43,7 +43,7 @@ Product editors can import saved option preset names and values without Settings
 
 `taxCodes.read` permits reading, searching, and refreshing the full Tax Code catalogue from product/variant pickers. Saving a selection still requires native Page-update permission. The Tax Code catalogue diagnostic reports only cached counts and successful/failed refresh times; it never checks Stripe Tax setup or account readiness and never refreshes Stripe itself.
 
-`orders.read` permits viewing Orders. The index requires access to the Stripe Checkout area. Order details use Kirby's native Page editor and require Site access. Existing Panel Page links open `stripe-checkout/orders/{slug}` automatically and retain the selected tab. Readers without access to the Stripe Checkout area can still open an Order directly with Site access and `orders.read`.
+`orders.read` permits viewing Orders. The index and the Sync, Retry and Delete dialogs require access to the Stripe Checkout area. Order details use Kirby's native Page editor and require Site access. Existing Panel Page links open `stripe-checkout/orders/{slug}` automatically and retain the selected tab. Readers without access to the Stripe Checkout area can still open an Order directly with Site access and `orders.read`. They can also use **Open in Stripe** when a Dashboard link is available.
 
 `orders.update` additionally permits editing project-owned fields. Canonical payment and Order fields remain protected. See [Orders](orders.md) for blueprint customization. The Orders container and Orders tab are initialized automatically.
 

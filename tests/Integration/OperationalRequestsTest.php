@@ -18,6 +18,7 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\ConfigurationErrorCode;
+use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Diagnostics\DiagnosticStatus;
 use ProgrammatorDev\StripeCheckout\Housekeeping\HousekeepingErrorCode;
 use ProgrammatorDev\StripeCheckout\Housekeeping\Internal\HousekeepingRunLock;
@@ -54,15 +55,15 @@ use Stripe\Util\ApiVersion;
 final class OperationalRequestsTest extends KirbyTestCase
 {
     private const DELETION_PATTERN = 'stripe-checkout/orders/(:any)';
-    private const DELETION_PATH = 'stripe-checkout/orders/' . self::ORDER_ID;
     private const DIAGNOSTICS_PATH = 'stripe-checkout/diagnostics/run';
     private const HOUSEKEEPING_PATH = 'stripe-checkout/housekeeping/run';
     private const ORDER_ID = 'abc123def456ghi7';
     private const ORDER_PAGE_UUID = 'page://' . self::ORDER_ID;
+    private const ORDER_PATH = 'stripe-checkout/orders/' . self::ORDER_ID;
     private const PRICE_REFRESH_PATH = 'stripe-checkout/diagnostics/prices/refresh';
     private const RETRY_PATTERN = 'stripe-checkout/orders/(:any)/deliveries/(:any)/retry';
     private const SYNC_PATTERN = 'stripe-checkout/orders/(:any)/sync';
-    private const SYNC_PATH = 'stripe-checkout/orders/' . self::ORDER_ID . '/sync';
+    private const SYNC_PATH = self::ORDER_PATH . '/sync';
     private const TAX_CODE_REFRESH_PATH = 'stripe-checkout/diagnostics/tax-codes/refresh';
 
     public function testOperationalRequestsAreRegisteredWithResourceOrientedPaths(): void
@@ -119,6 +120,10 @@ final class OperationalRequestsTest extends KirbyTestCase
             'Retrieve the latest Checkout, payment, refund and dispute information from Stripe? Changes may trigger connected store workflows.',
             $dialog['props']['text'],
         );
+
+        $sync = $this->orderButtons()['Sync with Stripe'];
+        $this->assertFalse($sync['disabled']);
+        $this->assertSame(self::SYNC_PATH, $sync['dialog']);
     }
 
     public function testOrderSyncDialogRequiresReconcilePermissionBeforeConfirmation(): void
@@ -290,7 +295,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         ]);
         $this->createDeletableOrder();
 
-        $response = $this->panelRequest('dialogs/' . self::DELETION_PATH . '/delete');
+        $response = $this->panelRequest('dialogs/' . self::ORDER_PATH . '/delete');
 
         $this->assertSame(200, $response->code(), $response->body());
         /** @var array{dialog: array{event: string, message: string, redirect: string}} $body */
@@ -310,7 +315,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         ], hasAreaAccess: false);
         $this->createDeletableOrder();
 
-        $response = $this->panelRequest('dialogs/' . self::DELETION_PATH . '/delete');
+        $response = $this->panelRequest('dialogs/' . self::ORDER_PATH . '/delete');
 
         $this->assertSame(403, $response->code(), $response->body());
         $this->assertNotNull((new OrderPageStore($this->kirby))->order(self::ORDER_PAGE_UUID));
@@ -579,11 +584,11 @@ final class OperationalRequestsTest extends KirbyTestCase
         yield 'deletion requires order read' => [[
             'orders.read' => false,
             'orders.delete' => true,
-        ], self::DELETION_PATH, 'DELETE'];
+        ], self::ORDER_PATH, 'DELETE'];
         yield 'deletion requires delete permission' => [[
             'orders.read' => true,
             'orders.delete' => false,
-        ], self::DELETION_PATH, 'DELETE'];
+        ], self::ORDER_PATH, 'DELETE'];
     }
 
     public function testFailedDeliveryCanBeRetriedThroughThePanelRequest(): void
@@ -682,7 +687,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         $orderPageStore = new OrderPageStore($this->kirby);
         $this->createDeletableOrder();
 
-        $response = $this->panelRequest(self::DELETION_PATH);
+        $response = $this->panelRequest(self::ORDER_PATH);
 
         $this->assertSame(200, $response->code(), $response->body());
         $this->assertSame([
@@ -705,7 +710,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         $this->assertTrue(Dir::remove($directory));
         $this->assertTrue(F::write($directory, 'blocked'));
 
-        $response = $this->panelRequest(self::DELETION_PATH);
+        $response = $this->panelRequest(self::ORDER_PATH);
 
         $this->assertTrue($orderPage->exists());
         $this->assertSame(503, $response->code(), $response->body());
@@ -729,7 +734,7 @@ final class OperationalRequestsTest extends KirbyTestCase
         $orderPageStore = new OrderPageStore($this->kirby);
         $this->createOrder(new DateTimeImmutable('-2 days'));
 
-        $response = $this->panelRequest(self::DELETION_PATH);
+        $response = $this->panelRequest(self::ORDER_PATH);
 
         $this->assertSame(409, $response->code(), $response->body());
         $this->assertSame([
@@ -1212,32 +1217,64 @@ final class OperationalRequestsTest extends KirbyTestCase
         ], json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR));
     }
 
+    public function testOrderSyncButtonIsDisabledWithoutACheckoutSession(): void
+    {
+        $this->restartRequest([
+            'orders.read' => true,
+            'orders.reconcile' => true,
+        ]);
+        $this->createOrder(new DateTimeImmutable());
+
+        $buttons = $this->orderButtons();
+        $this->assertSame(['Sync with Stripe'], array_keys($buttons));
+        $this->assertTrue($buttons['Sync with Stripe']['disabled']);
+        $this->assertSame(
+            'This order has no Stripe Checkout Session to sync.',
+            $buttons['Sync with Stripe']['title'],
+        );
+    }
+
+    #[DataProvider('dashboardLinks')]
+    public function testPanelLinksAnAssociatedSessionToTheMatchingStripeDashboardMode(
+        CredentialMode $credentialMode,
+        string $expectedUrl,
+    ): void {
+        $this->restartRequest(['orders.read' => true]);
+        $this->createOpenOrder(new DateTimeImmutable(), $credentialMode, 'cs_dashboard/reference');
+
+        $openInStripe = $this->orderButtons()['Open in Stripe'];
+        $this->assertSame($expectedUrl, $openInStripe['link']);
+        $this->assertSame('_blank', $openInStripe['target']);
+        $this->assertSame('noopener noreferrer', $openInStripe['rel']);
+    }
+
+    /** @return iterable<string, array{CredentialMode, string}> */
+    public static function dashboardLinks(): iterable
+    {
+        yield 'test' => [CredentialMode::Test, 'https://dashboard.stripe.com/test/checkout/sessions/cs_dashboard%2Freference'];
+        yield 'live' => [CredentialMode::Live, 'https://dashboard.stripe.com/checkout/sessions/cs_dashboard%2Freference'];
+    }
+
+    public function testSiteReaderWithoutAreaAccessKeepsOnlyTheDashboardLink(): void
+    {
+        $this->restartRequest([
+            'orders.read' => true,
+            'orders.reconcile' => true,
+        ], hasAreaAccess: false);
+        $this->createOpenOrder(new DateTimeImmutable());
+
+        $buttons = $this->orderButtons();
+        $this->assertSame(['Open in Stripe'], array_keys($buttons));
+        $this->assertSame('https://dashboard.stripe.com/test/checkout/sessions/cs_webhook', $buttons['Open in Stripe']['link']);
+    }
+
     public function testFailedLifecycleDeliveryExposesRetryButton(): void
     {
         $this->prepareRetryDialog();
-        $orderPage = (new OrderPageStore($this->kirby))->order(self::ORDER_PAGE_UUID);
-        $this->assertNotNull($orderPage);
-        $retryProps = null;
 
-        foreach ($orderPage->panel()->buttons() as $button) {
-            if (is_array($button) === false) {
-                continue;
-            }
-
-            $props = $button['props'] ?? null;
-
-            if (is_array($props) && ($props['text'] ?? null) === 'Retry failed hook') {
-                $retryProps = $props;
-                break;
-            }
-        }
-
-        $this->assertIsArray($retryProps);
-        $this->assertSame(
-            'stripe-checkout/orders/' . self::ORDER_ID . '/deliveries/retry',
-            $retryProps['dialog'] ?? null,
-        );
-        $this->assertSame('notice', $retryProps['theme'] ?? null);
+        $retry = $this->orderButtons()['Retry failed hook'];
+        $this->assertSame(self::ORDER_PATH . '/deliveries/retry', $retry['dialog']);
+        $this->assertSame('notice', $retry['theme']);
     }
 
     public function testEligibleOrderExposesDeleteButton(): void
@@ -1245,29 +1282,32 @@ final class OperationalRequestsTest extends KirbyTestCase
         $this->restartRequest([
             'orders.read' => true,
             'orders.delete' => true,
-        ], 'GET');
-        $orderPage = $this->createDeletableOrder();
-        $deleteProps = null;
+        ]);
+        $this->createDeletableOrder();
 
-        foreach ($orderPage->panel()->buttons() as $button) {
-            if (is_array($button) === false) {
-                continue;
-            }
+        $delete = $this->orderButtons()['Delete order'];
+        $this->assertSame(self::ORDER_PATH . '/delete', $delete['dialog']);
+        $this->assertSame('negative', $delete['theme']);
+    }
 
-            $props = $button['props'] ?? null;
+    /** @return array<string, array<string, mixed>> */
+    private function orderButtons(): array
+    {
+        // Load the saved draft in a fresh Panel request.
+        $kirby = $this->kirby->clone(['request' => [
+            'method' => 'GET',
+            'query' => ['_json' => '1'],
+        ]]);
+        $kirby->impersonate('store-operator');
+        $response = $kirby->panel()->router()?->call(self::ORDER_PATH);
+        $this->assertNotNull($response);
+        $this->assertSame(200, $response->code(), $response->body());
 
-            if (is_array($props) && ($props['text'] ?? null) === 'Delete order') {
-                $deleteProps = $props;
-                break;
-            }
-        }
+        /** @var array{view: array{props: array{buttons: list<array{props: array{text: string, ...}}>}}} $body */
+        $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        $props = array_column($body['view']['props']['buttons'], 'props');
 
-        $this->assertIsArray($deleteProps);
-        $this->assertSame(
-            'stripe-checkout/orders/' . self::ORDER_ID . '/delete',
-            $deleteProps['dialog'] ?? null,
-        );
-        $this->assertSame('negative', $deleteProps['theme'] ?? null);
+        return array_column($props, null, 'text');
     }
 
     private function panelRequest(string $path): Response
@@ -1377,8 +1417,11 @@ final class OperationalRequestsTest extends KirbyTestCase
         );
     }
 
-    private function createOpenOrder(DateTimeImmutable $createdAt): void
-    {
+    private function createOpenOrder(
+        DateTimeImmutable $createdAt,
+        CredentialMode $credentialMode = CredentialMode::Test,
+        string $stripeCheckoutSessionId = 'cs_webhook',
+    ): void {
         $lineItem = OrderFixture::lineItemData();
         $lineItem['requiresShipping'] = false;
         $orderCreationContext = new OrderCreationContext(
@@ -1415,14 +1458,19 @@ final class OperationalRequestsTest extends KirbyTestCase
         $orderPageStore = new OrderPageStore($this->kirby);
         $orderPageStore->create(
             orderCreationContext: $orderCreationContext,
-            checkoutAttempt: CheckoutAttemptFactory::create($orderCreationContext, $createdAt, sessionRequest: $sessionRequest),
+            checkoutAttempt: CheckoutAttemptFactory::create(
+                orderCreationContext: $orderCreationContext,
+                createdAt: $createdAt,
+                sessionRequest: $sessionRequest,
+                credentialMode: $credentialMode,
+            ),
             createdAt: $createdAt,
         );
 
         $orderPageStore->update($orderCreationContext->pageUuid(), static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
-            'stripeCheckoutSessionId' => 'cs_webhook',
+            'stripeCheckoutSessionId' => $stripeCheckoutSessionId,
             'stripeShippingRateIds' => [],
             'checkoutOpenedAt' => $data['createdAt'],
         ]);

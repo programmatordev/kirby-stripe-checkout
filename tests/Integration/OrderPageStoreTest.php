@@ -28,7 +28,6 @@ use ProgrammatorDev\StripeCheckout\Checkout\CheckoutSource;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutAttempt;
 use ProgrammatorDev\StripeCheckout\Checkout\SessionRequest;
 use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
-use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Diagnostics\LocalDiagnostics;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPagePanel;
@@ -673,85 +672,6 @@ final class OrderPageStoreTest extends KirbyTestCase
         yield 'Site reader without plugin Area access' => [true, true, 200];
         yield 'Site access denied' => [false, true, 403];
         yield 'Order access denied' => [true, false, 404];
-    }
-
-    public function testPanelLinksAnAssociatedSessionToTheMatchingStripeDashboardMode(): void
-    {
-        $this->environment->close();
-        $this->environment = KirbyTestEnvironment::start(
-            options: ['programmatordev.stripe-checkout.stripe.secretKey' => 'sk_test_dashboard'],
-            users: [[
-                'id' => 'panel-admin',
-                'email' => 'panel-admin@example.com',
-                'role' => 'admin',
-            ]],
-            impersonate: 'panel-admin',
-        );
-        $this->kirby = $this->environment->app();
-        $page = $this->createOrder(createdAt: new DateTimeImmutable('2026-01-01T12:00:00Z'));
-        $buttons = $page->panel()->buttons();
-        $this->assertCount(1, $buttons);
-        $syncButton = $buttons[0] ?? null;
-        $this->assertIsArray($syncButton);
-        $syncProps = $syncButton['props'] ?? null;
-        $this->assertIsArray($syncProps);
-        $this->assertSame('refresh', $syncProps['icon'] ?? null);
-        $this->assertSame('Sync with Stripe', $syncProps['text'] ?? null);
-        $this->assertTrue($syncProps['disabled'] ?? false);
-        $this->assertSame(
-            'This order has no Stripe Checkout Session to sync.',
-            $syncProps['title'] ?? null,
-        );
-
-        $updated = (new OrderPageStore($this->kirby))->update(self::uuidString($page), static fn(array $data): array => [
-            ...$data,
-            'checkoutStatus' => 'open',
-            'stripeCheckoutSessionId' => 'cs_test_dashboard/reference',
-            'stripeShippingRateIds' => [],
-            'checkoutOpenedAt' => $data['createdAt'],
-        ]);
-        $expected = 'https://dashboard.stripe.com/test/checkout/sessions/cs_test_dashboard%2Freference';
-        $buttons = $updated->panel()->buttons();
-        $this->assertCount(2, $buttons);
-        $syncButton = $buttons[0] ?? null;
-        $this->assertIsArray($syncButton);
-        $syncProps = $syncButton['props'] ?? null;
-        $this->assertIsArray($syncProps);
-        $this->assertFalse($syncProps['disabled'] ?? true);
-        $this->assertSame(
-            'stripe-checkout/orders/' . $updated->slug() . '/sync',
-            $syncProps['dialog'] ?? null,
-        );
-        $button = $buttons[1] ?? null;
-        $this->assertIsArray($button);
-        $this->assertSame('k-view-button', $button['component'] ?? null);
-        $props = $button['props'] ?? null;
-        $this->assertIsArray($props);
-        $this->assertSame('open', $props['icon'] ?? null);
-        $this->assertSame($expected, $props['link'] ?? null);
-        $this->assertSame('_blank', $props['target'] ?? null);
-        $this->assertSame('noopener noreferrer', $props['rel'] ?? null);
-        $this->assertSame('Open in Stripe', $props['text'] ?? null);
-
-        $livePage = $this->createOrder(
-            createdAt: new DateTimeImmutable('2026-01-02T12:00:00Z'),
-            credentialMode: CredentialMode::Live,
-        );
-        $livePage = (new OrderPageStore($this->kirby))->update(self::uuidString($livePage), static fn(array $data): array => [
-            ...$data,
-            'checkoutStatus' => 'open',
-            'stripeCheckoutSessionId' => 'cs_live_dashboard',
-            'stripeShippingRateIds' => [],
-            'checkoutOpenedAt' => $data['createdAt'],
-        ]);
-        $liveButton = $livePage->panel()->buttons()[1] ?? null;
-        $this->assertIsArray($liveButton);
-        $liveProps = $liveButton['props'] ?? null;
-        $this->assertIsArray($liveProps);
-        $this->assertSame(
-            'https://dashboard.stripe.com/checkout/sessions/cs_live_dashboard',
-            $liveProps['link'] ?? null,
-        );
     }
 
     public function testUserQueriesDoNotDiscloseOtherUsersOrGuestOrders(): void
@@ -2115,7 +2035,6 @@ final class OrderPageStoreTest extends KirbyTestCase
     private function createOrder(
         ?string $userUuid = null,
         ?DateTimeImmutable $createdAt = null,
-        CredentialMode $credentialMode = CredentialMode::Test,
         array $selectedOptions = [],
         bool $requiresShipping = false,
     ): OrderPage {
@@ -2170,7 +2089,6 @@ final class OrderPageStoreTest extends KirbyTestCase
                 createdAt: $createdAt,
                 guestReference: $userUuid === null ? 'guest' : null,
                 sessionRequest: $sessionRequest,
-                credentialMode: $credentialMode,
             ),
             createdAt: $createdAt,
         );

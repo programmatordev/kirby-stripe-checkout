@@ -9,6 +9,7 @@ use Kirby\Cms\Page;
 use Kirby\Exception\NotFoundException;
 use Kirby\Form\Field\ValueField;
 use Kirby\Panel\Controller\View\PageViewController;
+use Kirby\Panel\Ui\Button\ViewButtons;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPagePanel;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
@@ -58,6 +59,14 @@ final class OrderViewController extends PageViewController
             'label' => $this->title(),
             'link' => self::url($this->model),
         ]];
+    }
+
+    public function buttons(): ViewButtons
+    {
+        /** @var OrderPagePanel $orderPagePanel */
+        $orderPagePanel = $this->panel;
+
+        return parent::buttons()->bind($orderPagePanel->buttonData());
     }
 
     /** @return array<string, mixed> */
