@@ -82,7 +82,6 @@ return [
     'programmatordev.stripe-checkout.orders.index.clearFilters' => 'Clear filters',
     'programmatordev.stripe-checkout.orders.index.empty' => 'No orders found.',
     'programmatordev.stripe-checkout.orders.index.emptyFiltered' => 'No orders match these filters.',
-    'programmatordev.stripe-checkout.orders.index.error' => 'Orders could not be loaded.',
     'programmatordev.stripe-checkout.orders.index.option.checkout.creating' => 'Creating',
     'programmatordev.stripe-checkout.orders.index.option.checkout.creation_uncertain' => 'Creation uncertain',
     'programmatordev.stripe-checkout.orders.index.option.checkout.creation_failed' => 'Creation failed',

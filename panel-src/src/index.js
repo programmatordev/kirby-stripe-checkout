@@ -12,7 +12,7 @@ import PresetPickerDialog from "./components/PresetPickerDialog.vue";
 import MoneyPreview from "./components/MoneyPreview.vue";
 import OrdersField from "./components/OrdersField.vue";
 import OrderStatusPreview from "./components/OrderStatusPreview.vue";
-import OverviewSection from "./components/OverviewSection.vue";
+import OverviewField from "./components/OverviewField.vue";
 import "./stripe-checkout.css";
 
 panel.plugin("programmatordev/stripe-checkout", {
@@ -31,11 +31,9 @@ panel.plugin("programmatordev/stripe-checkout", {
 		"stripe-checkout-synchronized-structure-rows": SynchronizedStructureRowsField,
 		"stripe-checkout-options": OptionsField,
 		"stripe-checkout-orders": OrdersField,
+		"stripe-checkout-overview": OverviewField,
 		"stripe-checkout-price": StripePriceField,
 		"stripe-checkout-shipping-zones": ShippingZonesField,
 		"stripe-checkout-tax-code": TaxCodeField
-	},
-	sections: {
-		"stripe-checkout-overview": OverviewSection
 	}
 });

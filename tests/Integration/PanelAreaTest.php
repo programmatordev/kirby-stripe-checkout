@@ -347,11 +347,21 @@ final class PanelAreaTest extends KirbyTestCase
 
         $response = $this->panelRequest('stripe-checkout');
         $this->assertSame(200, $response->code());
-        /** @var array{view: array{props: array{tabs: list<array{name: string}>, tab: array{name: string}, permissions: array{update: bool}, versions: array<string, mixed>}}} $body */
+        /**
+         * @var array{view: array{props: array{
+         *     tabs: list<array{name: string}>,
+         *     tab: array{name: string, columns: array<array{fields: array<string, array<string, mixed>>}>},
+         *     permissions: array{update: bool},
+         *     versions: array<string, mixed>
+         * }}} $body
+         */
         $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
         $props = $body['view']['props'];
         $this->assertSame($tabs, array_column($props['tabs'], 'name'));
         $this->assertSame($tabs[0], $props['tab']['name']);
+        $fields = array_merge(...array_column($props['tab']['columns'], 'fields'));
+        $this->assertSame('stripe-checkout-' . $tabs[0], $fields[$tabs[0]]['type']);
+        $this->assertFalse($fields[$tabs[0]]['saveable']);
         $this->assertFalse($props['permissions']['update']);
         $this->assertSame([], $props['versions']['latest']);
         $this->assertSame([], $props['versions']['changes']);

@@ -14,6 +14,7 @@ use Kirby\Cms\App;
 use Kirby\Toolkit\I18n;
 use NumberFormatter;
 use ProgrammatorDev\StripeCheckout\Money\MoneyFormatter;
+use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 use ProgrammatorDev\StripeCheckout\Translation\LocaleResolver;
 
@@ -22,19 +23,11 @@ use ProgrammatorDev\StripeCheckout\Translation\LocaleResolver;
  *
  * @phpstan-type StatReport array{label: string, value: string, info?: string, theme?: string}
  */
-final class OverviewSection
+final class OverviewPresenter
 {
-    /** @return array<string, mixed> */
-    public static function definition(): array
-    {
-        // Kirby rebinds section callbacks, so resolve the active App when the endpoint executes.
-        return [
-            'toArray' => fn(): array => OverviewSection::response(App::instance()),
-        ];
-    }
-
     /**
      * @return array{
+     *     loadError?: string,
      *     stats: list<StatReport>,
      *     sections: array<string, array{
      *         columns: array<string, array<string, mixed>>,
@@ -43,9 +36,18 @@ final class OverviewSection
      *     }>
      * }
      */
-    public static function response(App $kirby, ?DateTimeImmutable $asOf = null): array
+    public static function present(App $kirby, ?DateTimeImmutable $asOf = null): array
     {
-        $overviewOrders = (new OrderListing($kirby))->overview($asOf ?? new DateTimeImmutable());
+        try {
+            $overviewOrders = (new OrderListing($kirby))->overview($asOf ?? new DateTimeImmutable());
+        } catch (OrderQueryException $error) {
+            return [
+                'loadError' => self::translate('error.' . $error->errorCode()),
+                'stats' => [],
+                'sections' => [],
+            ];
+        }
+
         $orderTable = new OrderTable($kirby);
         $sections = [
             'successfulOrders' => [
@@ -106,7 +108,7 @@ final class OverviewSection
             ?string $currency = null,
             bool $colorize = true,
         ) use ($moneyFormatter, $panelLocale, $numberFormatter, $percentFormatter): array {
-            $label = self::statLabel($key);
+            $label = self::translate('overview.stats.' . $key);
 
             return [
                 'label' => $currency === null ? $label : $label . ' (' . $currency . ')',
@@ -160,7 +162,7 @@ final class OverviewSection
         $previous = BigRational::of($previous ?? 0);
 
         if ($previous->isZero()) {
-            return $current->isZero() ? [] : ['info' => self::statLabel('noPreviousActivity')];
+            return $current->isZero() ? [] : ['info' => self::translate('overview.stats.noPreviousActivity')];
         }
 
         $change = $current->minus($previous)->dividedBy($previous)->toScale(3, RoundingMode::HalfUp);
@@ -172,9 +174,9 @@ final class OverviewSection
             : ['info' => $info];
     }
 
-    private static function statLabel(string $key): string
+    private static function translate(string $key): string
     {
-        $translation = I18n::translate(Catalogue::PREFIX . 'overview.stats.' . $key);
+        $translation = I18n::translate(Catalogue::PREFIX . $key);
 
         return is_string($translation) ? $translation : $key;
     }

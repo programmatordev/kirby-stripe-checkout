@@ -35,7 +35,7 @@ use ProgrammatorDev\StripeCheckout\Panel\OrderAttentionFilter;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListing;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListQuery;
 use ProgrammatorDev\StripeCheckout\Panel\OrdersPresenter;
-use ProgrammatorDev\StripeCheckout\Panel\OverviewSection;
+use ProgrammatorDev\StripeCheckout\Panel\OverviewPresenter;
 use ProgrammatorDev\StripeCheckout\Test\Support\CheckoutAttemptFactory;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestCase;
 use ProgrammatorDev\StripeCheckout\Test\Support\KirbyTestEnvironment;
@@ -50,6 +50,12 @@ use ProgrammatorDev\StripeCheckout\Test\Support\OrderFixture;
  *     loadError?: string,
  *     resetSearchUrl?: string
  * }
+ * @phpstan-type OverviewFieldProps array{
+ *     type: string,
+ *     stats: list<array{label: string, value: string}>,
+ *     sections: array<string, array{rows: list<array{title: array{text: string}}>, viewAllUrl: string}>,
+ *     loadError?: string
+ * }
  */
 final class OrderListingTest extends KirbyTestCase
 {
@@ -57,6 +63,9 @@ final class OrderListingTest extends KirbyTestCase
 
     public function testOverviewShowsAtMostTenOrdersInSuccessOrder(): void
     {
+        $this->startListing();
+        // Once Orders exist, the Panel treats missing Settings as a configuration error.
+        (new StripeCheckoutPageStore($this->kirby))->initialize();
         $delayed = $this->complete(
             $this->createOrder(new DateTimeImmutable('2026-10-01T10:00:00Z')),
             PaymentStatus::Pending,
@@ -70,11 +79,11 @@ final class OrderListingTest extends KirbyTestCase
         $this->complete($this->createOrder(new DateTimeImmutable('2026-10-14T10:00:00Z')), PaymentStatus::Pending);
         $this->complete($this->createOrder(new DateTimeImmutable('2026-10-15T10:00:00Z')), PaymentStatus::Failed);
         $this->complete($delayed, PaymentStatus::Paid, ['paidAt' => '2026-10-13T10:00:00Z']);
-        $hub = (new StripeCheckoutPageStore($this->kirby))->initialize();
-        /** @var array{sections: array<string, array{rows: list<array{title: array{text: string}}>, viewAllUrl: string}>} $response */
-        $response = $hub->blueprint()->section('overview')?->toResponse() ?? [];
-        $this->assertArrayNotHasKey('disputesNeedingResponse', $response['sections']);
-        $successfulOrders = $response['sections']['successfulOrders'];
+
+        $overview = $this->overviewTab();
+        $this->assertSame('stripe-checkout-overview', $overview['type']);
+        $this->assertArrayNotHasKey('disputesNeedingResponse', $overview['sections']);
+        $successfulOrders = $overview['sections']['successfulOrders'];
 
         $this->assertSame(
             ['ORDER-1', 'ORDER-12', 'ORDER-11', 'ORDER-10', 'ORDER-9', 'ORDER-8', 'ORDER-7', 'ORDER-6', 'ORDER-5', 'ORDER-4'],
@@ -86,6 +95,28 @@ final class OrderListingTest extends KirbyTestCase
             'checkoutStatus' => 'complete',
             'payment' => 'paid,no_payment_required',
         ], $filters);
+    }
+
+    public function testOverviewShowsAnEmptyStoreWithoutReportingAnError(): void
+    {
+        $this->startListing(['tab' => 'overview']);
+        $overview = $this->overviewTab();
+
+        $this->assertArrayNotHasKey('loadError', $overview);
+        $this->assertSame([], $overview['sections']['successfulOrders']['rows']);
+        $stats = array_column($overview['stats'], 'value', 'label');
+        $this->assertSame('0', $stats['Successful orders']);
+        $this->assertSame('–', $stats['Paid order total']);
+    }
+
+    public function testOverviewReportsAnUnavailableStoreInsteadOfZeroSales(): void
+    {
+        $this->startListing(options: ['content.uuid' => false]);
+        $overview = $this->overviewTab();
+
+        $this->assertSame('The order store is unavailable or Kirby UUIDs are disabled.', $overview['loadError'] ?? null);
+        $this->assertSame([], $overview['stats']);
+        $this->assertSame([], $overview['sections']);
     }
 
     public function testOverviewComparesCompleteDaysAndCountsRefundsByTheirOwnDate(): void
@@ -109,7 +140,7 @@ final class OrderListingTest extends KirbyTestCase
 
         try {
             date_default_timezone_set('Europe/Lisbon');
-            $stats = OverviewSection::response($this->kirby, new DateTimeImmutable('2026-04-15T12:00:00Z'))['stats'];
+            $stats = OverviewPresenter::present($this->kirby, new DateTimeImmutable('2026-04-15T12:00:00Z'))['stats'];
         } finally {
             date_default_timezone_set($previousTimezone);
         }
@@ -136,7 +167,7 @@ final class OrderListingTest extends KirbyTestCase
             ['total' => '56.00'],
         );
 
-        $stats = OverviewSection::response($this->kirby, new DateTimeImmutable('2026-04-15T12:00:00Z'))['stats'];
+        $stats = OverviewPresenter::present($this->kirby, new DateTimeImmutable('2026-04-15T12:00:00Z'))['stats'];
         $stats = array_column($stats, null, 'label');
         $this->assertSame('2', $stats['Successful orders']['value']);
         $this->assertSame('€32.00', $stats['Paid order total (EUR)']['value']);
@@ -153,7 +184,7 @@ final class OrderListingTest extends KirbyTestCase
         try {
             // Havana skips midnight on this date. The earlier cutoffs still start at 00:00 local time.
             date_default_timezone_set('America/Havana');
-            $stats = OverviewSection::response($this->kirby, new DateTimeImmutable('2026-03-08T12:00:00Z'))['stats'];
+            $stats = OverviewPresenter::present($this->kirby, new DateTimeImmutable('2026-03-08T12:00:00Z'))['stats'];
         } finally {
             date_default_timezone_set($previousTimezone);
         }
@@ -191,7 +222,7 @@ final class OrderListingTest extends KirbyTestCase
         $this->complete($this->createOrder($previousPeriod), PaymentStatus::Paid, ['total' => '1.01']);
         $this->complete($this->createOrder($currentPeriod), PaymentStatus::Paid, ['total' => '1.00']);
 
-        $stats = OverviewSection::response($this->kirby, new DateTimeImmutable('2026-04-15T12:00:00Z'))['stats'];
+        $stats = OverviewPresenter::present($this->kirby, new DateTimeImmutable('2026-04-15T12:00:00Z'))['stats'];
         $stats = array_column($stats, null, 'label');
         $this->assertSame('€1.00', $stats['Average paid order value']['value']);
         $this->assertSame('-0.5%', $stats['Average paid order value']['info'] ?? null);
@@ -227,7 +258,7 @@ final class OrderListingTest extends KirbyTestCase
 
         try {
             date_default_timezone_set('UTC');
-            $sections = OverviewSection::response($this->kirby)['sections'];
+            $sections = OverviewPresenter::present($this->kirby)['sections'];
         } finally {
             date_default_timezone_set($previousTimezone);
         }
@@ -276,7 +307,7 @@ final class OrderListingTest extends KirbyTestCase
         try {
             date_default_timezone_set('Europe/Lisbon');
             $orders = OrdersPresenter::present($this->kirby);
-            $overview = OverviewSection::response($this->kirby)['sections']['successfulOrders'];
+            $overview = OverviewPresenter::present($this->kirby)['sections']['successfulOrders'];
             $detail = $orderPage->panel()->versions()['latest'] ?? null;
         } finally {
             date_default_timezone_set($previousTimezone);
@@ -528,7 +559,7 @@ final class OrderListingTest extends KirbyTestCase
         $this->assertArrayNotHasKey('width', $titleColumn);
         $this->assertArrayNotHasKey('attention', $columns);
 
-        $overview = OverviewSection::response($this->kirby)['sections']['successfulOrders'];
+        $overview = OverviewPresenter::present($this->kirby)['sections']['successfulOrders'];
         $this->assertSame(['title', 'confirmedAt', 'customer', 'status', 'total'], array_keys($overview['columns']));
         $this->assertSame($statusColumn, $overview['columns']['status']);
         $this->assertSame($totalColumn, $overview['columns']['total']);
@@ -618,7 +649,8 @@ final class OrderListingTest extends KirbyTestCase
 
     public function testOrdersTabRestoresSearchAndFiltersAndRecoversFromAStalePage(): void
     {
-        $this->startOrdersTab([
+        $this->startListing([
+            'tab' => 'orders',
             'payment' => 'paid,no_payment_required',
             'search' => 'matching',
             'page' => '9',
@@ -650,7 +682,8 @@ final class OrderListingTest extends KirbyTestCase
 
     public function testInvalidSearchCanBeResetWithoutDiscardingFilters(): void
     {
-        $this->startOrdersTab([
+        $this->startListing([
+            'tab' => 'orders',
             'payment' => 'paid,no_payment_required',
             'search' => "batch\n36",
             'page' => '3',
@@ -664,7 +697,7 @@ final class OrderListingTest extends KirbyTestCase
 
     public function testOrdersTabDoesNotExposeCustomSearchErrors(): void
     {
-        $this->startOrdersTab(['search' => 'buyer'], [
+        $this->startListing(['tab' => 'orders', 'search' => 'buyer'], [
             'extensions' => ['components' => [
                 'search' => static fn(): never => throw new \RuntimeException('Private search details'),
             ]],
@@ -680,7 +713,7 @@ final class OrderListingTest extends KirbyTestCase
 
     public function testOrdersReportsAnUnavailableStoreInsteadOfAnEmptyList(): void
     {
-        $this->startOrdersTab(['search' => 'buyer'], ['content.uuid' => false]);
+        $this->startListing(['tab' => 'orders', 'search' => 'buyer'], ['content.uuid' => false]);
 
         $response = OrdersPresenter::present($this->kirby);
 
@@ -773,12 +806,11 @@ final class OrderListingTest extends KirbyTestCase
      * @param array<string, string> $query
      * @param array<string, mixed> $options
      */
-    private function startOrdersTab(array $query, array $options = []): void
+    private function startListing(array $query = [], array $options = []): void
     {
         $this->environment->close();
         $query = [
             '_json' => '1',
-            'tab' => 'orders',
             ...$query,
         ];
         $this->environment = KirbyTestEnvironment::start(
@@ -798,16 +830,29 @@ final class OrderListingTest extends KirbyTestCase
         $this->kirby = $this->environment->app();
     }
 
+    /** @return OverviewFieldProps */
+    private function overviewTab(): array
+    {
+        return $this->listingFields()['overview'] ?? self::fail('Expected the Overview field.');
+    }
+
     /** @return OrdersFieldProps */
     private function ordersTab(): array
     {
+        return $this->listingFields()['orders'] ?? self::fail('Expected the Orders field.');
+    }
+
+    /** @return array{orders?: OrdersFieldProps, overview?: OverviewFieldProps} */
+    private function listingFields(): array
+    {
         $response = $this->kirby->panel()->router()?->call('stripe-checkout');
         $this->assertNotNull($response);
-        /** @var array{view: array{props: array{tab: array{columns: array<array{fields: array<string, OrdersFieldProps>}>}}}} $body */
+        /** @var array{view: array{props: array{tab: array{columns: array<array{fields: array<string, mixed>}>}}}} $body */
         $body = json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR);
+        /** @var array{orders?: OrdersFieldProps, overview?: OverviewFieldProps} $fields */
         $fields = array_merge(...array_column($body['view']['props']['tab']['columns'], 'fields'));
 
-        return $fields['orders'];
+        return $fields;
     }
 
     private function createOrder(DateTimeImmutable $createdAt, string $currency = 'EUR'): OrderPage

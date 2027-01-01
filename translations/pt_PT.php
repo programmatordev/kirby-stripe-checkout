@@ -82,7 +82,6 @@ return [
     'programmatordev.stripe-checkout.orders.index.clearFilters' => 'Limpar filtros',
     'programmatordev.stripe-checkout.orders.index.empty' => 'Não foram encontradas encomendas.',
     'programmatordev.stripe-checkout.orders.index.emptyFiltered' => 'Nenhuma encomenda corresponde a estes filtros.',
-    'programmatordev.stripe-checkout.orders.index.error' => 'Não foi possível carregar as encomendas.',
     'programmatordev.stripe-checkout.orders.index.option.checkout.creating' => 'Em criação',
     'programmatordev.stripe-checkout.orders.index.option.checkout.creation_uncertain' => 'Criação incerta',
     'programmatordev.stripe-checkout.orders.index.option.checkout.creation_failed' => 'Criação falhada',
