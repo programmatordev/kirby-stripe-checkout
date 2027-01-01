@@ -271,11 +271,7 @@ final class OrderListingTest extends KirbyTestCase
         );
         $this->assertSame('12 Oct 2026 10:00', $disputesNeedingResponse['rows'][1]['evidenceDueBy'] ?? null);
         $this->assertSame('–', $disputesNeedingResponse['rows'][4]['evidenceDueBy'] ?? null);
-        $mobileColumns = array_filter(
-            $disputesNeedingResponse['columns'],
-            static fn(array $column): bool => ($column['mobile'] ?? false) === true,
-        );
-        $this->assertSame(['title', 'evidenceDueBy'], array_keys($mobileColumns));
+        $this->assertSame(['title', 'evidenceDueBy'], self::mobileColumnNames($disputesNeedingResponse['columns']));
         $this->assertStringStartsWith('/stripe-checkout?', $disputesNeedingResponse['viewAllUrl']);
         parse_str((string) parse_url($disputesNeedingResponse['viewAllUrl'], PHP_URL_QUERY), $filters);
         $this->assertSame([
@@ -544,25 +540,17 @@ final class OrderListingTest extends KirbyTestCase
 
         $columns = $response['columns'] ?? null;
         $this->assertIsArray($columns);
-        $statusColumn = $columns['status'] ?? null;
-        $this->assertIsArray($statusColumn);
-        $this->assertSame(
-            'stripe-checkout-order-state',
-            $statusColumn['type'] ?? null,
-        );
-        $this->assertTrue($statusColumn['mobile'] ?? false);
-        $totalColumn = $columns['total'] ?? null;
-        $this->assertIsArray($totalColumn);
-        $this->assertSame('right', $totalColumn['align'] ?? null);
-        $titleColumn = $columns['title'] ?? null;
-        $this->assertIsArray($titleColumn);
-        $this->assertArrayNotHasKey('width', $titleColumn);
+        $this->assertContainsOnlyArray($columns);
+        $this->assertSame('stripe-checkout-order-state', $columns['status']['type'] ?? null);
+        $this->assertSame(['title', 'status'], self::mobileColumnNames($columns));
+        $this->assertSame('right', $columns['total']['align'] ?? null);
+        $this->assertArrayNotHasKey('width', $columns['title']);
         $this->assertArrayNotHasKey('attention', $columns);
 
         $overview = OverviewPresenter::present($this->kirby)['sections']['successfulOrders'];
         $this->assertSame(['title', 'confirmedAt', 'customer', 'status', 'total'], array_keys($overview['columns']));
-        $this->assertSame($statusColumn, $overview['columns']['status']);
-        $this->assertSame($totalColumn, $overview['columns']['total']);
+        $this->assertSame(['title', 'total'], self::mobileColumnNames($overview['columns']));
+        $this->assertSame($row['total'], $overview['rows'][0]['total']);
         $this->assertSame($row['status'], $overview['rows'][0]['status']);
     }
 
@@ -828,6 +816,18 @@ final class OrderListingTest extends KirbyTestCase
             ],
         );
         $this->kirby = $this->environment->app();
+    }
+
+    /**
+     * @param array<array-key, array<array-key, mixed>> $columns
+     * @return list<array-key>
+     */
+    private static function mobileColumnNames(array $columns): array
+    {
+        return array_keys(array_filter(
+            $columns,
+            static fn(array $column): bool => ($column['mobile'] ?? false) === true,
+        ));
     }
 
     /** @return OverviewFieldProps */

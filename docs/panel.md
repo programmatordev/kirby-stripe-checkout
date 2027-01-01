@@ -68,7 +68,7 @@ Failed requests set `result` to `null`. A completed housekeeping batch can retur
 
 Panel users with `orders.read` can see stats comparing the last 30 complete days with the preceding 30 days in the store's timezone. Successful orders count toward the period when the plugin records payment confirmation or a completed checkout that requires no payment. The paid order total and average include paid orders before refunds. The refunds figure includes successful refunds issued in the period, even when the original order is older. Monetary figures are shown separately by currency.
 
-Below the stats, the Overview shows up to ten recent successful orders. The table follows the Orders column order and status tags, with the confirmation date showing when the plugin recorded success. **View all successful orders** opens the Orders tab with the matching filters.
+Below the stats, the Overview shows up to ten recent successful orders. The confirmation date shows when the plugin recorded success. On narrow screens, the table shows the order number and total. **View all successful orders** opens the Orders tab with the matching filters.
 
 When disputes need a response, the Overview also shows up to five affected orders. Each order appears once, sorted by its earliest deadline among the disputes that still need a response. Orders with no recorded deadline appear after dated ones. On narrow screens, the list shows the order number and evidence deadline. **View all affected orders** opens the Orders tab with the **Needs response** dispute filter.
 

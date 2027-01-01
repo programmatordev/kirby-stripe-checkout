@@ -902,9 +902,12 @@ final class OrderBlueprint
                 'total',
             ],
             columns: [
-                'name' => [],
+                'name' => ['mobile' => true],
                 'optionSummary' => [],
-                'quantity' => ['align' => 'right'],
+                'quantity' => [
+                    'align' => 'right',
+                    'mobile' => true,
+                ],
                 'total' => ['align' => 'right'],
             ],
             types: [
@@ -924,9 +927,12 @@ final class OrderBlueprint
         $field = self::structureField(
             members: ['couponName', 'promotionCode', 'amount', 'percentOff'],
             columns: [
-                'couponName' => [],
+                'couponName' => ['mobile' => true],
                 'promotionCode' => [],
-                'amount' => ['align' => 'right'],
+                'amount' => [
+                    'align' => 'right',
+                    'mobile' => true,
+                ],
                 'percentOff' => ['align' => 'right'],
             ],
         );
@@ -941,8 +947,11 @@ final class OrderBlueprint
         $field = self::structureField(
             members: ['amount', 'status', 'reason', 'createdAt', 'updatedAt'],
             columns: [
-                'amount' => ['align' => 'right'],
-                'status' => [],
+                'amount' => [
+                    'align' => 'right',
+                    'mobile' => true,
+                ],
+                'status' => ['mobile' => true],
                 'reason' => [],
                 'createdAt' => [],
             ],
@@ -959,8 +968,11 @@ final class OrderBlueprint
         $field = self::structureField(
             members: ['amount', 'status', 'reason', 'evidenceDueBy', 'createdAt', 'updatedAt'],
             columns: [
-                'amount' => ['align' => 'right'],
-                'status' => [],
+                'amount' => [
+                    'align' => 'right',
+                    'mobile' => true,
+                ],
+                'status' => ['mobile' => true],
                 'reason' => [],
                 'evidenceDueBy' => [],
                 'createdAt' => [],
@@ -978,8 +990,8 @@ final class OrderBlueprint
         $field = self::structureField(
             members: ['label', 'value'],
             columns: [
-                'label' => [],
-                'value' => [],
+                'label' => ['mobile' => true],
+                'value' => ['mobile' => true],
             ],
         );
         $field['label'] = false;
@@ -1276,12 +1288,15 @@ final class OrderBlueprint
             ],
             help: 'programmatordev.stripe-checkout.orders.initiatingLineItemsHelp',
         );
-        $field['fields']['selectedOptions'] = self::nestedField('selectedOptions', self::structureField([
-            'optionId',
-            'optionName',
-            'valueId',
-            'valueName',
-        ]));
+        $field['fields']['selectedOptions'] = self::nestedField('selectedOptions', self::structureField(
+            members: ['optionId', 'optionName', 'valueId', 'valueName'],
+            columns: [
+                'optionId' => [],
+                'optionName' => ['mobile' => true],
+                'valueId' => [],
+                'valueName' => ['mobile' => true],
+            ],
+        ));
         $field['fields']['selectedOptions']['label'] = 'programmatordev.stripe-checkout.orders.fields.options';
         $field['fields']['images']['type'] = 'tags';
         $field['fields']['metadata'] = self::nestedField('metadata', self::factsField());
@@ -1380,8 +1395,8 @@ final class OrderBlueprint
         return self::structureField(
             members: ['path', 'value'],
             columns: [
-                'path' => [],
-                'value' => [],
+                'path' => ['mobile' => true],
+                'value' => ['mobile' => true],
             ],
         );
     }
@@ -1413,9 +1428,15 @@ final class OrderBlueprint
             $field['fields']['balanceTransactions'] = self::nestedField('balanceTransactions', self::structureField(
                 members: ['stripeBalanceTransactionId', 'currency', 'amount', 'fee', 'net', 'createdAt'],
                 columns: [
-                    'amount' => ['align' => 'right'],
+                    'amount' => [
+                        'align' => 'right',
+                        'mobile' => true,
+                    ],
                     'currency' => [],
-                    'net' => ['align' => 'right'],
+                    'net' => [
+                        'align' => 'right',
+                        'mobile' => true,
+                    ],
                 ],
                 help: 'programmatordev.stripe-checkout.orders.disputeBalanceHelp',
             ));

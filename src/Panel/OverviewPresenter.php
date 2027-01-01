@@ -54,6 +54,7 @@ final class OverviewPresenter
                 'columns' => OrderTable::columns(
                     dateField: 'confirmedAt',
                     dateLabelKey: 'overview.successfulOrders.confirmedAt',
+                    mobileColumn: 'total',
                 ),
                 'rows' => array_map(
                     static fn(OrderSummary $orderSummary): array => [
@@ -73,7 +74,7 @@ final class OverviewPresenter
                 'columns' => OrderTable::columns(
                     dateField: 'evidenceDueBy',
                     dateLabelKey: 'orders.fields.evidenceDueBy',
-                    prioritizeDateOnMobile: true,
+                    mobileColumn: 'evidenceDueBy',
                 ),
                 'rows' => array_map(
                     static fn(OrderSummary $orderSummary): array => [
