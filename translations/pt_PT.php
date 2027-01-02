@@ -771,7 +771,7 @@ return [
     'programmatordev.stripe-checkout.diagnostics.orders.ready' => 'Pronto',
     'programmatordev.stripe-checkout.diagnostics.orders.missing' => 'Não foi possível criar automaticamente o contentor de encomendas',
     'programmatordev.stripe-checkout.diagnostics.orders.invalid' => 'O armazenamento de encomendas está indisponível: {code}',
-    'programmatordev.stripe-checkout.diagnostics.orders.invalidChildren' => '{count} encomendas inválidas foram excluídas das consultas',
+    'programmatordev.stripe-checkout.diagnostics.orders.invalidChildren' => '{count} registos de encomenda inválidos',
     'programmatordev.stripe-checkout.diagnostics.webhookRoute' => 'Rota de webhook',
     'programmatordev.stripe-checkout.diagnostics.webhookRoute.ready' => 'Pronto',
     'programmatordev.stripe-checkout.diagnostics.webhookRoute.invalid' => 'O endpoint canónico de webhook está indisponível ou tem um URL inválido: `{url}`',

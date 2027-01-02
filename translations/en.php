@@ -771,7 +771,7 @@ return [
     'programmatordev.stripe-checkout.diagnostics.orders.ready' => 'Ready',
     'programmatordev.stripe-checkout.diagnostics.orders.missing' => 'The orders container could not be initialized automatically',
     'programmatordev.stripe-checkout.diagnostics.orders.invalid' => 'Order storage is unavailable: {code}',
-    'programmatordev.stripe-checkout.diagnostics.orders.invalidChildren' => '{count} invalid order records were excluded from queries',
+    'programmatordev.stripe-checkout.diagnostics.orders.invalidChildren' => '{count} invalid order records',
     'programmatordev.stripe-checkout.diagnostics.webhookRoute' => 'Webhook route',
     'programmatordev.stripe-checkout.diagnostics.webhookRoute.ready' => 'Ready',
     'programmatordev.stripe-checkout.diagnostics.webhookRoute.invalid' => 'The canonical webhook endpoint is unavailable or has an invalid URL: `{url}`',

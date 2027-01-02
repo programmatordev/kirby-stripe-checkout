@@ -47,10 +47,7 @@ final class OrderSerializer
         return self::normalize([
             'title' => $orderCreationContext->orderNumber(),
             'uuid' => $orderCreationContext->uuid(),
-            'stripeCheckout' => [
-                'owner' => OrderSchema::OWNER,
-                'schemaVersion' => OrderSchema::VERSION,
-            ],
+            'stripeCheckout' => OrderSchema::METADATA,
             'orderNumber' => $orderCreationContext->orderNumber(),
             'checkoutAttempt' => $checkoutAttempt->toArray(),
             'userUuid' => $orderCreationContext->userUuid(),
@@ -183,12 +180,7 @@ final class OrderSerializer
 
             $data = OrderData::map($data);
 
-            $expectedMetadata = [
-                'owner' => OrderSchema::OWNER,
-                'schemaVersion' => OrderSchema::VERSION,
-            ];
-
-            if ($data['stripeCheckout'] !== $expectedMetadata) {
+            if ($data['stripeCheckout'] !== OrderSchema::METADATA) {
                 throw new OrderDataException();
             }
 

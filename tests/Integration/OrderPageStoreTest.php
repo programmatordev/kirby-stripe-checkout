@@ -744,7 +744,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         yield 'Order read permission denied' => [true, true, false, 404, 404];
     }
 
-    public function testUserQueriesDoNotDiscloseOtherUsersOrGuestOrders(): void
+    private function restartWithLanguages(): void
     {
         $this->environment->close();
         $this->environment = KirbyTestEnvironment::start(languages: [
@@ -762,6 +762,24 @@ final class OrderPageStoreTest extends KirbyTestCase
         ]);
         $this->kirby = $this->environment->app();
         $this->kirby->setCurrentLanguage('pt');
+    }
+
+    public function testOrderQueriesRejectATranslatedAliasForTheContainer(): void
+    {
+        $this->restartWithLanguages();
+        $container = $this->createOrder()->parent() ?? self::fail('Missing Orders container');
+        F::write($container->version('latest')->contentFile('pt'), \Kirby\Data\Txt::encode([
+            'slug' => 'stripe-checkout-orders',
+        ]));
+        Dir::move($container->root(), dirname($container->root()) . '/copy');
+
+        $this->expectException(OrderQueryException::class);
+        (new StripeCheckout($this->kirby))->orders();
+    }
+
+    public function testUserQueriesDoNotDiscloseOtherUsersOrGuestOrders(): void
+    {
+        $this->restartWithLanguages();
         $first = new User([
             'id' => 'buyer-one',
             'email' => 'one@example.test',
@@ -776,9 +794,12 @@ final class OrderPageStoreTest extends KirbyTestCase
         $ownedPageUuid = self::uuidString($owned);
         $other = $this->createOrder($secondUserUuid);
         $guest = $this->createOrder();
-        $invalid = $this->createOrder($firstUserUuid);
-        $invalidPageUuid = self::uuidString($invalid);
-        $invalid->version('latest')->update(['subtotal' => 'invalid'], 'default');
+        $ambiguous = $this->createOrder();
+        $ambiguous->version('latest')->update(['userUuid' => $firstUserUuid]);
+        $missingGuestReference = $this->createOrder($firstUserUuid);
+        $checkoutAttempt = $missingGuestReference->content('default')->get('checkoutAttempt')->yaml();
+        unset($checkoutAttempt['guestReference']);
+        $missingGuestReference->version('latest')->update(['checkoutAttempt' => $checkoutAttempt]);
 
         $translated = $this->createOrder($firstUserUuid);
         $translatedPageUuid = self::uuidString($translated);
@@ -794,7 +815,8 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertSame($owned->id(), $api->orderFor($first, $ownedPageUuid)?->id());
         $this->assertNull($api->orderFor($second, $ownedPageUuid));
         $this->assertNull($api->orderFor($first, self::uuidString($guest)));
-        $this->assertNull($api->orderFor($first, $invalidPageUuid));
+        $this->assertNull($api->orderFor($first, self::uuidString($ambiguous)));
+        $this->assertNull($api->orderFor($first, self::uuidString($missingGuestReference)));
         $this->assertNull($api->orderFor($first, $translatedPageUuid));
         $this->assertNull($api->orderFor($second, $translatedPageUuid));
     }
@@ -1596,16 +1618,41 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertCount(1, $api->orders());
     }
 
-    public function testCorruptOrderIsExcludedWithoutLosingValidOrders(): void
+    public function testOrderQueriesReturnIdentifiablePagesWithoutValidatingPurchaseHistory(): void
     {
-        $broken = $this->createOrder();
-        $valid = $this->createOrder();
-        $uuid = self::uuidString($broken);
-        $broken->version('latest')->update(['subtotal' => 'incorrect'], 'default');
+        $user = new User(['id' => 'buyer']);
+        $page = $this->createOrder(self::uuidString($user));
+        $uuid = self::uuidString($page);
+        $page->version('latest')->update(['subtotal' => 'incorrect']);
         $api = new StripeCheckout($this->kirby);
-        $this->assertCount(1, $api->orders());
-        $this->assertNull($api->order($uuid));
-        $this->assertSame($valid->id(), $api->orders()->first()?->id());
+
+        $this->assertSame([$page->id()], $api->orders()->filterBy('paymentStatus', 'unpaid')->keys());
+        $this->assertSame($page->id(), $api->order($uuid)?->id());
+        $this->assertSame([$page->id()], $api->ordersFor($user)->keys());
+        $this->assertSame($page->id(), $api->orderFor($user, $uuid)?->id());
+        $this->assertNull((new OrderPageStore($this->kirby))->readOrder($uuid));
+    }
+
+    public function testOrderQueriesExcludeUnrecognizedDraftsWithoutLosingValidOrders(): void
+    {
+        $valid = $this->createOrder();
+        $mismatched = $this->createOrder();
+        $mismatchedUuid = self::uuidString($mismatched);
+        $mismatched->version('latest')->update(['uuid' => 'different']);
+        $malformed = $this->createOrder();
+        $malformed->version('latest')->update(['uuid' => 'order#fragment']);
+        Dir::move($malformed->root(), dirname($malformed->root()) . '/order#fragment');
+        $unsupported = $this->createOrder();
+        $unsupported->version('latest')->update(['stripeCheckout' => [
+            'owner' => 'programmatordev/stripe-checkout',
+            'schemaVersion' => 99,
+        ]]);
+
+        $api = new StripeCheckout($this->kirby);
+        $this->assertSame([$valid->id()], $api->orders()->keys());
+        $this->assertNull($api->order($mismatchedUuid));
+        $this->assertNull($api->order('page://order#fragment'));
+        $this->assertNull($api->order(self::uuidString($unsupported)));
     }
 
     public function testFailedNativeCreationIsNotReturnedAsAnOrder(): void

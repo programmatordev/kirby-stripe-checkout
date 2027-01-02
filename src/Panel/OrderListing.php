@@ -221,7 +221,7 @@ final readonly class OrderListing
                 try {
                     $data = $this->orderPageStore->data($page);
                 } catch (OrderStorageException) {
-                    // Match trusted Order queries: malformed children remain invisible but do not hide valid siblings.
+                    // A malformed child must not hide valid siblings.
                     error_log('Stripe Checkout: ' . PersistenceErrorCode::ORDER_INVALID);
                     continue;
                 }

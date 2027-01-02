@@ -17,13 +17,17 @@ if ($user = kirby()->user()) {
 }
 ```
 
-Singular lookups accept the full Page UUID, not a slug, page path, order number or email. A missing, malformed, invalid or differently owned order returns `null`. User queries compare the stored native `user://` reference; they never match guest orders by email. Kirby UUIDs must be enabled.
+Singular lookups require the exact, full Page UUID, such as `page://abc123`. Kirby UUIDs must be enabled. A missing or unrecognized Order returns `null`.
+
+All four queries select Order drafts in the protected container by model, template, plugin metadata and matching UUID and slug. Translations cannot override protected Order fields. Queries return the saved Pages without revalidating purchase history. For example, an incorrect subtotal can appear in the results. Diagnostics checks the complete record.
 
 The generated UUID ID is also the Order Page slug. Kirby's default short format and UUID-v4 format work directly. A custom UUID generator must return an ID that Kirby's Page-slug normalization leaves unchanged. Checkout validates every generated ID before exposing its attempt token. Diagnostics checks the bundled formats without creating content; when a custom generator is active, it reports that the concrete output will be validated when Checkout starts instead of invoking project code merely by opening Diagnostics.
 
-These are trusted server-side queries, not authorization for a public endpoint. On a customer account page, authenticate the visitor and use `ordersFor()`/`orderFor()` with that user. Do not expose site-wide results or every order field as public JSON. The order Pages themselves cannot render as frontend pages.
+On a customer account page, authenticate the visitor and use `ordersFor($user)` to list their Orders. These queries match the exact stored `user://` reference and exclude guest and ambiguous purchases, even if the email matches. **Use `orderFor($user, $uuid)` for a single Order.** It returns `null` if ownership does not match. Kirby can resolve a UUID outside a filtered collection, so `ordersFor($user)->find($uuid)` cannot establish ownership.
 
-Reads do not contact Stripe, open a cart session, create missing content, or run cleanup. Invalid children are excluded; broken container storage raises `Order\Exception\OrderQueryException` instead of silently returning an empty store. Diagnostics reports storage problems without customer data.
+Keep site-wide queries on the server and expose only the fields the customer needs. The Order Pages themselves cannot render as frontend pages.
+
+Reads do not contact Stripe, open a cart session, create missing content, or run cleanup. Broken container storage raises `Order\Exception\OrderQueryException` instead of silently returning an empty store. Diagnostics reports storage problems without customer data.
 
 ## Extend the order editor
 
@@ -165,7 +169,7 @@ A selected shipping snapshot must come from an expanded Stripe Shipping Rate. A 
 
 Internal reconciliation retrieves the current Session, complete line items, and required payment and shipping expansions. It commits the resulting payment and capability facts together. It uses the saved purchase and Session request, not today's products, cart, or storefront Settings. Failed or contradictory reads do not partially update the order. The [signed webhook route](webhooks.md) invokes this workflow; a public manual reconciliation endpoint is not implemented yet.
 
-Stripe resource IDs are opaque strings. The plugin preserves them without prefix checks or arbitrary text-length limits, and verifies exact returned identities and ownership against the saved purchase. Restoring stored content still validates required values, schemas, currency, amounts and correlations.
+Stripe resource IDs are opaque strings. The plugin preserves them without prefix checks or arbitrary text-length limits, and verifies exact returned identities and ownership against the saved purchase. Operations such as reconciliation and deletion still validate required values, schemas, currency, amounts and correlations before acting on an Order.
 
 Only selected facts cross the stripe-php boundary. The order never stores a complete Session or PaymentIntent, Stripe SDK object, payment credentials, root PaymentIntent client secret, Checkout redirect URL or raw webhook response. Customer, address, tax-ID and custom-field values are private order data. The active payment-action branch can also be retained temporarily as described below; its URLs, codes and authentication directives are private.
 

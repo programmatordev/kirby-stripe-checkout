@@ -55,10 +55,8 @@ final class OrderPageStore
                 'site' => $this->kirby->site()->clone(),
                 'content' => [
                     'title' => 'Stripe Checkout Orders',
-                    'stripeCheckout' => Yaml::encode([
-                        'owner' => OrderSchema::OWNER,
-                        'schemaVersion' => OrderSchema::VERSION,
-                    ]),
+                    // Keep the field a YAML string even in creation hooks, before Kirby writes the file.
+                    'stripeCheckout' => Yaml::encode(OrderSchema::METADATA),
                 ],
             ]));
         } catch (Throwable) {
@@ -93,7 +91,13 @@ final class OrderPageStore
             return null;
         }
 
-        if ($page instanceof OrdersPage === false || $page->isDraft() === false || $page->intendedTemplate()->name() !== OrderSchema::ORDERS_PAGE_TEMPLATE) {
+        // Kirby can also find a Page by its translated slug.
+        if (
+            $page instanceof OrdersPage === false
+            || $page->id() !== OrderSchema::ORDERS_PAGE_ID
+            || $page->isDraft() === false
+            || $page->intendedTemplate()->name() !== OrderSchema::ORDERS_PAGE_TEMPLATE
+        ) {
             throw new OrderStorageException(PersistenceErrorCode::MODEL_MISMATCH);
         }
 
@@ -101,12 +105,7 @@ final class OrderPageStore
             $content = $page->version('latest')->read('default');
             $metadata = OrderData::map(Yaml::decode($content['stripecheckout'] ?? ''));
 
-            $expected = [
-                'owner' => OrderSchema::OWNER,
-                'schemaVersion' => OrderSchema::VERSION,
-            ];
-
-            if ($metadata !== $expected) {
+            if ($metadata !== OrderSchema::METADATA) {
                 throw new OrderDataException();
             }
         } catch (Throwable) {
@@ -252,20 +251,13 @@ final class OrderPageStore
             $this->requireUuids();
             $pages = [];
 
-            foreach ($this->container()?->childrenAndDrafts() ?? [] as $page) {
-                try {
-                    if ($userUuid !== null && $this->matchesStoredOwner($page, $userUuid) === false) {
-                        continue;
-                    }
-
-                    $this->data($page);
+            foreach ($this->container()?->drafts() ?? [] as $page) {
+                if ($this->queryableOrderPage($page, $userUuid) !== null) {
                     $pages[] = $page;
-                } catch (OrderStorageException) {
-                    // Do not turn malformed children into trusted order Pages.
-                    error_log('Stripe Checkout: ' . PersistenceErrorCode::ORDER_INVALID);
                 }
             }
 
+            // Kirby's filter() retains the parent, which would allow lookups by relative slug.
             return new Pages($pages);
         } catch (OrderStorageException) {
             throw new OrderQueryException();
@@ -275,7 +267,7 @@ final class OrderPageStore
     /** @phpstan-impure Reads the current order inventory, which concurrent writers can change. */
     public function order(string $orderPageUuid): ?OrderPage
     {
-        return $this->readOrder($orderPageUuid)?->orderPage;
+        return $this->queryableOrderPage($this->findOrderPage($orderPageUuid));
     }
 
     /**
@@ -335,27 +327,51 @@ final class OrderPageStore
     public function orderFor(User $user, string $orderPageUuid): ?OrderPage
     {
         $userUuid = $this->userUuid($user);
-        $storedOrder = $this->readOrder($orderPageUuid);
 
-        // Page::content() follows Kirby's render version. Check ownership against the same version we validated.
-        if ($storedOrder === null || ($storedOrder->data['userUuid'] ?? null) !== $userUuid) {
+        return $this->queryableOrderPage($this->findOrderPage($orderPageUuid), $userUuid);
+    }
+
+    /** Public queries identify drafts from the owned container. Operations use readOrder() for verified purchase data. */
+    private function queryableOrderPage(?Page $page, ?string $userUuid = null): ?OrderPage
+    {
+        if ($page instanceof OrderPage === false || $page->intendedTemplate()->name() !== OrderSchema::ORDER_PAGE_TEMPLATE) {
             return null;
         }
 
-        return $storedOrder->orderPage;
+        try {
+            // Skip translations for other customers. Kirby reuses the cached default-language fields for matches.
+            if ($userUuid !== null && $this->matchesStoredOwner($page, $userUuid) === false) {
+                return null;
+            }
+
+            $fields = $this->canonicalFields($page);
+
+            if (($fields['uuid'] ?? null) !== $page->uid()) {
+                return null;
+            }
+
+            OrderData::pageUuid($fields['uuid']);
+
+            $metadata = OrderData::map(Yaml::decode($fields['stripecheckout'] ?? ''));
+
+            return $metadata === OrderSchema::METADATA ? $page : null;
+        } catch (Throwable) {
+            return null;
+        }
     }
 
-    private function matchesStoredOwner(Page $page, string $userUuid): bool
+    private function matchesStoredOwner(OrderPage $orderPage, string $userUuid): bool
     {
-        try {
-            // Read the default language so translations cannot affect ownership.
-            // Kirby's version cache lets data() reuse this read when it validates the same Page.
-            $fields = $page->version('latest')->read('default');
+        $fields = $orderPage->version('latest')->read('default');
 
-            return ($fields['useruuid'] ?? null) === $userUuid;
-        } catch (Throwable) {
-            throw new OrderStorageException(PersistenceErrorCode::CONTENT_INVALID);
+        if (($fields['useruuid'] ?? null) !== $userUuid) {
+            return false;
         }
+
+        // Member attempts explicitly store a null guest reference. A missing key leaves ownership ambiguous.
+        $checkoutAttempt = Yaml::decode($fields['checkoutattempt'] ?? '');
+
+        return array_key_exists('guestReference', $checkoutAttempt) && $checkoutAttempt['guestReference'] === null;
     }
 
     private function userUuid(User $user): string
@@ -403,26 +419,33 @@ final class OrderPageStore
         }
 
         try {
-            $fields = OrderData::map($page->version('latest')->read('default'));
-
-            // Ordinary Page reads merge translated content.
-            // Reject translated canonical overrides so those reads cannot shadow validated facts.
-            foreach ($this->kirby->languages() as $language) {
-                if ($language->isDefault()) {
-                    continue;
-                }
-
-                foreach (array_keys($page->version('latest')->read($language) ?? []) as $field) {
-                    if (OrderSchema::isReserved($field)) {
-                        throw new OrderDataException();
-                    }
-                }
-            }
+            $fields = OrderData::map($this->canonicalFields($page));
 
             return OrderSerializer::decode($fields, $page->intendedTemplate()->name(), $page->slug());
         } catch (Throwable) {
             throw new OrderStorageException(PersistenceErrorCode::CONTENT_INVALID);
         }
+    }
+
+    /** @return array<string, string> */
+    private function canonicalFields(OrderPage $orderPage): array
+    {
+        $latest = $orderPage->version('latest');
+
+        // Kirby merges translated content into ordinary Page reads. It must not shadow protected Order facts.
+        foreach ($this->kirby->languages() as $language) {
+            if ($language->isDefault()) {
+                continue;
+            }
+
+            foreach (array_keys($latest->read($language) ?? []) as $field) {
+                if (OrderSchema::isReserved($field)) {
+                    throw new OrderDataException();
+                }
+            }
+        }
+
+        return $latest->read('default') ?? throw new OrderDataException();
     }
 
     /**

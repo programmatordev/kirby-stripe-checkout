@@ -12,8 +12,10 @@ final class OrderSchema
     /** Reserved namespace for values derived only for the Panel's read model. */
     public const PRESENTATION_FIELD_PREFIX = 'orderView';
 
-    public const OWNER = PluginMetadata::NAME;
-    public const VERSION = 1;
+    public const METADATA = [
+        'owner' => PluginMetadata::NAME,
+        'schemaVersion' => 1,
+    ];
 
     // Existing payment Sessions must remain readable if the store lowers its submission limit.
     // https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-line_items

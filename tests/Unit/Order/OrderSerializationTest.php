@@ -247,16 +247,15 @@ final class OrderSerializationTest extends TestCase
     public static function invalidOrders(): iterable
     {
         yield 'owner' => ['stripeCheckout', [
+            ...OrderSchema::METADATA,
             'owner' => 'other',
-            'schemaVersion' => 1,
         ]];
         yield 'schema' => ['stripeCheckout', [
-            'owner' => OrderSchema::OWNER,
+            ...OrderSchema::METADATA,
             'schemaVersion' => 2,
         ]];
         yield 'metadata key' => ['stripeCheckout', [
-            'owner' => OrderSchema::OWNER,
-            'schemaVersion' => 1,
+            ...OrderSchema::METADATA,
             'secret' => 'private',
         ]];
         yield 'UUID URI in native field' => ['uuid', 'page://test'];
