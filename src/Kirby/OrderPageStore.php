@@ -318,9 +318,7 @@ final class OrderPageStore
 
         try {
             $this->requireUuids();
-            // Order slugs are their native UUID IDs.
-            // Keep lookups inside the owned container instead of resolving arbitrary site-wide Pages.
-            $page = $this->container()?->drafts()->find($orderUuid);
+            $page = $this->findDraft(OrderSchema::ORDERS_PAGE_ID . '/' . $orderUuid);
 
             return $page instanceof OrderPage ? $page : null;
         } catch (OrderStorageException) {
@@ -375,12 +373,20 @@ final class OrderPageStore
         return $orderPage;
     }
 
+    private function findDraft(string $pageId): ?Page
+    {
+        $drafts = $this->container()?->drafts();
+
+        // Kirby's find() strips extensions and get() can fall back to lowercase.
+        // The draft key must match the exact Page ID used by the write lock.
+        return $drafts?->has($pageId) ? $drafts->get($pageId) : null;
+    }
+
     /** Resolves the current order draft before canonical content validation. */
     private function requireDraft(string $pageId): OrderPage
     {
         $this->requireUuids();
-        $container = $this->container();
-        $page = $container?->drafts()->find($pageId);
+        $page = $this->findDraft($pageId);
 
         if ($page instanceof OrderPage === false) {
             throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
@@ -609,16 +615,14 @@ final class OrderPageStore
 
             try {
                 $this->kirby->impersonate('kirby', fn(): bool => $orderPage->deleteStoredOrder());
+                $errorCode = PersistenceErrorCode::VERIFY_FAILED;
             } catch (Throwable) {
-                // A native after-hook can throw after deletion.
-                // Verify storage before deciding whether the committed deletion failed.
-                if ($this->container()?->drafts()->find($pageId) !== null) {
-                    throw new OrderStorageException(PersistenceErrorCode::WRITE_FAILED);
-                }
+                // A native after-hook can throw even when the draft was successfully deleted.
+                $errorCode = PersistenceErrorCode::WRITE_FAILED;
             }
 
-            if ($this->container()?->drafts()->find($pageId) !== null) {
-                throw new OrderStorageException(PersistenceErrorCode::VERIFY_FAILED);
+            if ($this->findDraft($pageId) !== null) {
+                throw new OrderStorageException($errorCode);
             }
 
             $this->kirby->cache('pages')->flush();

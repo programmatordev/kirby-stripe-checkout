@@ -93,6 +93,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertTrue($container->isDraft());
         $this->assertSame($container->id(), $store->initialize()->id());
         $this->assertCount(0, $store->orders());
+        $this->assertNull($store->order(self::uuidString($container)));
     }
 
     public function testCreatesAndQueriesNativeDraftPages(): void
@@ -111,6 +112,54 @@ final class OrderPageStoreTest extends KirbyTestCase
         $this->assertNull($api->order($page->id()));
         $this->assertNull($api->order($page->slug()));
         $this->assertNull($api->order('page://missing'));
+    }
+
+    public function testOrderQueriesRequireTheExactPageUuid(): void
+    {
+        $user = new User([
+            'id' => 'buyer',
+            'email' => 'buyer@example.test',
+        ]);
+        $page = $this->createOrder(self::uuidString($user), orderUuid: 'order123');
+        $api = new StripeCheckout($this->kirby);
+
+        $this->assertSame($page->id(), $api->orderFor($user, 'page://order123')?->id());
+        $this->assertNull($api->order('page://ORDER123'));
+        $this->assertNull($api->orderFor($user, 'page://order123.json'));
+    }
+
+    public function testUpdateRejectsAnAliasBeforeRunningTheReducer(): void
+    {
+        $page = $this->createOrder();
+        $orderPageStore = new OrderPageStore($this->kirby);
+
+        try {
+            $orderPageStore->update(self::uuidString($page) . '.json', static fn() => self::fail('An alias reached the reducer.'));
+            $this->fail('Expected the Order alias to be rejected.');
+        } catch (OrderStorageException $error) {
+            $this->assertSame(PersistenceErrorCode::ORDER_UNAVAILABLE, $error->errorCode());
+        }
+    }
+
+    public function testDeletionRequiresTheExactPageUuid(): void
+    {
+        $this->createOrder(orderUuid: 'order123');
+        $orderPageStore = new OrderPageStore($this->kirby);
+        $orderPageStore->update('page://order123', static fn(array $data): array => [
+            ...$data,
+            'checkoutStatus' => 'creation_failed',
+            'creationFailedAt' => $data['createdAt'],
+        ]);
+        $checkedAt = new DateTimeImmutable('+2 days');
+
+        try {
+            $orderPageStore->deleteManually('page://ORDER123', $checkedAt);
+            $this->fail('Expected the Order alias to be rejected.');
+        } catch (OrderStorageException $error) {
+            $this->assertSame(PersistenceErrorCode::ORDER_UNAVAILABLE, $error->errorCode());
+        }
+
+        $this->assertTrue($orderPageStore->deleteManually('page://order123', $checkedAt));
     }
 
     public function testNativeOrderApiProtectsLifecyclePayloadsAndRestrictedCustomerAccounts(): void
@@ -2061,6 +2110,7 @@ final class OrderPageStoreTest extends KirbyTestCase
         ?DateTimeImmutable $createdAt = null,
         array $selectedOptions = [],
         bool $requiresShipping = false,
+        ?string $orderUuid = null,
     ): OrderPage {
         $price = Money::of('16', 'EUR');
         $requestedOptions = [];
@@ -2090,7 +2140,7 @@ final class OrderPageStoreTest extends KirbyTestCase
             uiMode: UiMode::Hosted,
         );
         $orderCreationContext = (new RuntimeFactory($this->kirby))->checkoutPreparationFactory()->orderCreationContext(
-            orderUuid: Uuid::generate(),
+            orderUuid: $orderUuid ?? Uuid::generate(),
             checkoutContext: $checkoutContext,
         );
         $createdAt ??= new DateTimeImmutable();

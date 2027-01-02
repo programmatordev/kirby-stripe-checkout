@@ -51,6 +51,7 @@ final class WebhookRoutesTest extends KirbyTestCase
     private const SECRET = 'whsec_webhook_fixture';
 
     private OrderPageStore $orderPageStore;
+    private string $orderPageId;
     private OrderCreationContext $orderCreationContext;
     private DateTimeImmutable $createdAt;
     private WebhookCheckoutClient $provider;
@@ -110,7 +111,11 @@ final class WebhookRoutesTest extends KirbyTestCase
             ]],
         ]);
         $this->orderPageStore = new OrderPageStore($this->kirby);
-        $this->orderPageStore->create($this->orderCreationContext, CheckoutAttemptFactory::create($this->orderCreationContext, $this->createdAt, sessionRequest: $sessionRequest), $this->createdAt);
+        $this->orderPageId = $this->orderPageStore->create(
+            orderCreationContext: $this->orderCreationContext,
+            checkoutAttempt: CheckoutAttemptFactory::create($this->orderCreationContext, $this->createdAt, sessionRequest: $sessionRequest),
+            createdAt: $this->createdAt,
+        )->id();
         // Current storefront settings can become invalid after the initiating order was saved.
         $this->kirby->extend(['options' => ['programmatordev.stripe-checkout' => ['settings' => ['currency' => 'INVALID']]]]);
         $this->provider = new WebhookCheckoutClient($this->orderCreationContext->pageUuid(), $this->createdAt->getTimestamp());
@@ -151,7 +156,7 @@ final class WebhookRoutesTest extends KirbyTestCase
 
         $result = $checkoutSessionReconciler->syncOrder($this->orderCreationContext->pageUuid());
         $this->assertSame(ReconciliationOutcome::Updated, $result->outcome());
-        $this->assertSame($this->orderCreationContext->pageUuid(), $result->orderPageOrFail()->uuid()->toString());
+        $this->assertSame($this->orderCreationContext->pageUuid(), self::uuidString($result->orderPageOrFail()));
         $this->assertNull($result->errorCode());
         $this->assertFalse($result->isRetryable());
         $this->assertSame('paid', $this->data()['paymentStatus']);
@@ -365,7 +370,7 @@ final class WebhookRoutesTest extends KirbyTestCase
                 $this->provider->session['customer_details'] = ['email' => 'fresh@example.test'];
                 $checkoutSessionReconciler->reconcile($this->orderCreationContext->pageUuid(), 'cs_webhook');
                 $this->setRefunds([$this->refund(amount: 3200)]);
-                $this->orderPageStore->updateCustomFields($this->orderPageStore->requirePage($this->orderCreationContext->pageUuid())->id(), ['note' => 'Concurrent note'], null);
+                $this->orderPageStore->updateCustomFields($this->orderPageId, ['note' => 'Concurrent note'], null);
             }
         };
 
@@ -374,7 +379,7 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertSame('full', $this->data()['refundStatus']);
         $this->assertSame('needs_response', $this->data()['disputeStatus']);
         $this->assertSame('fresh@example.test', OrderData::map($this->data()['customer'])['email']);
-        $this->assertSame('Concurrent note', $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid())->content()->toArray()['note']);
+        $this->assertSame('Concurrent note', $this->orderPageStore->requirePage($this->orderPageId)->content()->toArray()['note']);
         $this->assertCount(2, array_filter($this->provider->requests, static fn(string $url): bool => $url === 'https://api.stripe.com/v1/refunds'));
         $this->assertCount(4, $this->delivered);
     }
@@ -1158,7 +1163,7 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->setRefunds([$refund]);
         $this->assertResponse($this->send($this->refundEvent()), 204);
         $this->kirby->impersonate('kirby');
-        $orderPage = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
+        $orderPage = $this->orderPageStore->requirePage($this->orderPageId);
         $before = $this->data();
         $form = Form::for($orderPage);
         /** @var array<string, mixed> $input */
@@ -1181,7 +1186,7 @@ final class WebhookRoutesTest extends KirbyTestCase
 
         $orderPage->update([...$input, 'note' => 'Refund inspected']);
         $this->assertSame($before, $this->data());
-        $orderPage = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
+        $orderPage = $this->orderPageStore->requirePage($this->orderPageId);
         $this->assertSame('Refund inspected', $orderPage->version('latest')->read('default')['note'] ?? null);
 
         $rawRefund = OrderData::map(OrderData::list($input['refunds'])[0]);
@@ -1665,7 +1670,7 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->setDisputes([$dispute]);
         $this->assertResponse($this->send($this->disputeEvent()), 204);
         $this->kirby->impersonate('kirby');
-        $orderPage = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
+        $orderPage = $this->orderPageStore->requirePage($this->orderPageId);
         $before = $this->data();
         $form = Form::for($orderPage);
         /** @var array<string, mixed> $input */
@@ -1693,7 +1698,7 @@ final class WebhookRoutesTest extends KirbyTestCase
 
         $orderPage->update([...$input, 'note' => 'Dispute inspected']);
         $this->assertSame($before, $this->data());
-        $orderPage = $this->orderPageStore->requirePage($this->orderCreationContext->pageUuid());
+        $orderPage = $this->orderPageStore->requirePage($this->orderPageId);
         $this->assertSame('Dispute inspected', $orderPage->version('latest')->read('default')['note'] ?? null);
 
         $rawDispute = OrderData::map(OrderData::list($input['disputes'])[0]);
@@ -2092,7 +2097,7 @@ final class WebhookRoutesTest extends KirbyTestCase
         $this->assertStringNotContainsString('PRIVATE', json_encode($this->data(), JSON_THROW_ON_ERROR));
 
         $this->kirby->impersonate('kirby');
-        $input = Form::for($this->orderPageStore->requirePage($this->orderCreationContext->pageUuid()))->toFormValues();
+        $input = Form::for($this->orderPageStore->requirePage($this->orderPageId))->toFormValues();
         $rows = OrderData::list($input['disputes']);
         $row = OrderData::map($rows[0]);
         $movements = OrderData::list($row['balancetransactions']);
