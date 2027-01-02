@@ -2,10 +2,6 @@ Title: Stripe Price product
 
 ----
 
-Description: A fixture that preserves a Stripe Price reference when the store changes price source.
-
-----
-
 Price: 25
 
 ----
@@ -14,11 +10,19 @@ Stripeprice: price_1UC0dVCHaQ3jXxl7OyUHCE8y
 
 ----
 
-Productimages:
+Taxcode: 
 
 ----
 
-Sku:
+Description: A fixture that preserves a Stripe Price reference when the store changes price source.
+
+----
+
+Productimages: 
+
+----
+
+Sku: 
 
 ----
 
@@ -55,6 +59,7 @@ variants:
     price: null
     stripePriceId: null
     requiresShipping: inherit
+    taxCode: null
   -
     id: z8s8584fqs4nwr67
     selectedOptions:
@@ -64,6 +69,7 @@ variants:
     price: null
     stripePriceId: null
     requiresShipping: inherit
+    taxCode: null
   -
     id: 0biql57eoskz5pm7
     selectedOptions:
@@ -73,6 +79,7 @@ variants:
     price: null
     stripePriceId: null
     requiresShipping: inherit
+    taxCode: null
   -
     id: 6xn0ikcva3m5mzrb
     selectedOptions:
@@ -82,6 +89,7 @@ variants:
     price: null
     stripePriceId: null
     requiresShipping: inherit
+    taxCode: null
 
 ----
 

@@ -2,15 +2,27 @@ Title: Large variant matrix
 
 ----
 
-Description: Ten colours and five sizes exercise a generated matrix of fifty variants.
-
-----
-
 Price: 22
 
 ----
 
-Developmentfixture: true
+Stripeprice: 
+
+----
+
+Taxcode: 
+
+----
+
+Description: Ten colours and five sizes exercise a generated matrix of fifty variants.
+
+----
+
+Productimages: 
+
+----
+
+Sku: 
 
 ----
 
@@ -25,26 +37,610 @@ options:
     id: colourOption0001
     label: Colour
     values:
-      - { id: colourBlack0001, label: Black }
-      - { id: colourWhite0001, label: White }
-      - { id: colourRed000001, label: Red }
-      - { id: colourBlue00001, label: Blue }
-      - { id: colourGreen0001, label: Green }
-      - { id: colourYellow001, label: Yellow }
-      - { id: colourOrange001, label: Orange }
-      - { id: colourPurple001, label: Purple }
-      - { id: colourPink00001, label: Pink }
-      - { id: colourGrey00001, label: Grey }
+      -
+        id: colourBlack0001
+        label: Black
+      -
+        id: colourWhite0001
+        label: White
+      -
+        id: colourRed000001
+        label: Red
+      -
+        id: colourBlue00001
+        label: Blue
+      -
+        id: colourGreen0001
+        label: Green
+      -
+        id: colourYellow001
+        label: Yellow
+      -
+        id: colourOrange001
+        label: Orange
+      -
+        id: colourPurple001
+        label: Purple
+      -
+        id: colourPink00001
+        label: Pink
+      -
+        id: colourGrey00001
+        label: Grey
   -
     id: sizeOption000001
     label: Size
     values:
-      - { id: sizeExtraSmall1, label: XS }
-      - { id: sizeSmall000001, label: S }
-      - { id: sizeMedium00001, label: M }
-      - { id: sizeLarge000001, label: L }
-      - { id: sizeExtraLarge1, label: XL }
-variants: []
+      -
+        id: sizeExtraSmall1
+        label: XS
+      -
+        id: sizeSmall000001
+        label: S
+      -
+        id: sizeMedium00001
+        label: M
+      -
+        id: sizeLarge000001
+        label: L
+      -
+        id: sizeExtraLarge1
+        label: XL
+variants:
+  -
+    id: 91c69ee4d4bcbf1c
+    selectedOptions:
+      colourOption0001: colourBlack0001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: d836e9c8a022a96c
+    selectedOptions:
+      colourOption0001: colourBlack0001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 80dd295cee4cf90c
+    selectedOptions:
+      colourOption0001: colourBlack0001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: e645066fc322739f
+    selectedOptions:
+      colourOption0001: colourBlack0001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 43fffd209bb47807
+    selectedOptions:
+      colourOption0001: colourBlack0001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: c33bccabc02fd5c8
+    selectedOptions:
+      colourOption0001: colourWhite0001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 508d36321188f77d
+    selectedOptions:
+      colourOption0001: colourWhite0001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: ef9e2e3f4edfbcb9
+    selectedOptions:
+      colourOption0001: colourWhite0001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: ff48297378b6d1df
+    selectedOptions:
+      colourOption0001: colourWhite0001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: fd7ab2f0ac89d345
+    selectedOptions:
+      colourOption0001: colourWhite0001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: d1e4d8155d41938c
+    selectedOptions:
+      colourOption0001: colourRed000001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 0ff6e87cbbce90f1
+    selectedOptions:
+      colourOption0001: colourRed000001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 6bbbda46070a72c8
+    selectedOptions:
+      colourOption0001: colourRed000001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: f2b5c53716b81fc4
+    selectedOptions:
+      colourOption0001: colourRed000001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 291b864a418434bc
+    selectedOptions:
+      colourOption0001: colourRed000001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: dca285ff575680e7
+    selectedOptions:
+      colourOption0001: colourBlue00001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: c1f4eed64c97534d
+    selectedOptions:
+      colourOption0001: colourBlue00001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 6f3ed91c144038f7
+    selectedOptions:
+      colourOption0001: colourBlue00001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: af1eb91898f9f741
+    selectedOptions:
+      colourOption0001: colourBlue00001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 2c1db63b48db8728
+    selectedOptions:
+      colourOption0001: colourBlue00001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 208990d54f440431
+    selectedOptions:
+      colourOption0001: colourGreen0001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: faa80b1408250ec0
+    selectedOptions:
+      colourOption0001: colourGreen0001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: a8b7cbe7a8d41d62
+    selectedOptions:
+      colourOption0001: colourGreen0001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 687aecdbab0a20a6
+    selectedOptions:
+      colourOption0001: colourGreen0001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 3569a1d176c191af
+    selectedOptions:
+      colourOption0001: colourGreen0001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 7fad4e0eea822321
+    selectedOptions:
+      colourOption0001: colourYellow001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: ec7dec951b6a3f85
+    selectedOptions:
+      colourOption0001: colourYellow001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: d7f0634b7c99b79a
+    selectedOptions:
+      colourOption0001: colourYellow001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: c995c2931802626d
+    selectedOptions:
+      colourOption0001: colourYellow001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: d2472e20b2db5013
+    selectedOptions:
+      colourOption0001: colourYellow001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: ca3781ad8f7e27cb
+    selectedOptions:
+      colourOption0001: colourOrange001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 1d825edae4dc8faf
+    selectedOptions:
+      colourOption0001: colourOrange001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 9f2a3c824f81ebf1
+    selectedOptions:
+      colourOption0001: colourOrange001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: '04139397e1845107'
+    selectedOptions:
+      colourOption0001: colourOrange001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 5e96f2a25a3db190
+    selectedOptions:
+      colourOption0001: colourOrange001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 19c450103732ab69
+    selectedOptions:
+      colourOption0001: colourPurple001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 482831a35c8dc180
+    selectedOptions:
+      colourOption0001: colourPurple001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: f7251f140bdbb017
+    selectedOptions:
+      colourOption0001: colourPurple001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 44c9ec222efe56f9
+    selectedOptions:
+      colourOption0001: colourPurple001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 178f352099077de9
+    selectedOptions:
+      colourOption0001: colourPurple001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 594f102fbd8504ac
+    selectedOptions:
+      colourOption0001: colourPink00001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: a7d859d5cfbeb88d
+    selectedOptions:
+      colourOption0001: colourPink00001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: fb7be15be7985242
+    selectedOptions:
+      colourOption0001: colourPink00001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: a189daf89150ba22
+    selectedOptions:
+      colourOption0001: colourPink00001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: e0429397fbf458f6
+    selectedOptions:
+      colourOption0001: colourPink00001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: d1df8588d6ff971a
+    selectedOptions:
+      colourOption0001: colourGrey00001
+      sizeOption000001: sizeExtraSmall1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 532ce55e00da928e
+    selectedOptions:
+      colourOption0001: colourGrey00001
+      sizeOption000001: sizeSmall000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 4add10f7cfd73ad0
+    selectedOptions:
+      colourOption0001: colourGrey00001
+      sizeOption000001: sizeMedium00001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 167a1e12996ad4a6
+    selectedOptions:
+      colourOption0001: colourGrey00001
+      sizeOption000001: sizeLarge000001
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+  -
+    id: 77bb618b94abb442
+    selectedOptions:
+      colourOption0001: colourGrey00001
+      sizeOption000001: sizeExtraLarge1
+    enabled: true
+    sku: null
+    price: null
+    stripePriceId: null
+    requiresShipping: inherit
+    taxCode: null
+
+----
+
+Developmentfixture: true
 
 ----
 

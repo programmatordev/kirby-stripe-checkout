@@ -10,15 +10,19 @@ Stripeprice: price_1UC0dOCHaQ3jXxl70lG2UqE1
 
 ----
 
+Taxcode: 
+
+----
+
 Description: A paid product that requires an order-level shipping address and shipping option.
 
 ----
 
-Productimages:
+Productimages: 
 
 ----
 
-Sku:
+Sku: 
 
 ----
 
@@ -28,8 +32,8 @@ Requiresshipping: yes
 
 Options:
 
-options: [ ]
-variants: [ ]
+options: []
+variants: []
 
 ----
 
