@@ -12,7 +12,7 @@ use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
 
-/** @internal Validated facts for the Panel order lists. */
+/** @internal Saved facts for the Panel order lists. */
 final readonly class OrderSummary
 {
     public function __construct(
@@ -28,8 +28,6 @@ final readonly class OrderSummary
         private DisputeStatus $disputeStatus,
         private ?DateTimeImmutable $earliestDisputeResponseDeadline,
         private ?Money $total,
-        private bool $failedEvents,
-        private bool $failedHooks,
     ) {}
 
     public function orderPage(): OrderPage
@@ -90,15 +88,5 @@ final readonly class OrderSummary
     public function total(): ?Money
     {
         return $this->total;
-    }
-
-    public function failedEvents(): bool
-    {
-        return $this->failedEvents;
-    }
-
-    public function failedHooks(): bool
-    {
-        return $this->failedHooks;
     }
 }

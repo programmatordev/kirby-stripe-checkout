@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use Kirby\Cms\Find;
 use Kirby\Cms\Page;
+use Kirby\Exception\Exception as KirbyException;
 use Kirby\Exception\NotFoundException;
 use Kirby\Form\Field\ValueField;
 use Kirby\Http\Uri;
@@ -13,6 +14,7 @@ use Kirby\Panel\Controller\View\PageViewController;
 use Kirby\Panel\Ui\Button\ViewButtons;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPagePanel;
+use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 use ProgrammatorDev\StripeCheckout\Translation\Catalogue;
 
@@ -57,8 +59,12 @@ final class OrderViewController extends PageViewController
     /** @return array<string, mixed> */
     public function props(): array
     {
-        /** @var array{tabs: list<array{name: string}>, tab?: array{name: string}, ...} $props */
-        $props = parent::props();
+        try {
+            /** @var array{tabs: list<array{name: string}>, tab?: array{name: string}, ...} $props */
+            $props = parent::props();
+        } catch (OrderStorageException) {
+            throw new KirbyException(message: Catalogue::translatePanel('orders.errors.unavailable'));
+        }
 
         // Kirby derives both links and the field API path from the Page URL. Only navigation moves to the Order route.
         $props['link'] = self::url($this->model);
@@ -84,13 +90,15 @@ final class OrderViewController extends PageViewController
     /** @return array{latest: array<string, mixed>, changes: array<string, mixed>} */
     public function versions(): array
     {
-        /** @var array{latest: array<string, mixed>, changes: array<string, mixed>} $versions */
-        $versions = parent::versions();
         /** @var OrderPagePanel $orderPagePanel */
         $orderPagePanel = $this->panel;
+        // Check the full Order before Kirby fills Structure fields from potentially unreadable snapshots.
+        $projectedValues = $orderPagePanel->projectedValues();
+        /** @var array{latest: array<string, mixed>, changes: array<string, mixed>} $versions */
+        $versions = parent::versions();
 
         // Project the same saved Order facts into both versions, preserving any pending project fields.
-        foreach ($orderPagePanel->projectedValues() as $name => $value) {
+        foreach ($projectedValues as $name => $value) {
             $field = $this->fields()->get($name);
 
             if (!$field instanceof ValueField) {
