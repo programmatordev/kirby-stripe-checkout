@@ -76,48 +76,67 @@ final class CheckoutFormFailureStore
 
     public function find(string $reference, DateTimeImmutable $checkedAt): ?CheckoutFormFailure
     {
-        // Reject unrelated query input before opening and rewriting session state.
+        // Reject unrelated query input before locking the session.
         if (preg_match(self::REFERENCE_PATTERN, $reference) !== 1) {
             return null;
         }
 
         return SessionWriteLock::run($this->session, function () use ($reference, $checkedAt): ?CheckoutFormFailure {
-            $checkoutFormFailures = $this->current($checkedAt->getTimestamp());
-            // Keep the matching failure available across page refreshes.
-            $this->write($checkoutFormFailures);
-
-            return $checkoutFormFailures[$reference] ?? null;
+            return $this->current($checkedAt->getTimestamp(), $reference)[$reference] ?? null;
         });
     }
 
     /** @return array<string, CheckoutFormFailure> */
-    private function current(int $checkedAt): array
+    private function current(int $checkedAt, ?string $requestedReference = null): array
     {
-        $payload = $this->session->data()->get(self::KEY);
+        $payload = $this->session->get(self::KEY);
+
+        if ($payload === null) {
+            return [];
+        }
+
+        if (
+            is_array($payload) === false
+            || ($payload['schema'] ?? null) !== self::SCHEMA_VERSION
+            || is_array($payload['results'] ?? null) === false
+        ) {
+            if ($requestedReference !== null) {
+                $this->write([]);
+            }
+
+            return [];
+        }
+
+        $storedCount = count($payload['results']);
         $checkoutFormFailures = [];
 
-        if (is_array($payload) && ($payload['schema'] ?? null) === self::SCHEMA_VERSION && is_array($payload['results'] ?? null)) {
-            foreach ($payload['results'] as $reference => $failureData) {
-                if (
-                    is_string($reference) === false
-                    || preg_match(self::REFERENCE_PATTERN, $reference) !== 1
-                    || is_array($failureData) === false
-                ) {
-                    continue;
-                }
-
-                try {
-                    $checkoutFormFailure = CheckoutFormFailure::fromArray($failureData);
-                } catch (Throwable) {
-                    continue;
-                }
-
-                if ($checkedAt >= $checkoutFormFailure->expiresAt) {
-                    continue;
-                }
-
-                $checkoutFormFailures[$reference] = $checkoutFormFailure;
+        foreach ($payload['results'] as $reference => $failureData) {
+            if (
+                is_string($reference) === false
+                || preg_match(self::REFERENCE_PATTERN, $reference) !== 1
+                || is_array($failureData) === false
+                || is_int($failureData['expiresAt'] ?? null) === false
+                || $checkedAt >= $failureData['expiresAt']
+            ) {
+                unset($payload['results'][$reference]);
+                continue;
             }
+
+            // Only a save needs every recovery decision to protect retries at capacity.
+            if ($requestedReference !== null && $requestedReference !== $reference) {
+                continue;
+            }
+
+            try {
+                $checkoutFormFailures[$reference] = CheckoutFormFailure::fromArray($failureData);
+            } catch (Throwable) {
+                unset($payload['results'][$reference]);
+            }
+        }
+
+        // A lookup only removes entries. A save will replace the entire map.
+        if ($requestedReference !== null && count($payload['results']) !== $storedCount) {
+            $this->session->set(self::KEY, $payload);
         }
 
         return $checkoutFormFailures;
@@ -126,7 +145,7 @@ final class CheckoutFormFailureStore
     /** @param array<string, CheckoutFormFailure> $checkoutFormFailures */
     private function write(array $checkoutFormFailures): void
     {
-        $this->session->data()->set(self::KEY, [
+        $this->session->set(self::KEY, [
             'schema' => self::SCHEMA_VERSION,
             'results' => array_map(
                 static fn(CheckoutFormFailure $checkoutFormFailure): array => $checkoutFormFailure->toArray(),

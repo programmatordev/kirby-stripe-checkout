@@ -30,15 +30,48 @@ final class CheckoutFormFailureStoreTest extends KirbyTestCase
     public function testExpiredFailuresArePrunedWithoutRemovingOtherSessionData(): void
     {
         $session = $this->kirby->session();
-        $session->data()->set('other', 'keep');
+        $session->set('other', 'keep');
         $issuedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
         $checkoutRecovery = $this->recovery($issuedAt);
         $savedAt = $issuedAt->modify('+2 hours');
         $checkoutFormFailureStore = new CheckoutFormFailureStore($session);
         $reference = $checkoutFormFailureStore->save($this->error(), $checkoutRecovery, $savedAt);
+        $laterReference = $checkoutFormFailureStore->save($this->error(), $this->recovery($savedAt), $savedAt);
+        $expiresAt = $issuedAt->modify('+24 hours');
+
         $this->assertNotNull($checkoutFormFailureStore->find($reference, $issuedAt->modify('+23 hours 59 minutes 59 seconds')));
-        $this->assertNull($checkoutFormFailureStore->find($reference, $issuedAt->modify('+24 hours')));
-        $this->assertSame('keep', $session->data()->get('other'));
+        $this->assertNotNull($checkoutFormFailureStore->find($laterReference, $expiresAt));
+
+        $payload = $session->get(CheckoutFormFailureStore::KEY);
+        $this->assertIsArray($payload);
+        $this->assertIsArray($payload['results']);
+        $this->assertArrayNotHasKey($reference, $payload['results']);
+        $this->assertNull($checkoutFormFailureStore->find($reference, $expiresAt));
+        $this->assertSame('keep', $session->get('other'));
+    }
+
+    public function testLookupDefersValidationOfUnrelatedFailuresUntilSave(): void
+    {
+        $savedAt = new DateTimeImmutable('2026-10-16T10:00:00Z');
+        $session = $this->kirby->session();
+        $checkoutFormFailureStore = new CheckoutFormFailureStore($session);
+        $checkoutRecovery = $this->recovery($savedAt);
+        $reference = $checkoutFormFailureStore->save($this->error(), $checkoutRecovery, $savedAt);
+        $original = $session->get(CheckoutFormFailureStore::KEY);
+
+        $this->assertIsArray($original);
+        $this->assertIsArray($original['results']);
+
+        // The extra entry survives expiry pruning but cannot be restored as a failure.
+        $payload = $original;
+        $payload['results'][str_repeat('a', 64)] = ['expiresAt' => $savedAt->modify('+1 hour')->getTimestamp()];
+        $session->set(CheckoutFormFailureStore::KEY, $payload);
+
+        $this->assertNotNull($checkoutFormFailureStore->find($reference, $savedAt));
+        $this->assertSame($payload, $session->get(CheckoutFormFailureStore::KEY));
+
+        $checkoutFormFailureStore->save($this->error(), $checkoutRecovery, $savedAt);
+        $this->assertSame($original, $session->get(CheckoutFormFailureStore::KEY));
     }
 
     public function testCapacitySkipsAnExactRetryAndEvictsTheOldestOrdinaryFailure(): void
