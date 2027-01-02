@@ -6,10 +6,8 @@ namespace ProgrammatorDev\StripeCheckout\Panel;
 
 use Brick\Money\Money;
 use Brick\Money\RationalMoney;
-use DateTimeImmutable;
-use Stripe\Refund;
 
-/** @internal Accumulates Overview stats for one period from validated local orders. */
+/** @internal Accumulates Overview stats for one period from saved Order facts. */
 final class OverviewPeriodTotals
 {
     private int $successfulOrders = 0;
@@ -28,21 +26,31 @@ final class OverviewPeriodTotals
         private readonly string $endDate,
     ) {}
 
-    /** @param list<array{status: string, createdAt: int, amount: string, currency: string}> $refunds */
-    public function record(?DateTimeImmutable $confirmedAt, ?Money $paidOrderTotal, array $refunds): void
+    public function includes(int $timestamp): bool
     {
-        $this->recordOrder(confirmedAt: $confirmedAt, paidOrderTotal: $paidOrderTotal);
+        // Use the store's calendar date so a repeated hour stays within one period.
+        $date = date('Y-m-d', $timestamp);
 
-        // Refunds are attributed to their own creation date, including refunds on older orders.
-        foreach ($refunds as $refund) {
-            if ($refund['status'] !== Refund::STATUS_SUCCEEDED || $this->includes($refund['createdAt']) === false) {
-                continue;
-            }
+        return $date >= $this->startDate && $date < $this->endDate;
+    }
 
-            $currency = $refund['currency'];
-            $amount = Money::of($refund['amount'], $currency);
-            $this->refundTotals[$currency] = ($this->refundTotals[$currency] ?? Money::zero($currency))->plus($amount);
+    public function recordOrder(?Money $paidOrderTotal): void
+    {
+        $this->successfulOrders++;
+
+        if ($paidOrderTotal === null) {
+            return;
         }
+
+        $currency = $paidOrderTotal->getCurrency()->getCurrencyCode();
+        $this->paidOrders[$currency] = ($this->paidOrders[$currency] ?? 0) + 1;
+        $this->paidOrderTotals[$currency] = $this->paidOrderTotal($currency)->plus($paidOrderTotal);
+    }
+
+    public function recordRefund(Money $amount): void
+    {
+        $currency = $amount->getCurrency()->getCurrencyCode();
+        $this->refundTotals[$currency] = $this->refundTotal($currency)->plus($amount);
     }
 
     /** @return list<string> */
@@ -74,30 +82,5 @@ final class OverviewPeriodTotals
     public function refundTotal(string $currency): Money
     {
         return $this->refundTotals[$currency] ?? Money::zero($currency);
-    }
-
-    private function recordOrder(?DateTimeImmutable $confirmedAt, ?Money $paidOrderTotal): void
-    {
-        if ($confirmedAt === null || $this->includes($confirmedAt->getTimestamp()) === false) {
-            return;
-        }
-
-        $this->successfulOrders++;
-
-        if ($paidOrderTotal === null) {
-            return;
-        }
-
-        $currency = $paidOrderTotal->getCurrency()->getCurrencyCode();
-        $this->paidOrders[$currency] = ($this->paidOrders[$currency] ?? 0) + 1;
-        $this->paidOrderTotals[$currency] = $this->paidOrderTotal($currency)->plus($paidOrderTotal);
-    }
-
-    private function includes(int $timestamp): bool
-    {
-        // Use the store's calendar date so a repeated hour stays within one period.
-        $date = date('Y-m-d', $timestamp);
-
-        return $date >= $this->startDate && $date < $this->endDate;
     }
 }

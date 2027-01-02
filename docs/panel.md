@@ -74,7 +74,7 @@ Below the stats, the Overview shows up to ten recent successful orders. The conf
 
 When disputes need a response, the Overview also shows up to five affected orders. Each order appears once, sorted by its earliest deadline among the disputes that still need a response. Orders with no recorded deadline appear after dated ones. On narrow screens, the list shows the order number and evidence deadline. **View all affected orders** opens the Orders tab with the **Needs response** dispute filter.
 
-The stats and tables use local orders and reflect the latest Stripe state the plugin has recorded. If the order store is unavailable, Overview shows an error instead of reporting zero sales.
+The stats and tables use local Orders and reflect the latest Stripe state the plugin has recorded. Unrelated purchase history does not affect the report. If the Order store is unavailable or a value needed for the report cannot be read, Overview shows an error and withholds the stats and tables to avoid showing partial results.
 
 Order timestamps use the store timezone and the operator's Panel locale. Order tables show hours and minutes, and the order detail includes seconds.
 

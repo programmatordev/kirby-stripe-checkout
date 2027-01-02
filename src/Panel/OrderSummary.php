@@ -17,16 +17,13 @@ final readonly class OrderSummary
 {
     public function __construct(
         private OrderPage $orderPage,
-        private string $orderPageUuid,
         private string $orderNumber,
-        private DateTimeImmutable $createdAt,
-        private ?DateTimeImmutable $confirmedAt,
+        private ?DateTimeImmutable $displayDate,
         private ?string $customerEmail,
         private CheckoutStatus $checkoutStatus,
         private PaymentStatus $paymentStatus,
         private RefundStatus $refundStatus,
         private DisputeStatus $disputeStatus,
-        private ?DateTimeImmutable $earliestDisputeResponseDeadline,
         private ?Money $total,
     ) {}
 
@@ -35,24 +32,15 @@ final readonly class OrderSummary
         return $this->orderPage;
     }
 
-    public function pageUuid(): string
-    {
-        return $this->orderPageUuid;
-    }
-
     public function orderNumber(): string
     {
         return $this->orderNumber;
     }
 
-    public function createdAt(): DateTimeImmutable
+    /** The same Order can appear in both Overview tables with different dates. */
+    public function displayDate(): ?DateTimeImmutable
     {
-        return $this->createdAt;
-    }
-
-    public function confirmedAt(): ?DateTimeImmutable
-    {
-        return $this->confirmedAt;
+        return $this->displayDate;
     }
 
     public function customerEmail(): ?string
@@ -78,11 +66,6 @@ final readonly class OrderSummary
     public function disputeStatus(): DisputeStatus
     {
         return $this->disputeStatus;
-    }
-
-    public function earliestDisputeResponseDeadline(): ?DateTimeImmutable
-    {
-        return $this->earliestDisputeResponseDeadline;
     }
 
     public function total(): ?Money

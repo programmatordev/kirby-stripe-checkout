@@ -65,6 +65,28 @@ final readonly class DisputeSnapshot
         }
     }
 
+    public static function readStatus(mixed $status): string
+    {
+        $statuses = [
+            Dispute::STATUS_NEEDS_RESPONSE,
+            Dispute::STATUS_UNDER_REVIEW,
+            Dispute::STATUS_APPEAL_NEEDS_RESPONSE,
+            Dispute::STATUS_APPEAL_UNDER_REVIEW,
+            Dispute::STATUS_WON,
+            Dispute::STATUS_LOST,
+            Dispute::STATUS_PREVENTED,
+            Dispute::STATUS_WARNING_NEEDS_RESPONSE,
+            Dispute::STATUS_WARNING_UNDER_REVIEW,
+            Dispute::STATUS_WARNING_CLOSED,
+        ];
+
+        if (in_array($status, $statuses, true) === false) {
+            throw new OrderDataException();
+        }
+
+        return $status;
+    }
+
     /** @param array<string, mixed> $data */
     private static function validate(array $data, bool $stored): self
     {
@@ -90,22 +112,7 @@ final readonly class DisputeSnapshot
         }
 
         $data['amount'] = (string) $amount->getAmount();
-        $statuses = [
-            Dispute::STATUS_NEEDS_RESPONSE,
-            Dispute::STATUS_UNDER_REVIEW,
-            Dispute::STATUS_APPEAL_NEEDS_RESPONSE,
-            Dispute::STATUS_APPEAL_UNDER_REVIEW,
-            Dispute::STATUS_WON,
-            Dispute::STATUS_LOST,
-            Dispute::STATUS_PREVENTED,
-            Dispute::STATUS_WARNING_NEEDS_RESPONSE,
-            Dispute::STATUS_WARNING_UNDER_REVIEW,
-            Dispute::STATUS_WARNING_CLOSED,
-        ];
-
-        if (in_array($data['status'], $statuses, true) === false) {
-            throw new OrderDataException();
-        }
+        self::readStatus($data['status']);
 
         if (OrderData::integer($data['createdAt']) < 0) {
             throw new OrderDataException();

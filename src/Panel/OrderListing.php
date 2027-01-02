@@ -14,19 +14,19 @@ use Kirby\Data\Yaml;
 use Kirby\Exception\ErrorPageException;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
-use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
 use ProgrammatorDev\StripeCheckout\Kirby\PluginPermissions;
 use ProgrammatorDev\StripeCheckout\Money\StripeCurrencyRegistry;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
 use ProgrammatorDev\StripeCheckout\Order\DisputeStatus;
 use ProgrammatorDev\StripeCheckout\Order\Exception\OrderQueryException;
-use ProgrammatorDev\StripeCheckout\Order\Exception\OrderStorageException;
 use ProgrammatorDev\StripeCheckout\Order\Internal\DisputeSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderData;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
+use ProgrammatorDev\StripeCheckout\Order\Internal\RefundSnapshot;
 use ProgrammatorDev\StripeCheckout\Order\OrderErrorCode;
 use ProgrammatorDev\StripeCheckout\Order\PaymentStatus;
 use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
+use Stripe\Refund;
 use Throwable;
 
 /** @internal Reads the native Order inventory once and owns the fixed Panel list semantics. */
@@ -94,7 +94,7 @@ final readonly class OrderListing
             // An unreadable date can shift page boundaries even when the Order itself is off-screen.
             // Orders created in the same second need a lexical UUID tie-break.
             $orders = $orders->sortBy(
-                static fn(Page $page): int => OrderData::date($page->version('latest')->read('default')['createdat'] ?? null)->getTimestamp(),
+                static fn(Page $page): int => self::createdAt($page)->getTimestamp(),
                 'desc',
                 SORT_NUMERIC,
                 'uid',
@@ -112,7 +112,7 @@ final readonly class OrderListing
             /** @var list<OrderSummary> $summaries */
             $summaries = $visible->values(fn(OrderPage $orderPage): OrderSummary => $this->summary(
                 $orderPage,
-                $orderPage->version('latest')->read('default') ?? [],
+                self::createdAt($orderPage),
             ));
 
             return new OrderListResult($summaries, $orders->pagination() ?? throw new OrderQueryException());
@@ -138,99 +138,126 @@ final readonly class OrderListing
         $currentPeriod = new OverviewPeriodTotals(startDate: $currentStartDate, endDate: $today);
         $previousPeriod = new OverviewPeriodTotals(startDate: $previousStartDate, endDate: $currentStartDate);
 
-        $successful = $this->statusFilters(OrderListQuery::successful());
-        $requiringResponse = $this->statusFilters(OrderListQuery::requiringDisputeResponse());
-        $successfulOrders = [];
-        $disputedOrders = [];
+        $orders = $this->orders();
+        $periods = [$currentPeriod, $previousPeriod];
+        $successfulPayments = OrderListQuery::successful()->paymentStatuses();
+        $responseStatuses = OrderListQuery::requiringDisputeResponse()->disputeStatuses();
+        $confirmations = [];
+        $deadlines = [];
 
-        /** @var OrderPage $orderPage */
-        foreach ($this->orders() as $orderPage) {
-            try {
-                $data = $this->orderPageStore->data($orderPage);
-            } catch (OrderStorageException) {
-                // A malformed child must not hide valid siblings.
-                error_log('Stripe Checkout: ' . PersistenceErrorCode::ORDER_INVALID);
+        try {
+            foreach ($orders as $orderPage) {
+                $fields = $orderPage->version('latest')->read('default') ?? [];
+
+                if (CheckoutStatus::from($fields['checkoutstatus'] ?? '') !== CheckoutStatus::Complete) {
+                    continue;
+                }
+
+                $paymentStatus = PaymentStatus::from($fields['paymentstatus'] ?? '');
+
+                if (in_array($paymentStatus, $successfulPayments, true)) {
+                    // The stored paidAt also covers completed Checkouts that required no payment.
+                    $confirmedAt = OrderData::date($fields['paidat'] ?? null);
+                    $confirmations[$orderPage->id()] = $confirmedAt;
+                    $period = self::periodFor($confirmedAt->getTimestamp(), $periods);
+                    $period?->recordOrder($paymentStatus === PaymentStatus::Paid ? $this->total($fields) : null);
+                }
+
+                $this->recordRefunds($fields, $periods);
+
+                $disputeStatus = DisputeStatus::from($fields['disputestatus'] ?? '');
+
+                if (in_array($disputeStatus, $responseStatuses, true)) {
+                    $deadlines[$orderPage->id()] = self::earliestDisputeResponseDeadline($fields['disputes'] ?? '');
+                }
+            }
+
+            // Rank by the reporting dates before reading customer data for the visible rows.
+            $recent = $orders
+                ->filter(static fn(Page $page): bool => isset($confirmations[$page->id()]))
+                ->sortBy(
+                    static fn(Page $page): int => $confirmations[$page->id()]->getTimestamp(),
+                    'desc',
+                    SORT_NUMERIC,
+                    'uid',
+                    'asc',
+                    SORT_STRING,
+                )
+                ->limit(self::RECENT_SUCCESSFUL_LIMIT);
+
+            // An Order without a known deadline still needs a response, after all dated disputes.
+            $requiringResponse = $orders
+                ->filter(static fn(Page $page): bool => array_key_exists($page->id(), $deadlines))
+                ->sortBy(
+                    static fn(Page $page): int => $deadlines[$page->id()]?->getTimestamp() ?? PHP_INT_MAX,
+                    'asc',
+                    SORT_NUMERIC,
+                    'uid',
+                    'asc',
+                    SORT_STRING,
+                )
+                ->limit(self::DISPUTE_RESPONSE_LIMIT);
+
+            /** @var list<OrderSummary> $recentSuccessful */
+            $recentSuccessful = $recent->values(fn(OrderPage $orderPage): OrderSummary => $this->summary(
+                $orderPage,
+                $confirmations[$orderPage->id()],
+            ));
+            /** @var list<OrderSummary> $requiringDisputeResponse */
+            $requiringDisputeResponse = $requiringResponse->values(fn(OrderPage $orderPage): OrderSummary => $this->summary(
+                $orderPage,
+                $deadlines[$orderPage->id()],
+            ));
+
+            return new OverviewOrders(
+                recentSuccessful: $recentSuccessful,
+                requiringDisputeResponse: $requiringDisputeResponse,
+                currentPeriod: $currentPeriod,
+                previousPeriod: $previousPeriod,
+            );
+        } catch (Throwable) {
+            // Skipping an unreadable reporting fact would present partial sales or hide an actionable dispute.
+            throw new OrderQueryException();
+        }
+    }
+
+    /** @param list<OverviewPeriodTotals> $periods */
+    private static function periodFor(int $timestamp, array $periods): ?OverviewPeriodTotals
+    {
+        foreach ($periods as $period) {
+            if ($period->includes($timestamp)) {
+                return $period;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, string> $fields
+     * @param list<OverviewPeriodTotals> $periods
+     */
+    private function recordRefunds(array $fields, array $periods): void
+    {
+        $refunds = OrderData::list(Yaml::decode($fields['refunds'] ?? ''));
+
+        if ($refunds === [] && ($fields['refundstatus'] ?? null) !== RefundStatus::None->value) {
+            throw new OrderQueryException();
+        }
+
+        // Even a pending refund summary can include an earlier successful refund on an older Order.
+        foreach ($refunds as $refund) {
+            if (is_array($refund) === false) {
+                throw new OrderQueryException();
+            }
+
+            if (RefundSnapshot::readStatus($refund['status'] ?? null) !== Refund::STATUS_SUCCEEDED) {
                 continue;
             }
 
-            // The strict read restores schema casing. The shared filters and rows use Kirby's lowercase field names.
-            $fields = array_change_key_case($data);
-            $isSuccessful = $this->matchesStatuses($fields, $successful);
-            $needsResponse = $this->matchesStatuses($fields, $requiringResponse);
-            // The stored paidAt also covers completed Checkouts that required no payment.
-            $confirmedAt = $isSuccessful && isset($data['paidAt']) ? OrderData::date($data['paidAt']) : null;
-            /** @var list<array{status: string, evidenceDueBy: ?int}> $disputes */
-            $disputes = $data['disputes'] ?? [];
-            $orderSummary = $this->summary(
-                $orderPage,
-                $fields,
-                $confirmedAt,
-                $needsResponse ? self::earliestDisputeResponseDeadline($disputes) : null,
-            );
-
-            if ($isSuccessful) {
-                $successfulOrders[] = $orderSummary;
-            }
-
-            if ($needsResponse) {
-                $disputedOrders[] = $orderSummary;
-            }
-
-            $paidOrderTotal = $orderSummary->paymentStatus() === PaymentStatus::Paid ? $orderSummary->total() : null;
-            /** @var list<array{status: string, createdAt: int, amount: string, currency: string}> $refunds */
-            $refunds = $data['refunds'] ?? [];
-            $currentPeriod->record($confirmedAt, $paidOrderTotal, $refunds);
-            $previousPeriod->record($confirmedAt, $paidOrderTotal, $refunds);
+            $period = self::periodFor(OrderData::integer($refund['createdAt'] ?? null), $periods);
+            $period?->recordRefund($this->money($refund['amount'] ?? null, $refund['currency'] ?? null));
         }
-
-        return new OverviewOrders(
-            recentSuccessful: $this->recentSuccessful($successfulOrders),
-            requiringDisputeResponse: $this->requiringDisputeResponse($disputedOrders),
-            currentPeriod: $currentPeriod,
-            previousPeriod: $previousPeriod,
-        );
-    }
-
-    /**
-     * @param list<OrderSummary> $summaries
-     * @return list<OrderSummary>
-     */
-    private function recentSuccessful(array $summaries): array
-    {
-        // Sort by confirmation so a delayed payment can bring an older order into the Overview.
-        usort($summaries, static function (OrderSummary $left, OrderSummary $right): int {
-            $confirmedAtComparison = $right->confirmedAt() <=> $left->confirmedAt();
-
-            return $confirmedAtComparison !== 0
-                ? $confirmedAtComparison
-                : strcmp($left->pageUuid(), $right->pageUuid());
-        });
-
-        return array_slice($summaries, 0, self::RECENT_SUCCESSFUL_LIMIT);
-    }
-
-    /**
-     * @param list<OrderSummary> $summaries
-     * @return list<OrderSummary>
-     */
-    private function requiringDisputeResponse(array $summaries): array
-    {
-        usort($summaries, static function (OrderSummary $left, OrderSummary $right): int {
-            // Unknown deadlines follow dated disputes. UUIDs keep the cut-off stable when deadlines tie.
-            $leftDeadline = $left->earliestDisputeResponseDeadline();
-            $rightDeadline = $right->earliestDisputeResponseDeadline();
-            $deadlineComparison = ($leftDeadline === null) <=> ($rightDeadline === null);
-
-            if ($deadlineComparison === 0) {
-                $deadlineComparison = $leftDeadline <=> $rightDeadline;
-            }
-
-            return $deadlineComparison !== 0
-                ? $deadlineComparison
-                : strcmp($left->pageUuid(), $right->pageUuid());
-        });
-
-        return array_slice($summaries, 0, self::DISPUTE_RESPONSE_LIMIT);
     }
 
     /** @return array<string, list<string>> Requested status values by native content field. */
@@ -283,68 +310,75 @@ final readonly class OrderListing
         return $attentionFilters === [];
     }
 
-    /** @param array<string, mixed> $fields */
-    private function summary(
-        OrderPage $orderPage,
-        array $fields,
-        ?DateTimeImmutable $confirmedAt = null,
-        ?DateTimeImmutable $earliestDisputeResponseDeadline = null,
-    ): OrderSummary {
+    private static function createdAt(Page $page): DateTimeImmutable
+    {
+        return OrderData::date($page->version('latest')->read('default')['createdat'] ?? null);
+    }
+
+    private function summary(OrderPage $orderPage, ?DateTimeImmutable $displayDate): OrderSummary
+    {
+        $fields = $orderPage->version('latest')->read('default') ?? [];
         $customer = Yaml::decode($fields['customer'] ?? '');
         $customerEmail = OrderData::nullableString($customer['email'] ?? null);
         $checkoutStatus = CheckoutStatus::from(OrderData::string($fields['checkoutstatus'] ?? null));
 
         return new OrderSummary(
             orderPage: $orderPage,
-            orderPageUuid: 'page://' . $orderPage->uid(),
             orderNumber: OrderData::text($fields['ordernumber'] ?? null),
-            createdAt: OrderData::date($fields['createdat'] ?? null),
-            confirmedAt: $confirmedAt,
+            displayDate: $displayDate,
             customerEmail: $customerEmail === '' ? null : $customerEmail,
             checkoutStatus: $checkoutStatus,
             paymentStatus: PaymentStatus::from(OrderData::string($fields['paymentstatus'] ?? null)),
             refundStatus: RefundStatus::from(OrderData::string($fields['refundstatus'] ?? null)),
             disputeStatus: DisputeStatus::from(OrderData::string($fields['disputestatus'] ?? null)),
-            earliestDisputeResponseDeadline: $earliestDisputeResponseDeadline,
             total: $checkoutStatus === CheckoutStatus::Complete ? $this->total($fields) : null,
         );
     }
 
-    /** @param list<array{status: string, evidenceDueBy: ?int}> $disputes */
-    private static function earliestDisputeResponseDeadline(array $disputes): ?DateTimeImmutable
+    private static function earliestDisputeResponseDeadline(string $disputes): ?DateTimeImmutable
     {
-        $earliestEvidenceDueBy = null;
+        $deadlines = [];
 
-        foreach ($disputes as $dispute) {
+        foreach (OrderData::list(Yaml::decode($disputes)) as $dispute) {
+            if (is_array($dispute) === false) {
+                throw new OrderQueryException();
+            }
+
             // A dispute can retain its deadline after it stops needing a response.
-            if (DisputeSnapshot::statusRequiresResponse($dispute['status']) === false) {
+            $status = DisputeSnapshot::readStatus($dispute['status'] ?? null);
+
+            if (DisputeSnapshot::statusRequiresResponse($status) === false) {
                 continue;
             }
 
+            OrderData::validateRequiredKeys($dispute, ['evidenceDueBy']);
             $evidenceDueBy = $dispute['evidenceDueBy'];
 
             // Stripe reports zero when the issuer disallows an evidence response.
             // https://docs.stripe.com/api/disputes/object#dispute_object-evidence_details-due_by
-            if ($evidenceDueBy === null || $evidenceDueBy === 0) {
-                continue;
-            }
-
-            if ($earliestEvidenceDueBy === null || $evidenceDueBy < $earliestEvidenceDueBy) {
-                $earliestEvidenceDueBy = $evidenceDueBy;
-            }
+            $deadlines[] = $evidenceDueBy === null ? null : OrderData::integer($evidenceDueBy);
         }
 
-        return $earliestEvidenceDueBy === null
-            ? null
-            : (new DateTimeImmutable())->setTimestamp($earliestEvidenceDueBy);
+        if ($deadlines === []) {
+            throw new OrderQueryException();
+        }
+
+        $dated = array_filter($deadlines);
+
+        return $dated === [] ? null : (new DateTimeImmutable())->setTimestamp(min($dated));
     }
 
-    /** @param array<string, mixed> $fields */
+    /** @param array<string, string> $fields */
     private function total(array $fields): Money
     {
+        return $this->money($fields['total'] ?? null, $fields['currency'] ?? null);
+    }
+
+    private function money(mixed $amount, mixed $currency): Money
+    {
         return $this->stripeCurrencyRegistry->toMoney($this->stripeCurrencyRegistry->fromDecimal(
-            OrderData::string($fields['total'] ?? null),
-            OrderData::string($fields['currency'] ?? null),
+            OrderData::string($amount),
+            OrderData::string($currency),
         ));
     }
 }

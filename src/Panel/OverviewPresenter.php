@@ -58,7 +58,7 @@ final class OverviewPresenter
                 'rows' => array_map(
                     static fn(OrderSummary $orderSummary): array => [
                         ...$orderTable->cells($orderSummary),
-                        'confirmedAt' => $orderTable->formattedDate($orderSummary->confirmedAt()),
+                        'confirmedAt' => $orderTable->formattedDate($orderSummary->displayDate()),
                     ],
                     $overviewOrders->recentSuccessful(),
                 ),
@@ -78,7 +78,7 @@ final class OverviewPresenter
                 'rows' => array_map(
                     static fn(OrderSummary $orderSummary): array => [
                         ...$orderTable->cells($orderSummary),
-                        'evidenceDueBy' => $orderTable->formattedDate($orderSummary->earliestDisputeResponseDeadline()) ?? '–',
+                        'evidenceDueBy' => $orderTable->formattedDate($orderSummary->displayDate()) ?? '–',
                     ],
                     $ordersRequiringDisputeResponse,
                 ),

@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use Kirby\Cms\App;
 use Kirby\Cms\Page;
 use Kirby\Cms\Pages;
+use Kirby\Data\Yaml;
 use Kirby\Exception\PermissionException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ProgrammatorDev\StripeCheckout\Checkout\CheckoutErrorCode;
@@ -36,6 +37,7 @@ use ProgrammatorDev\StripeCheckout\Order\RefundStatus;
 use ProgrammatorDev\StripeCheckout\Panel\OrderAttentionFilter;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListing;
 use ProgrammatorDev\StripeCheckout\Panel\OrderListQuery;
+use ProgrammatorDev\StripeCheckout\Panel\OrderListResult;
 use ProgrammatorDev\StripeCheckout\Panel\OrdersPresenter;
 use ProgrammatorDev\StripeCheckout\Panel\OrderViewController;
 use ProgrammatorDev\StripeCheckout\Panel\OverviewPresenter;
@@ -117,9 +119,106 @@ final class OrderListingTest extends KirbyTestCase
         $this->startListing(options: ['content.uuid' => false]);
         $overview = $this->overviewTab();
 
-        $this->assertSame('The order store is unavailable or Kirby UUIDs are disabled.', $overview['loadError'] ?? null);
+        $this->assertSame('Order data could not be loaded.', $overview['loadError'] ?? null);
         $this->assertSame([], $overview['stats']);
         $this->assertSame([], $overview['sections']);
+    }
+
+    public function testOverviewKeepsSalesRefundsAndDisputesWhenUnrelatedHistoryIsUnreadable(): void
+    {
+        $orderPage = $this->completeFinancial(
+            $this->createOrder(new DateTimeImmutable('2026-10-01T10:00:00Z')),
+            refundAmount: '16.00',
+            disputes: [['status' => 'needs_response', 'evidenceDueBy' => null]],
+        );
+        $orderPage->version('latest')->update([
+            'subtotal' => 'invalid',
+            'createdAt' => 'invalid',
+        ]);
+
+        $overview = (new OrderListing($this->kirby))->overview(new DateTimeImmutable('2026-10-15'));
+
+        $this->assertSame(1, $overview->currentPeriod->successfulOrders());
+        $this->assertTrue($overview->currentPeriod->paidOrderTotal('EUR')->isEqualTo(Money::of('32', 'EUR')));
+        $this->assertTrue($overview->currentPeriod->refundTotal('EUR')->isEqualTo(Money::of('16', 'EUR')));
+        $this->assertSame('ORDER-1', $overview->recentSuccessful()[0]->orderNumber());
+        $this->assertSame('ORDER-1', $overview->requiringDisputeResponse()[0]->orderNumber());
+
+        // The Orders index still needs the creation date to sort its rows.
+        $this->expectException(OrderQueryException::class);
+        (new OrderListing($this->kirby))->query(new OrderListQuery());
+    }
+
+    #[DataProvider('unreadableReportingFields')]
+    public function testOverviewDoesNotShowPartialResultsWhenReportingDataIsUnreadable(string $field, string $value): void
+    {
+        $createdAt = new DateTimeImmutable('2026-10-01T10:00:00Z');
+        $this->complete($this->createOrder($createdAt), PaymentStatus::Paid);
+        $orderPage = $this->completeFinancial(
+            $this->createOrder($createdAt),
+            refundAmount: '16.00',
+            disputes: [['status' => 'needs_response', 'evidenceDueBy' => null]],
+        );
+        $orderPage->version('latest')->update([$field => $value]);
+
+        $overview = OverviewPresenter::present($this->kirby, new DateTimeImmutable('2026-10-15'));
+
+        $this->assertSame('Order data could not be loaded.', $overview['loadError'] ?? null);
+        $this->assertSame([], $overview['stats']);
+        $this->assertSame([], $overview['sections']);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function unreadableReportingFields(): iterable
+    {
+        yield 'unknown payment status' => ['paymentStatus', 'unknown'];
+        yield 'invalid confirmation date' => ['paidAt', 'invalid'];
+        yield 'invalid paid amount' => ['total', 'invalid'];
+        yield 'missing refund records' => ['refunds', '[]'];
+        yield 'unreadable refund records' => ['refunds', '[private-invalid-yaml'];
+        yield 'unknown refund status' => ['refunds', '- {status: unknown}'];
+        yield 'invalid response deadline' => ['disputes', '- {status: needs_response, evidenceDueBy: invalid}'];
+        yield 'unknown dispute status alongside an active dispute' => ['disputes', Yaml::encode([
+            ['status' => 'unknown', 'evidenceDueBy' => 1791021600],
+            ['status' => 'needs_response', 'evidenceDueBy' => null],
+        ])];
+    }
+
+    public function testOverviewCountsOnlySuccessfulRefundsWhenAnotherRefundIsPending(): void
+    {
+        $orderPage = $this->completeFinancial(
+            $this->createOrder(new DateTimeImmutable('2026-10-01T10:00:00Z')),
+            refundAmount: '16.00',
+        );
+        $refunds = $orderPage->content()->get('refunds')->yaml();
+        $refunds[] = [
+            ...OrderData::map($refunds[0]),
+            'stripeRefundId' => 're_pending',
+            'status' => 'pending',
+        ];
+        $orderPage->version('latest')->update([
+            'refunds' => Yaml::encode($refunds),
+            'refundStatus' => 'pending',
+            'refundHasActive' => 'true',
+        ]);
+
+        $overview = (new OrderListing($this->kirby))->overview(new DateTimeImmutable('2026-10-15'));
+        $this->assertTrue($overview->currentPeriod->refundTotal('EUR')->isEqualTo(Money::of('16', 'EUR')));
+    }
+
+    public function testOverviewReadsCustomerDetailsOnlyForVisibleRows(): void
+    {
+        $createdAt = new DateTimeImmutable('2026-10-01T10:00:00Z');
+        $oldest = $this->complete($this->createOrder($createdAt), PaymentStatus::Paid);
+        $oldest->version('latest')->update(['customer' => '[private-invalid-yaml']);
+
+        for ($day = 1; $day <= 10; $day++) {
+            $this->complete($this->createOrder($createdAt->modify("+$day days")), PaymentStatus::Paid);
+        }
+
+        $overview = (new OrderListing($this->kirby))->overview(new DateTimeImmutable('2026-10-15'));
+        $this->assertSame(11, $overview->currentPeriod->successfulOrders());
+        $this->assertSame('ORDER-2', $overview->recentSuccessful()[9]->orderNumber());
     }
 
     public function testOverviewComparesCompleteDaysAndCountsRefundsByTheirOwnDate(): void
@@ -340,23 +439,19 @@ final class OrderListingTest extends KirbyTestCase
         $default = $orderListing->query(new OrderListQuery());
         $this->assertSame(
             [self::uuidString($completed), self::uuidString($older)],
-            array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $default->summaries()),
+            self::orderPageUuids($default),
         );
         $orderSummary = $default->summaries()[0];
-        $this->assertSame(self::uuidString($completed), $orderSummary->pageUuid());
         $this->assertSame('Buyer@Example.test', $orderSummary->customerEmail());
         $this->assertSame(PaymentStatus::Paid, $orderSummary->paymentStatus());
         $this->assertSame('32.00', (string) $orderSummary->total()?->getAmount());
 
         $this->assertSame(
             [self::uuidString($older)],
-            array_map(
-                static fn($orderSummary): string => $orderSummary->pageUuid(),
-                $orderListing->query(new OrderListQuery(
-                    checkoutStatuses: [CheckoutStatus::Creating],
-                    paymentStatuses: [],
-                ))->summaries(),
-            ),
+            self::orderPageUuids($orderListing->query(new OrderListQuery(
+                checkoutStatuses: [CheckoutStatus::Creating],
+                paymentStatuses: [],
+            ))),
         );
 
         $searches = [
@@ -371,7 +466,7 @@ final class OrderListingTest extends KirbyTestCase
 
         foreach ($searches as $search) {
             $orderListResult = $orderListing->query(new OrderListQuery(search: $search));
-            $this->assertSame([self::uuidString($completed)], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $orderListResult->summaries()));
+            $this->assertSame([self::uuidString($completed)], self::orderPageUuids($orderListResult));
         }
 
         $this->assertSame([], $orderListing->query(new OrderListQuery(search: 'unavailable'))->summaries());
@@ -444,7 +539,7 @@ final class OrderListingTest extends KirbyTestCase
 
         $this->assertCount(1, $calls);
         $this->assertEqualsCanonicalizing([$paid->id(), $unpaid->id()], $calls[0]);
-        $this->assertSame([self::uuidString($paid)], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $orderListResult->summaries()));
+        $this->assertSame([self::uuidString($paid)], self::orderPageUuids($orderListResult));
     }
 
     public function testStatusAndAttentionFiltersRemainIndependent(): void
@@ -491,38 +586,32 @@ final class OrderListingTest extends KirbyTestCase
 
         foreach ($cases as [$orderListQuery, $expected]) {
             $orderListResult = $orderListing->query($orderListQuery);
-            $this->assertSame([self::uuidString($expected)], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $orderListResult->summaries()));
+            $this->assertSame([self::uuidString($expected)], self::orderPageUuids($orderListResult));
         }
 
         $attention = $orderListing->query(new OrderListQuery(attentionFilters: OrderAttentionFilter::cases()));
         $this->assertSame(
             [self::uuidString($pending), self::uuidString($partial)],
-            array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $attention->summaries()),
+            self::orderPageUuids($attention),
         );
 
         $this->assertSame(
             [self::uuidString($full), self::uuidString($partial)],
-            array_map(
-                static fn($orderSummary): string => $orderSummary->pageUuid(),
-                $orderListing->query(new OrderListQuery(
-                    paymentStatuses: [PaymentStatus::Paid],
-                ))->summaries(),
-            ),
+            self::orderPageUuids($orderListing->query(new OrderListQuery(
+                paymentStatuses: [PaymentStatus::Paid],
+            ))),
         );
         $this->assertSame(
             [self::uuidString($free), self::uuidString($full), self::uuidString($partial)],
-            array_map(
-                static fn($orderSummary): string => $orderSummary->pageUuid(),
-                $orderListing->query(new OrderListQuery(paymentStatuses: [
-                    PaymentStatus::Paid,
-                    PaymentStatus::NoPaymentRequired,
-                ]))->summaries(),
-            ),
+            self::orderPageUuids($orderListing->query(new OrderListQuery(paymentStatuses: [
+                PaymentStatus::Paid,
+                PaymentStatus::NoPaymentRequired,
+            ]))),
         );
 
         foreach (['pi_listing-order-01', 'pm_listing-order-01', 're_listing-order-01', 'du_listing-order-01', 'evt_listing'] as $search) {
             $orderListResult = $orderListing->query(new OrderListQuery(search: $search));
-            $this->assertSame([self::uuidString($partial)], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $orderListResult->summaries()));
+            $this->assertSame([self::uuidString($partial)], self::orderPageUuids($orderListResult));
         }
 
         $search = 're_listing-order-01';
@@ -535,7 +624,7 @@ final class OrderListingTest extends KirbyTestCase
             paymentStatuses: [PaymentStatus::Pending],
         ));
 
-        $this->assertSame([self::uuidString($partial)], array_map(static fn($orderSummary): string => $orderSummary->pageUuid(), $paidSearch->summaries()));
+        $this->assertSame([self::uuidString($partial)], self::orderPageUuids($paidSearch));
         $this->assertSame([], $pendingSearch->summaries());
     }
 
@@ -757,7 +846,7 @@ final class OrderListingTest extends KirbyTestCase
 
         $response = OrdersPresenter::present($this->kirby);
 
-        $this->assertSame('The order store is unavailable or Kirby UUIDs are disabled.', $response['loadError'] ?? null);
+        $this->assertSame('Order data could not be loaded.', $response['loadError'] ?? null);
         $this->assertArrayNotHasKey('resetSearchUrl', $response);
         $this->assertSame([], $response['rows']);
     }
@@ -775,7 +864,7 @@ final class OrderListingTest extends KirbyTestCase
         ))->summaries());
 
         $response = OrdersPresenter::present($this->kirby);
-        $this->assertSame('The order store is unavailable or Kirby UUIDs are disabled.', $response['loadError'] ?? null);
+        $this->assertSame('Order data could not be loaded.', $response['loadError'] ?? null);
         $this->assertArrayNotHasKey('resetSearchUrl', $response);
         $this->assertSame([], $response['rows']);
     }
@@ -806,7 +895,7 @@ final class OrderListingTest extends KirbyTestCase
         $this->assertSame(1, $first->pagination()->page());
         $this->assertSame(26, $second->pagination()->total());
         $this->assertSame(2, $second->pagination()->page());
-        $this->assertSame(self::uuidString($oldest), $second->summaries()[0]->pageUuid());
+        $this->assertSame([self::uuidString($oldest)], self::orderPageUuids($second));
 
         $oldest->version('latest')->update(['customer' => '[private-invalid-yaml']);
         $this->assertSame(26, $orderListing->query(new OrderListQuery())->pagination()->total());
@@ -823,7 +912,7 @@ final class OrderListingTest extends KirbyTestCase
         $orderListResult = (new OrderListing($this->kirby))->query(new OrderListQuery(page: 2));
 
         $this->assertSame(1, $orderListResult->pagination()->page());
-        $this->assertSame(self::uuidString($orderPage), $orderListResult->summaries()[0]->pageUuid());
+        $this->assertSame([self::uuidString($orderPage)], self::orderPageUuids($orderListResult));
     }
 
     public function testQueryRejectsUnsupportedOrUnboundedInputs(): void
@@ -862,6 +951,12 @@ final class OrderListingTest extends KirbyTestCase
 
         $this->expectException(PermissionException::class);
         (new OrderListing($this->kirby))->query(new OrderListQuery());
+    }
+
+    /** @return list<string> */
+    private static function orderPageUuids(OrderListResult $orderListResult): array
+    {
+        return array_map(static fn($orderSummary): string => self::uuidString($orderSummary->orderPage()), $orderListResult->summaries());
     }
 
     /**

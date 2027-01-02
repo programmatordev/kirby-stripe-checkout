@@ -60,6 +60,17 @@ final readonly class RefundSnapshot
         }
     }
 
+    public static function readStatus(mixed $status): string
+    {
+        $statuses = [Refund::STATUS_PENDING, Refund::STATUS_REQUIRES_ACTION, Refund::STATUS_SUCCEEDED, Refund::STATUS_FAILED, Refund::STATUS_CANCELED];
+
+        if (in_array($status, $statuses, true) === false) {
+            throw new OrderDataException();
+        }
+
+        return $status;
+    }
+
     /** @param array<string, mixed> $data */
     private static function validate(array $data, bool $stored): self
     {
@@ -91,11 +102,7 @@ final readonly class RefundSnapshot
         }
 
         $data['amount'] = (string) $amount->getAmount();
-        $statuses = [Refund::STATUS_PENDING, Refund::STATUS_REQUIRES_ACTION, Refund::STATUS_SUCCEEDED, Refund::STATUS_FAILED, Refund::STATUS_CANCELED];
-
-        if (in_array($data['status'], $statuses, true) === false) {
-            throw new OrderDataException();
-        }
+        self::readStatus($data['status']);
 
         if (OrderData::integer($data['createdAt']) < 0) {
             throw new OrderDataException();

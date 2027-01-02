@@ -782,7 +782,7 @@ return [
     'programmatordev.stripe-checkout.diagnostics.storageWriteAccess' => 'Acesso de escrita ao armazenamento',
     'programmatordev.stripe-checkout.diagnostics.storageWriteAccess.ready' => 'Com permissão de escrita',
     'programmatordev.stripe-checkout.diagnostics.storageWriteAccess.unavailable' => 'Dê permissão de escrita aos locais necessários. Conteúdo: {content}; armazenamento operacional: {storage}',
-    'programmatordev.stripe-checkout.error.order.query_unavailable' => 'O armazenamento de encomendas está indisponível ou os UUIDs do Kirby estão desativados.',
+    'programmatordev.stripe-checkout.error.order.query_unavailable' => 'Não foi possível carregar os dados das encomendas.',
     'programmatordev.stripe-checkout.error.order.search_unavailable' => 'Não foi possível pesquisar as encomendas.',
     'programmatordev.stripe-checkout.diagnostics.currency' => 'Moeda da loja',
     'programmatordev.stripe-checkout.diagnostics.dependency.ready' => '{version}',

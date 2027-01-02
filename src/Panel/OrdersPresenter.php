@@ -48,7 +48,7 @@ final class OrdersPresenter
         foreach ($orderListResult->summaries() as $orderSummary) {
             $rows[] = [
                 ...$orderTable->cells($orderSummary),
-                'createdAt' => $orderTable->formattedDate($orderSummary->createdAt()),
+                'createdAt' => $orderTable->formattedDate($orderSummary->displayDate()),
             ];
         }
 

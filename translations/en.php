@@ -782,7 +782,7 @@ return [
     'programmatordev.stripe-checkout.diagnostics.storageWriteAccess' => 'Storage write access',
     'programmatordev.stripe-checkout.diagnostics.storageWriteAccess.ready' => 'Writable',
     'programmatordev.stripe-checkout.diagnostics.storageWriteAccess.unavailable' => 'Make the required locations writable. Content: {content}; operational storage: {storage}',
-    'programmatordev.stripe-checkout.error.order.query_unavailable' => 'The order store is unavailable or Kirby UUIDs are disabled.',
+    'programmatordev.stripe-checkout.error.order.query_unavailable' => 'Order data could not be loaded.',
     'programmatordev.stripe-checkout.error.order.search_unavailable' => 'Orders could not be searched.',
     'programmatordev.stripe-checkout.diagnostics.currency' => 'Store currency',
     'programmatordev.stripe-checkout.diagnostics.dependency.ready' => '{version}',
