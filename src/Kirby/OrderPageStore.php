@@ -11,6 +11,7 @@ use Kirby\Cms\Page;
 use Kirby\Cms\Pages;
 use Kirby\Cms\User;
 use Kirby\Data\Yaml;
+use Kirby\Toolkit\A;
 use Kirby\Uuid\Uri;
 use Kirby\Uuid\Uuids;
 use ProgrammatorDev\StripeCheckout\Checkout\Internal\CheckoutAttempt;
@@ -154,7 +155,7 @@ final class OrderPageStore
         $container = $this->initialize();
 
         try {
-            $this->kirby->impersonate('kirby', fn(): Page => Page::create([
+            $orderPage = $this->kirby->impersonate('kirby', fn(): Page => Page::create([
                 'parent' => $container,
                 'site' => $this->kirby->site(),
                 'slug' => $orderUuid,
@@ -169,19 +170,22 @@ final class OrderPageStore
             throw new OrderStorageException(PersistenceErrorCode::WRITE_FAILED);
         }
 
-        // The Order Page commit captures and verifies the final native creation content, including defaults and before-hook edits, before returning.
-        return $this->requirePage(OrderSchema::ORDERS_PAGE_ID . '/' . $orderUuid);
+        // OrderPage::commitCreation() returns the draft it reloaded and verified after Kirby's hooks.
+        if ($orderPage instanceof OrderPage === false || $orderPage->id() !== OrderSchema::ORDERS_PAGE_ID . '/' . $orderUuid) {
+            throw new OrderStorageException(PersistenceErrorCode::VERIFY_FAILED);
+        }
+
+        return $orderPage;
     }
 
     private function dispatchCreated(OrderPage $orderPage): void
     {
-        /** @var list<array<string, mixed>> $deliveries */
-        $deliveries = $this->data($orderPage)['lifecycleDeliveries'];
-        // Creation saves one event. The ledger has already matched its Page UUID to this order.
-        $lifecycleEventData = OrderData::map($deliveries[0]['event']);
+        // The verified creation ledger contains one event. Ordinary Page content hides this field.
+        $fields = $orderPage->version('latest')->read('default');
+        $deliveries = Yaml::decode($fields['lifecycledeliveries'] ?? '');
         (new OrderHookDispatcher($this->kirby))->dispatch(
-            orderPageUuid: OrderData::string($lifecycleEventData['pageUuid']),
-            deliveryId: OrderData::string($lifecycleEventData['deliveryId']),
+            orderPageUuid: OrderData::string(A::get($deliveries, '0.event.pageUuid')),
+            deliveryId: OrderData::string(A::get($deliveries, '0.event.deliveryId')),
         );
     }
 
@@ -234,7 +238,7 @@ final class OrderPageStore
 
         // A duplicate can reach Stripe while the creator delivers the hook outside the creation lock.
         $this->dispatchCreated($createdPage);
-        $data = $this->data($this->requireDraft($createdPage->id()));
+        $data = $this->requireStoredOrder($createdPage->id())->data;
         $checkoutAttemptData = OrderData::map($data['checkoutAttempt']);
 
         if ($data['checkoutStatus'] !== CheckoutStatus::Creating->value || $checkoutAttemptData['providerFailure'] !== null) {
@@ -383,10 +387,7 @@ final class OrderPageStore
 
     public function requirePage(string $pageId): OrderPage
     {
-        $orderPage = $this->requireDraft($pageId);
-        $this->data($orderPage);
-
-        return $orderPage;
+        return $this->requireStoredOrder($pageId)->orderPage;
     }
 
     private function findDraft(string $pageId): ?Page
@@ -398,8 +399,7 @@ final class OrderPageStore
         return $drafts?->has($pageId) ? $drafts->get($pageId) : null;
     }
 
-    /** Resolves the current order draft before canonical content validation. */
-    private function requireDraft(string $pageId): OrderPage
+    public function requireStoredOrder(string $pageId): StoredOrder
     {
         $this->requireUuids();
         $page = $this->findDraft($pageId);
@@ -408,7 +408,7 @@ final class OrderPageStore
             throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
         }
 
-        return $page;
+        return new StoredOrder($page, $this->data($page));
     }
 
     /** @return array<string, mixed> */
@@ -450,18 +450,30 @@ final class OrderPageStore
 
     /**
      * @param Closure(array<string, mixed>): array<string, mixed> $reduce
-     * @param list<LifecycleNotification>|Closure(array<string, mixed>, array<string, mixed>): list<LifecycleNotification> $notifications Intent owned by the calling transition, selected against locked before/after facts.
+     * @param list<LifecycleNotification>|Closure(array<string, mixed>, array<string, mixed>): list<LifecycleNotification> $notifications
      */
     public function update(string $orderPageUuid, Closure $reduce, array|Closure $notifications = [], ?string $triggerType = null, ?string $triggerId = null): OrderPage
+    {
+        return $this->updateStoredOrder($orderPageUuid, $reduce, $notifications, $triggerType, $triggerId)->orderPage;
+    }
+
+    /**
+     * Even a no-op returns the Order read under lock, which may be newer than the caller's snapshot.
+     * Notification callbacks receive the before and after states under the same lock.
+     *
+     * @param Closure(array<string, mixed>): array<string, mixed> $reduce
+     * @param list<LifecycleNotification>|Closure(array<string, mixed>, array<string, mixed>): list<LifecycleNotification> $notifications
+     */
+    public function updateStoredOrder(string $orderPageUuid, Closure $reduce, array|Closure $notifications = [], ?string $triggerType = null, ?string $triggerId = null): StoredOrder
     {
         OrderData::uuid($orderPageUuid);
         $pageId = OrderSchema::ORDERS_PAGE_ID . '/' . (new Uri($orderPageUuid))->host();
 
         $deliveryIds = [];
-        $updated = OrderWriteLock::run($this->kirby, $pageId, function () use ($pageId, $reduce, $notifications, $triggerType, $triggerId, &$deliveryIds): OrderPage {
+        $updated = OrderWriteLock::run($this->kirby, $pageId, function () use ($pageId, $reduce, $notifications, $triggerType, $triggerId, &$deliveryIds): StoredOrder {
             // Reload after acquiring the lock: a writer may have committed while this request waited, changing which transitions are valid.
-            $orderPage = $this->requireDraft($pageId);
-            $before = $this->data($orderPage);
+            $storedOrder = $this->requireStoredOrder($pageId);
+            $before = $storedOrder->data;
             $candidate = $reduce($before);
 
             $updatedAt = OrderData::string($candidate['updatedAt'] ?? null);
@@ -491,9 +503,10 @@ final class OrderPageStore
 
             // An action-only notification still needs a delivery, even if no canonical payment fact changed.
             if ($transitionNotifications === [] && OrderData::normalize($before) === OrderData::normalize($after)) {
-                return $orderPage;
+                return $storedOrder;
             }
 
+            $orderPage = $storedOrder->orderPage;
             $content = $orderPage->version('latest')->read('default') ?? [];
 
             // Replace the whole canonical projection, including removed fields,
@@ -543,9 +556,9 @@ final class OrderPageStore
 
             // Kirby keeps the original model at its pre-write state.
             // Reload the draft to verify the persisted content.
-            $updated = $this->requireDraft($orderPage->id());
+            $updated = $this->requireStoredOrder($pageId);
 
-            if (OrderData::normalize($this->data($updated)) !== OrderData::normalize($after)) {
+            if (OrderData::normalize($updated->data) !== OrderData::normalize($after)) {
                 throw new OrderStorageException(PersistenceErrorCode::VERIFY_FAILED);
             }
 
@@ -561,7 +574,8 @@ final class OrderPageStore
             (new OrderHookDispatcher($this->kirby))->dispatch($orderPageUuid, $deliveryId);
         }
 
-        return $deliveryIds === [] ? $updated : $this->requirePage($pageId);
+        // A listener can commit another transition after the lock is released.
+        return $deliveryIds === [] ? $updated : $this->requireStoredOrder($pageId);
     }
 
     /** Counts expired payloads removed under the Order lock. Delivery records remain in the ledger. */
@@ -622,8 +636,9 @@ final class OrderPageStore
         $orderDeletion = OrderWriteLock::run($this->kirby, $pageId, function () use ($pageId, $isEligible): ?OrderDeletion {
             // An earlier cleanup candidate may since have been paid.
             // Eligibility must be checked again against the record protected by this lock.
-            $orderPage = $this->requireDraft($pageId);
-            $data = $this->data($orderPage);
+            $storedOrder = $this->requireStoredOrder($pageId);
+            $orderPage = $storedOrder->orderPage;
+            $data = $storedOrder->data;
 
             if ($isEligible($data) === false) {
                 return null;

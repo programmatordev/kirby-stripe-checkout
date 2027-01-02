@@ -39,8 +39,7 @@ final class CheckoutProviderReturnEndpoint
             $pageUuid = OrderData::string($query->get(CheckoutUrlBuilder::ORDER_QUERY_KEY));
             $sessionId = OrderData::nonEmptyString($query->get(CheckoutUrlBuilder::SESSION_ID_QUERY_KEY));
             $runtimeFactory = new RuntimeFactory($this->kirby);
-            $orderPageStore = $runtimeFactory->orderPageStore();
-            $storedOrder = $orderPageStore->readOrder($pageUuid);
+            $storedOrder = $runtimeFactory->orderPageStore()->readOrder($pageUuid);
 
             if ($storedOrder === null) {
                 return CheckoutResultResponse::redirect($fallbackUrl);
@@ -61,13 +60,7 @@ final class CheckoutProviderReturnEndpoint
 
             try {
                 $reconciliation = $runtimeFactory->checkoutSessionReconciler()->reconcileReturn($storedOrder, $sessionId);
-                $orderPage = $reconciliation->orderPageOrFail();
-
-                // A webhook may have updated the Order even when this request made no changes.
-                // Reuse the validated data only for the original Page instance.
-                if ($orderPage !== $storedOrder->orderPage) {
-                    $orderData = $orderPageStore->data($orderPage);
-                }
+                $orderData = $reconciliation->storedOrderOrFail()->data;
 
                 $checkoutStatus = CheckoutStatus::from(OrderData::string($orderData['checkoutStatus']));
                 $paymentStatus = PaymentStatus::from(OrderData::string($orderData['paymentStatus']));

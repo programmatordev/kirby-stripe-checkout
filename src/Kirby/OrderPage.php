@@ -171,16 +171,15 @@ final class OrderPage extends ProtectedOrderPage
             error_log('Stripe Checkout: ' . LifecycleErrorCode::CREATION_HOOK_FAILED);
         }
 
-        $store = new OrderPageStore($this->kirby());
-        $page = $store->requirePage($this->id());
+        $storedOrder = (new OrderPageStore($this->kirby()))->requireStoredOrder($this->id());
 
         // Include the frozen delivery record in verification.
         // Later custom-field edits are allowed, but must not rewrite the initial event's snapshot.
-        if (OrderData::normalize($store->data($page)) !== OrderData::normalize($creationData)) {
+        if (OrderData::normalize($storedOrder->data) !== OrderData::normalize($creationData)) {
             throw new OrderStorageException(PersistenceErrorCode::VERIFY_FAILED);
         }
 
-        return $page;
+        return $storedOrder->orderPage;
     }
 
     /**

@@ -826,15 +826,16 @@ final class OrderPageStoreTest extends KirbyTestCase
         $page = $this->createOrder()->update(['internalNote' => 'Keep me']);
         $pageUuid = self::uuidString($page);
         $store = new OrderPageStore($this->kirby);
-        $opened = $store->update($pageUuid, static fn(array $data): array => [
+        $opened = $store->updateStoredOrder($pageUuid, static fn(array $data): array => [
             ...$data,
             'checkoutStatus' => 'open',
             'stripeCheckoutSessionId' => 'cs_test',
             'stripeShippingRateIds' => [],
             'checkoutOpenedAt' => $data['createdAt'],
         ]);
-        $this->assertSame('Keep me', $this->value($opened, 'internalNote'));
-        $this->assertSame('open', $this->value($opened, 'checkoutStatus'));
+        $this->assertSame('Keep me', $this->value($opened->orderPage, 'internalNote'));
+        $this->assertSame('open', $this->value($opened->orderPage, 'checkoutStatus'));
+        $this->assertSame($store->orderData($pageUuid), $opened->data);
         $this->expectException(OrderDataException::class);
         $store->update($pageUuid, static function (array $data): array {
             $data['checkoutStatus'] = 'creating';

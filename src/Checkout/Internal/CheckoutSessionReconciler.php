@@ -159,7 +159,7 @@ final class CheckoutSessionReconciler
 
         // These payment outcomes require completed Checkout. Pending payments still need Stripe's current instructions.
         if (in_array($data['paymentStatus'], [PaymentStatus::Paid->value, PaymentStatus::NoPaymentRequired->value], true)) {
-            return ReconciliationResult::committed(orderPage: $storedOrder->orderPage, updated: false, checkoutStatusChanged: false);
+            return ReconciliationResult::committed(storedOrder: $storedOrder, updated: false, checkoutStatusChanged: false);
         }
 
         return $this->reconcileOrder(
@@ -230,7 +230,7 @@ final class CheckoutSessionReconciler
             $stripeEvents = $baseline['events'] ?? [];
 
             if (StripeEventLedger::isComplete($stripeEvents, $reconciliationEvent)) {
-                return ReconciliationResult::committed(orderPage: $storedOrder->orderPage, updated: false, checkoutStatusChanged: false);
+                return ReconciliationResult::committed(storedOrder: $storedOrder, updated: false, checkoutStatusChanged: false);
             }
 
             $recordAttempt = static function (array $data) use ($reconciliationEvent): array {
@@ -242,19 +242,18 @@ final class CheckoutSessionReconciler
                 return $data;
             };
 
-            $orderPage = $this->orderPageStore->update($orderPageUuid, $recordAttempt);
-            $data = $this->orderPageStore->data($orderPage);
+            $storedOrder = $this->orderPageStore->updateStoredOrder($orderPageUuid, $recordAttempt);
 
             /** @var list<array<string, mixed>> $stripeEvents */
-            $stripeEvents = $data['events'];
+            $stripeEvents = $storedOrder->data['events'];
 
             if (StripeEventLedger::isComplete($stripeEvents, $reconciliationEvent)) {
-                return ReconciliationResult::committed(orderPage: $orderPage, updated: false, checkoutStatusChanged: false);
+                return ReconciliationResult::committed(storedOrder: $storedOrder, updated: false, checkoutStatusChanged: false);
             }
 
             // An observation retrieved early for Event correlation must keep its original baseline.
             if ($checkoutSessionObservation === null) {
-                $baseline = $data;
+                $baseline = $storedOrder->data;
             }
         }
 
@@ -382,7 +381,7 @@ final class CheckoutSessionReconciler
             return $lifecycleNotifications;
         };
 
-        $orderPage = $this->orderPageStore->update(
+        $storedOrder = $this->orderPageStore->updateStoredOrder(
             orderPageUuid: $orderPageUuid,
             reduce: $reduceOrder,
             notifications: $selectNotifications,
@@ -393,7 +392,7 @@ final class CheckoutSessionReconciler
         $nextAction = $checkoutSessionObservation->payment()->nextAction();
 
         return ReconciliationResult::committed(
-            orderPage: $orderPage,
+            storedOrder: $storedOrder,
             updated: $updated,
             checkoutStatusChanged: $checkoutStatusChanged,
             paymentIntentId: $nextAction === null ? null : $checkoutSessionObservation->payment()->stripePaymentIntentId(),

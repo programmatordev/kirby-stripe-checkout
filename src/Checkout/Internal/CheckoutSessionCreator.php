@@ -17,9 +17,9 @@ use ProgrammatorDev\StripeCheckout\Checkout\UiMode;
 use ProgrammatorDev\StripeCheckout\Configuration\CheckoutSettings;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
 use ProgrammatorDev\StripeCheckout\Configuration\StripeConfiguration;
-use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPageStore;
 use ProgrammatorDev\StripeCheckout\Kirby\PersistenceErrorCode;
+use ProgrammatorDev\StripeCheckout\Kirby\StoredOrder;
 use ProgrammatorDev\StripeCheckout\Lifecycle\Internal\LifecycleNotification;
 use ProgrammatorDev\StripeCheckout\Lifecycle\LifecycleEventType;
 use ProgrammatorDev\StripeCheckout\Order\CheckoutStatus;
@@ -262,7 +262,7 @@ final class CheckoutSessionCreator
 
     private function markCreationUncertain(string $orderPageUuid): SavedPurchase
     {
-        $orderPage = $this->orderPageStore->update($orderPageUuid, static function (array $data): array {
+        $storedOrder = $this->orderPageStore->updateStoredOrder($orderPageUuid, static function (array $data): array {
             // The original request or a webhook may have settled creation since the first read.
             if ($data['checkoutStatus'] === CheckoutStatus::Creating->value) {
                 $data['checkoutStatus'] = CheckoutStatus::CreationUncertain->value;
@@ -272,7 +272,7 @@ final class CheckoutSessionCreator
             return $data;
         });
 
-        return new SavedPurchase($this->orderPageStore->data($orderPage));
+        return new SavedPurchase($storedOrder->data);
     }
 
     private function assertSameBrowserAttempt(SavedPurchase $purchase, BrowserAttempt $browserAttempt): void
@@ -347,12 +347,12 @@ final class CheckoutSessionCreator
                 idempotencyKey: $idempotencyKey,
             );
         } catch (CheckoutSessionGatewayException $error) {
-            $page = $this->recordFailure(
+            $storedOrder = $this->recordFailure(
                 orderPageUuid: $orderPageUuid,
                 failure: $error->failure(),
             );
             return $this->recoverRecordedOutcome(
-                data: $this->orderPageStore->data($page),
+                data: $storedOrder->data,
                 sessionRequestContext: $sessionRequestContext,
                 sessionRequest: $sessionRequest,
                 previous: $error,
@@ -368,7 +368,7 @@ final class CheckoutSessionCreator
                 liveMode: $this->liveMode(),
             );
         } catch (CheckoutSessionException $error) {
-            $page = $this->recordFailure(
+            $storedOrder = $this->recordFailure(
                 orderPageUuid: $orderPageUuid,
                 failure: CheckoutSessionFailure::fromProvider(
                     type: CheckoutSessionFailureType::Incompatible,
@@ -377,7 +377,7 @@ final class CheckoutSessionCreator
                 ),
             );
             return $this->recoverRecordedOutcome(
-                data: $this->orderPageStore->data($page),
+                data: $storedOrder->data,
                 sessionRequestContext: $sessionRequestContext,
                 sessionRequest: $sessionRequest,
                 previous: $error,
@@ -385,7 +385,7 @@ final class CheckoutSessionCreator
         }
 
         try {
-            $page = $this->associate(
+            $storedOrder = $this->associate(
                 orderPageUuid: $orderPageUuid,
                 checkoutSession: $checkoutSession,
             );
@@ -399,7 +399,7 @@ final class CheckoutSessionCreator
             );
         }
 
-        $data = $this->orderPageStore->data($page);
+        $data = $storedOrder->data;
 
         try {
             $persistedAssociation = CheckoutSessionAssociation::fromOrderData($data, $sessionRequest);
@@ -489,7 +489,7 @@ final class CheckoutSessionCreator
             ?? throw new CheckoutSessionException(CheckoutErrorCode::SESSION_INCOMPATIBLE);
     }
 
-    private function associate(string $orderPageUuid, CheckoutSession $checkoutSession): OrderPage
+    private function associate(string $orderPageUuid, CheckoutSession $checkoutSession): StoredOrder
     {
         $association = $checkoutSession->association();
         $sessionId = $association->sessionId();
@@ -501,7 +501,7 @@ final class CheckoutSessionCreator
         $selectNotifications = static fn(array $before, array $after): array => isset($before['stripeCheckoutSessionId']) === false && isset($after['stripeCheckoutSessionId'])
             ? [new LifecycleNotification(LifecycleEventType::SessionCreated)] : [];
 
-        return $this->orderPageStore->update(
+        return $this->orderPageStore->updateStoredOrder(
             orderPageUuid: $orderPageUuid,
             reduce: $reduceOrder,
             notifications: $selectNotifications,
@@ -537,14 +537,14 @@ final class CheckoutSessionCreator
         return $data;
     }
 
-    private function recordFailure(string $orderPageUuid, CheckoutSessionFailure $failure): OrderPage
+    private function recordFailure(string $orderPageUuid, CheckoutSessionFailure $failure): StoredOrder
     {
         $reduceOrder = function (array $data) use ($failure): array {
             /** @var array<string, mixed> $data */
             return $this->reduceFailure($data, $failure);
         };
 
-        return $this->orderPageStore->update(
+        return $this->orderPageStore->updateStoredOrder(
             orderPageUuid: $orderPageUuid,
             reduce: $reduceOrder,
         );

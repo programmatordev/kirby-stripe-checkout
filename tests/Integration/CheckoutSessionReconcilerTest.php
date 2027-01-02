@@ -707,9 +707,34 @@ final class CheckoutSessionReconcilerTest extends KirbyTestCase
         );
         $result = $this->reconciler($gateway)->reconcileReturn($storedOrder, 'cs_current');
 
-        $this->assertSame('paid', $this->data($result->orderPageOrFail())['paymentStatus']);
+        $this->assertSame(ReconciliationOutcome::NoChange, $result->outcome());
+        $this->assertSame('paid', $result->storedOrderOrFail()->data['paymentStatus']);
         $this->assertNull($result->nextAction());
         $this->assertSame(['session.created', 'payment.pending', 'payment.succeeded'], $this->deliveredEventTypes());
+    }
+
+    public function testBrowserReturnIncludesPaymentRecordedDuringPendingDelivery(): void
+    {
+        $orderPageUuid = $this->orderCreationContext->pageUuid();
+        $open = $this->record('open', 'unpaid', 'requires_payment_method', invoiceId: null);
+        $this->reconciler($this->gateway($open))->reconcile($orderPageUuid, 'cs_current');
+        $storedOrder = $this->orderPageStore->readOrder($orderPageUuid);
+        $this->assertNotNull($storedOrder);
+
+        // The payment settles while the pending notification is being delivered.
+        $webhook = $this->reconciler($this->gateway($this->record('complete', 'paid', 'succeeded')));
+        $event = $this->event('checkout.session.async_payment_succeeded');
+        $this->kirby->extend(['hooks' => [
+            'programmatordev.stripe-checkout.payment.pending' => function () use ($webhook, $orderPageUuid, $event): void {
+                $webhook->reconcile($orderPageUuid, 'cs_current', $event);
+            },
+        ]]);
+
+        $result = $this->reconciler($this->gateway($this->record()))->reconcileReturn($storedOrder, 'cs_current');
+
+        $this->assertSame(ReconciliationOutcome::Updated, $result->outcome());
+        $this->assertSame('paid', $result->storedOrderOrFail()->data['paymentStatus']);
+        $this->assertSame($this->data(), $result->storedOrderOrFail()->data);
     }
 
     public function testBrowserReturnRetrievesCurrentPaymentInstructionsAfterConcurrentCheckoutCompletion(): void

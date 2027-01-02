@@ -6,14 +6,15 @@ namespace ProgrammatorDev\StripeCheckout\Checkout\Internal;
 
 use LogicException;
 use ProgrammatorDev\StripeCheckout\Kirby\OrderPage;
+use ProgrammatorDev\StripeCheckout\Kirby\StoredOrder;
 use ProgrammatorDev\StripeCheckout\Order\PaymentAction;
 
-/** @internal Committed Page or safe failure details; never retains provider exceptions. */
+/** @internal The outcome describes this write. The verified Order includes changes made by listeners. */
 final readonly class ReconciliationResult
 {
     private function __construct(
         private ReconciliationOutcome $outcome,
-        private ?OrderPage $orderPage,
+        private ?StoredOrder $storedOrder,
         private bool $checkoutStatusChanged,
         private ?string $paymentIntentId = null,
         private ?PaymentAction $nextAction = null,
@@ -22,7 +23,7 @@ final readonly class ReconciliationResult
     ) {}
 
     public static function committed(
-        OrderPage $orderPage,
+        StoredOrder $storedOrder,
         bool $updated,
         bool $checkoutStatusChanged,
         ?string $paymentIntentId = null,
@@ -34,7 +35,7 @@ final readonly class ReconciliationResult
 
         return new self(
             outcome: $updated ? ReconciliationOutcome::Updated : ReconciliationOutcome::NoChange,
-            orderPage: $orderPage,
+            storedOrder: $storedOrder,
             checkoutStatusChanged: $checkoutStatusChanged,
             paymentIntentId: $paymentIntentId,
             nextAction: $nextAction,
@@ -45,7 +46,7 @@ final readonly class ReconciliationResult
     {
         return new self(
             outcome: ReconciliationOutcome::Failed,
-            orderPage: null,
+            storedOrder: null,
             checkoutStatusChanged: false,
             errorCode: $errorCode,
             retryable: $retryable,
@@ -64,12 +65,17 @@ final readonly class ReconciliationResult
 
     public function orderPage(): ?OrderPage
     {
-        return $this->orderPage;
+        return $this->storedOrder?->orderPage;
     }
 
     public function orderPageOrFail(): OrderPage
     {
-        return $this->orderPage ?? throw new LogicException('A failed reconciliation has no committed order Page.');
+        return $this->storedOrderOrFail()->orderPage;
+    }
+
+    public function storedOrderOrFail(): StoredOrder
+    {
+        return $this->storedOrder ?? throw new LogicException('A failed reconciliation has no committed Order.');
     }
 
     /** Current provider action observed by this reconciliation, never a permanent Order fact. */
