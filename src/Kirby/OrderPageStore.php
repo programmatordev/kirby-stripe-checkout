@@ -335,7 +335,16 @@ final class OrderPageStore
         return $this->queryableOrderPage($this->findOrderPage($orderPageUuid), $userUuid);
     }
 
-    /** Public queries identify drafts from the owned container. Operations use readOrder() for verified purchase data. */
+    /** Pending edits need the current draft by exact Page ID, even when the editor holds an older Page. */
+    public function requireQueryableOrderPage(string $pageId): OrderPage
+    {
+        $this->requireUuids();
+
+        return $this->queryableOrderPage($this->findDraft($pageId))
+            ?? throw new OrderStorageException(PersistenceErrorCode::ORDER_UNAVAILABLE);
+    }
+
+    /** Presentation needs draft identity. Operations use readOrder() for verified purchase data. */
     private function queryableOrderPage(?Page $page, ?string $userUuid = null): ?OrderPage
     {
         if ($page instanceof OrderPage === false || $page->intendedTemplate()->name() !== OrderSchema::ORDER_PAGE_TEMPLATE) {

@@ -74,6 +74,8 @@ Canonical facts are stored only in the default language. Custom fields can use K
 
 Unsaved Panel edits keep the latest protected order values. If the order state changes while someone is editing a note, saving the note preserves the newer state. Read-only values in Kirby's editing version are not treated as requested changes; explicit attempts to change protected fields through `$order->update()` are rejected. Kirby's normal editor locks still apply.
 
+Kirby saves pending edits before publishing them. If Order validation blocks publication, the latest edits can remain pending. The saved Order stays unchanged. Editors can still discard their pending edits.
+
 ## Order number and initial custom fields
 
 The default Order number uses the entire uppercase Order UUID with an `ORD-` prefix. For example, `abc123` becomes `ORD-ABC123`. An optional PHP formatter receives the full Page reference (`page://abc123`).

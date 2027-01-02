@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Kirby\Cms\Language;
-use Kirby\Content\Version;
+use Kirby\Content\Lock;
 use Kirby\Toolkit\BlockCollectionAccess;
 use ProgrammatorDev\StripeCheckout\Order\Internal\OrderSchema;
 
@@ -33,7 +33,7 @@ final class OrderChangesVersion extends OrderVersion
         // A canonical write through another Page cannot refresh this retained model's cached latest values.
         /** @var OrderPage $model */
         $model = $this->model;
-        $page = (new OrderPageStore($model->kirby()))->requirePage($model->id());
+        $page = (new OrderPageStore($model->kirby()))->requireQueryableOrderPage($model->id());
         $latest = $page->version('latest')->read($language) ?? [];
         $protectedFields = array_filter(
             $latest,
@@ -46,11 +46,18 @@ final class OrderChangesVersion extends OrderVersion
     }
 
     #[BlockCollectionAccess]
+    public function lock(Language|string $language = 'default'): Lock
+    {
+        // Passing the same ID to sibling() lets Kirby read the stored lock without our read() override.
+        return $this->sibling($this->id)->lock($language);
+    }
+
+    #[BlockCollectionAccess]
     public function unlock(Language|string $language = 'default', bool $force = false): void
     {
         // parent::unlock() would write the live ledger from our read() directly to storage,
         // bypassing prepareFieldsBeforeWrite(). A native Version reads only the stored pending fields.
-        (new Version($this->model, $this->id))->unlock($language, $force);
+        $this->sibling($this->id)->unlock($language, $force);
     }
 
     /**

@@ -6,6 +6,7 @@ namespace ProgrammatorDev\StripeCheckout\Kirby;
 
 use Brick\Math\BigDecimal;
 use DateTimeImmutable;
+use Kirby\Data\Yaml;
 use Kirby\Panel\Page;
 use Kirby\Toolkit\I18n;
 use ProgrammatorDev\StripeCheckout\Configuration\CredentialMode;
@@ -99,12 +100,14 @@ final class OrderPagePanel extends Page
      */
     public function statusReports(): array
     {
-        $order = $this->orderData();
-        $checkoutStatus = CheckoutStatus::from(OrderData::string($order['checkoutStatus'] ?? null));
-        $paymentStatus = PaymentStatus::from(OrderData::string($order['paymentStatus'] ?? null));
-        $refundStatus = RefundStatus::from(OrderData::string($order['refundStatus'] ?? null));
-        $refundRequiresAction = OrderData::boolean($order['refundRequiresAction'] ?? null);
-        $disputeStatus = DisputeStatus::from(OrderData::string($order['disputeStatus'] ?? null));
+        // Each blueprint query gets a new Panel instance. Kirby caches the saved fields on the Page.
+        $fields = $this->model->version('latest')->read('default');
+        $checkoutStatus = CheckoutStatus::from(OrderData::string($fields['checkoutstatus'] ?? null));
+        $paymentStatus = PaymentStatus::from(OrderData::string($fields['paymentstatus'] ?? null));
+        $refundStatus = RefundStatus::from(OrderData::string($fields['refundstatus'] ?? null));
+        $refundRequiresAction = ($fields['refundrequiresaction'] ?? null) === 'true';
+        $disputeStatus = DisputeStatus::from(OrderData::string($fields['disputestatus'] ?? null));
+
         // A successful payment makes these outcomes possible; reconciled provider records remain authoritative exceptions.
         $refundApplicable = $paymentStatus === PaymentStatus::Paid
             || $refundStatus !== RefundStatus::None
@@ -194,11 +197,11 @@ final class OrderPagePanel extends Page
 
     public function disputeResponseNotice(): string
     {
-        $order = $this->orderData();
+        $fields = $this->model->version('latest')->read('default');
         $items = [];
         $moneyFormatter = new MoneyFormatter($this->model->kirby());
 
-        foreach (self::list($order['disputes'] ?? null) as $value) {
+        foreach (Yaml::decode($fields['disputes'] ?? '') as $value) {
             $dispute = self::map($value);
 
             if (DisputeSnapshot::statusRequiresResponse(OrderData::string($dispute['status'] ?? null)) === false) {
@@ -596,11 +599,11 @@ final class OrderPagePanel extends Page
 
     private function refundNotice(string $stripeRefundStatus, string $translationKey, ?string $reasonField = null): string
     {
-        $order = $this->orderData();
+        $fields = $this->model->version('latest')->read('default');
         $items = [];
         $moneyFormatter = new MoneyFormatter($this->model->kirby());
 
-        foreach (self::list($order['refunds'] ?? null) as $value) {
+        foreach (Yaml::decode($fields['refunds'] ?? '') as $value) {
             $refund = self::map($value);
 
             if (($refund['status'] ?? null) !== $stripeRefundStatus) {

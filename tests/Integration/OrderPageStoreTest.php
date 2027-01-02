@@ -1122,6 +1122,19 @@ final class OrderPageStoreTest extends KirbyTestCase
         );
     }
 
+    public function testPanelStatusAndNoticesDoNotDependOnUnrelatedPurchaseHistory(): void
+    {
+        $page = $this->createOrder();
+        $page->version('latest')->update(['subtotal' => 'incorrect']);
+        $panel = $page->panel();
+        $this->assertInstanceOf(OrderPagePanel::class, $panel);
+
+        $this->assertContains('Unpaid', array_column($panel->statusReports(), 'label'));
+        $this->assertSame('', $panel->refundRequiresActionNotice());
+        $this->assertSame('', $panel->refundFailureNotice());
+        $this->assertSame('', $panel->disputeResponseNotice());
+    }
+
     public function testPanelExplainsPaymentIssuesThatNeedAttention(): void
     {
         $createdAt = new DateTimeImmutable('2026-01-01T12:00:00Z');
@@ -1903,6 +1916,44 @@ final class OrderPageStoreTest extends KirbyTestCase
         yield 'retained, single language' => [null, false];
         yield 'retained, default language' => ['en', false];
         yield 'retained, translated custom fields' => ['pt', false];
+    }
+
+    public function testInvalidPurchaseHistoryAllowsPendingEditsButBlocksPublication(): void
+    {
+        $page = $this->createOrder()->update(['note' => 'Saved']);
+        Changes::save($page, ['note' => 'Pending']);
+        $page->version('latest')->update(['subtotal' => 'incorrect']);
+
+        try {
+            Changes::publish($page, ['note' => 'Revised']);
+            $this->fail('Invalid Order data must prevent publication.');
+        } catch (OrderStorageException $error) {
+            $this->assertSame(PersistenceErrorCode::CONTENT_INVALID, $error->errorCode());
+        }
+
+        $saved = (new OrderPageStore($this->kirby))->order(self::uuidString($page));
+        $this->assertNotNull($saved);
+        $this->assertSame('Revised', $saved->version('changes')->read()['note'] ?? null);
+        $this->assertSame('Saved', $this->value($saved, 'note'));
+        Changes::discard($saved);
+        $this->assertFalse($saved->version('changes')->exists());
+    }
+
+    public function testEditorCanDiscardPendingChangesWithoutReadingAnUnrecognizedOrder(): void
+    {
+        $page = $this->createOrder();
+        Changes::save($page, ['note' => 'Pending']);
+        $page->version('latest')->update(['uuid' => 'different']);
+
+        try {
+            $page->version('changes')->read();
+            $this->fail('Pending fields must not be merged with a different Order.');
+        } catch (OrderStorageException $error) {
+            $this->assertSame(PersistenceErrorCode::ORDER_UNAVAILABLE, $error->errorCode());
+        }
+
+        Changes::discard($page);
+        $this->assertFalse($page->version('changes')->exists());
     }
 
     public function testNativeVersionPublishIgnoresProtectedChangesButDirectUpdatesRejectThem(): void
