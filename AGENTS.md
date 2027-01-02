@@ -59,7 +59,8 @@ Consider one consolidated report in priority order. Explain material disagreemen
 
 ## Stripe and money
 
-- Before designing, changing or reviewing a Stripe integration, check official documentation for the plugin's API version. Distinguish requirements, recommendations and plugin decisions. Follow recommendations unless a specific requirement or demonstrated limitation justifies a departure.
+- Before designing, changing or reviewing a Stripe integration, check official documentation for the plugin's API version. Start with Stripe MCP for guidance and API details. If the version is unclear or MCP is unavailable, use `curl` to fetch Stripe's API reference with `?api-version=` set to the installed SDK's `Stripe\Util\ApiVersion::CURRENT`. Check the installed SDK source for implementation details.
+- Distinguish requirements, recommendations and plugin decisions. Follow recommendations unless a specific requirement or demonstrated limitation justifies a departure.
 - Record guidance affecting decisions, direct references, choices and tradeoffs in [Stripe integration decisions](contributing/stripe-integration.md). Update it when guidance or implementation changes. Keep setup in feature guides.
 - Stripe owns payment data, payment methods and provider tax calculations. Kirby owns store content and configuration by default. Never collect or persist card or equivalent sensitive payment credentials.
 - Support immediate and delayed payments. Webhooks are authoritative for payment state. Browser returns alone cannot prove payment. Preserve identifiers and event context for reconciliation without tying public APIs to a payment method.
